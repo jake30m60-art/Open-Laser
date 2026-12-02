@@ -1164,7 +1164,7 @@ impl CutStart<'_> {
             self.pierce_stage(program, outputs, stage, stage_index == 0, &mut prior_height)?;
         }
         if let Some(r) = &self.settings.residue {
-            self.residue_pass(program, outputs, residuals, h, r)?;
+            self.residue_pass(program, outputs, residuals, h, r, prior_height)?;
         }
         Ok(())
     }
@@ -1299,6 +1299,7 @@ impl CutStart<'_> {
 
     /// The residue-cleaning pass: gas and peak, the head at cleaning
     /// height, laser on, the spiral and its return, laser off.
+    #[allow(clippy::too_many_arguments, reason = "the pass needs where the piercing left the head")]
     fn residue_pass(
         &self,
         program: &mut Builder,
@@ -1306,6 +1307,7 @@ impl CutStart<'_> {
         residuals: &mut [f64; 2],
         h: &Hardware,
         r: &crate::settings::Residue,
+        prior_height: f64,
     ) -> Result<()> {
         let (s, index) = (self.settings, self.index);
         outputs.following = false;
@@ -1315,7 +1317,9 @@ impl CutStart<'_> {
         if self.z {
             cmds.push(Record::Lift {
                 speed_tenths: to_u32(s.z_up_speed * 10.)?,
-                delta_microns: to_i32(r.height * -1000.)?,
+                // The lift is relative: from the last pierce stage's
+                // height up to the cleaning height over the sheet.
+                delta_microns: to_i32((r.height - prior_height) * -1000.)?,
             });
             cmds.push(Record::WaitStatus { selector: 2, timeout_ms: s.timeouts.section_drill_ms });
         }
