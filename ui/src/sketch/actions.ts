@@ -8,9 +8,10 @@ import { addConstraint, clone, merge, point, pointsOf, type Dimension, type Enti
 import { breakAt, chains, chamfer, circularPattern, extend, fillet, mirror, offset, rectangularPattern, stretch, trim, type Outcome } from './modify';
 import { axisFor, labelAnchor, measure } from './annotations';
 import type { Field, Locked } from './tools';
+import { bendDefaults, bendRelief, type BendOptions } from './bend-relief';
 
 export type ConstraintId = 'coincident' | 'collinear' | 'concentric' | 'midpoint' | 'fix' | 'parallel' | 'perpendicular' | 'hv' | 'tangent' | 'equal' | 'symmetric';
-export type ModifyId = 'trim' | 'extend' | 'break' | 'fillet' | 'chamfer' | 'offset' | 'mirror' | 'rpattern' | 'cpattern';
+export type ModifyId = 'trim' | 'extend' | 'break' | 'fillet' | 'chamfer' | 'offset' | 'mirror' | 'rpattern' | 'cpattern' | 'bend';
 export type ActionId = ModifyId | ConstraintId | 'dimension';
 
 /** What lies under a click: a point first, then a curve, and where. */
@@ -512,6 +513,86 @@ class Dimensioning extends Action {
   }
 }
 
+// ---- Bend relief: a bend line, then the sheet and its torsion webs --------------------------------------
+
+class BendRelief extends Action {
+  readonly id = 'bend';
+  readonly name = t("Bend relief");
+  /** The values last applied, offered again next time. */
+  private set: BendOptions = bendDefaults(2);
+  /** What the last preview found, to report it in the hint. */
+  private last: { slots: number; narrowest: number; hookAngle: number; web: number; asked: number } | null = null;
+  override reset(): void { super.reset(); this.last = null; }
+  hint(): string {
+    if (!this.picks.length) return t("Click the bend line: a straight line from edge to edge of the part");
+    const l = this.last;
+    if (!l) return t("Set the sheet and the webs · Enter or click to apply");
+    const angle = l.hookAngle < l.asked - 1e-6 ? t(" · hooks flattened to {0}°", fmt(l.hookAngle)) : '';
+    const warn = l.narrowest < l.web - 0.01 ? t(" · narrowest web {0} mm is below the web width", fmt(l.narrowest)) : t(" · narrowest web {0} mm", fmt(l.narrowest));
+    return t("{0} slots", l.slots) + warn + angle + t(" · Enter or click to apply");
+  }
+  /** The options: typed values first; web, hook and length follow a typed thickness. */
+  private values(locked: Locked): BendOptions {
+    const thickness = locked.thickness ?? this.set.thickness;
+    const base = thickness === this.set.thickness ? this.set : bendDefaults(thickness);
+    return {
+      thickness,
+      margin: locked.margin ?? base.margin,
+      slot: locked.slot ?? base.slot,
+      web: locked.web ?? base.web,
+      hook: locked.hook ?? base.hook,
+      hookAngle: locked.hookAngle ?? base.hookAngle,
+      length: locked.length ?? base.length,
+      truss: (locked.truss ?? (base.truss ? 1 : 0)) >= 0.5,
+    };
+  }
+  override fields(): Field[] {
+    if (!this.picks.length) return [];
+    const v = this.values({});
+    return [
+      { key: 'thickness', label: t("Sheet thickness"), kind: 'length', value: v.thickness },
+      { key: 'margin', label: t("Edge margin"), kind: 'length', value: v.margin },
+      { key: 'slot', label: t("Slot width"), kind: 'length', value: v.slot },
+      { key: 'web', label: t("Web width"), kind: 'length', value: v.web },
+      { key: 'hook', label: t("Hook length"), kind: 'length', value: v.hook },
+      { key: 'hookAngle', label: t("Hook angle"), kind: 'angle', value: v.hookAngle },
+      { key: 'length', label: t("Slot length"), kind: 'length', value: v.length },
+      { key: 'truss', label: t("Truss (1) / same way (0)"), kind: 'count', value: v.truss ? 1 : 0 },
+    ];
+  }
+  private run(ctx: Context, locked: Locked) {
+    const v = this.values(locked);
+    const r = bendRelief(ctx.sketch, this.picks[0]!.entity!, v, locked.hookAngle === undefined);
+    this.last = 'error' in r ? null : { slots: r.slots, narrowest: r.narrowest, hookAngle: r.hookAngle, web: v.web, asked: v.hookAngle };
+    return { r, v };
+  }
+  override preview(ctx: Context, _c: Vec, _h: Hit, locked: Locked): Preview {
+    if (!this.picks.length) return none();
+    const { r } = this.run(ctx, locked);
+    if ('error' in r) return none();
+    const line = entityOf(ctx.sketch, this.picks[0]!.entity);
+    return { ...none(), shapes: r.created.map((id) => shapeOf(r.sketch, r.sketch.entities.find((e) => e.id === id)!)), removed: line ? [shapeOf(ctx.sketch, line)] : [] };
+  }
+  click(ctx: Context, hit: Hit, locked: Locked): Step {
+    if (!this.picks.length) {
+      if (entityOf(ctx.sketch, hit.entity)?.kind !== 'line' || hit.point !== null) return { kind: 'error', message: t("Click a straight line as the bend line.") };
+      this.picks.push(hit);
+      return { kind: 'more' };
+    }
+    return this.enter(ctx, hit.at, locked);
+  }
+  override enter(ctx: Context, _c: Vec, locked: Locked): Step {
+    if (!this.picks.length) return { kind: 'more' };
+    const { r, v } = this.run(ctx, locked);
+    if ('error' in r) return { kind: 'error', message: t(r.error) };
+    this.set = { ...v, hookAngle: locked.hookAngle ?? this.set.hookAngle };
+    this.reset();
+    return { kind: 'apply', sketch: r.sketch, select: r.created, done: true };
+  }
+}
+
+const fmt = (v: number): string => (Math.round(v * 100) / 100).toLocaleString();
+
 /** Whether two lines run the same way, within half a degree. */
 function parallel(s: Sketch, a: Entity & { kind: 'line' }, b: Entity & { kind: 'line' }): boolean {
   const pa = point(s, a.a), qa = point(s, a.b), pb = point(s, b.a), qb = point(s, b.b);
@@ -532,6 +613,7 @@ export function createAction(id: ActionId): Action {
     case 'mirror': return new Mirror();
     case 'rpattern': return new RectPattern();
     case 'cpattern': return new CircPattern();
+    case 'bend': return new BendRelief();
     case 'dimension': return new Dimensioning();
     default: return new Relate(id, id);
   }

@@ -2,6 +2,20 @@
 
 Versions use Semantic Versioning, with prerelease identifiers for alpha builds.
 
+## Unreleased
+
+- New sketch tool **Bend relief** (Modify group): click a straight bend
+  line from edge to edge and it is cut into torsion slots for folding
+  sheet by hand. Each slot ends in angled hooks; the diagonal webs left
+  between the hooks twist instead of bending, so the faces turn about
+  their inner edges and do not wedge. Set sheet thickness, edge margin,
+  slot width, web width, hook length and angle, slot length, and truss
+  (webs alternating / \ / \) or all one way. Web, hook and slot length
+  follow the thickness unless typed. The narrowest web to any other cut
+  is checked; when hooks come too near other cuts they are flattened
+  until every web is as wide as asked. The bend line becomes
+  construction geometry and is not cut.
+
 ## 0.1.0-alpha.4.1 — 2026-09-25
 
 Fixes for running jobs on the laser's small PC.
