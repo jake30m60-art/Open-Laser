@@ -15,6 +15,9 @@ Versions use Semantic Versioning, with prerelease identifiers for alpha builds.
   is checked; when hooks come too near other cuts they are flattened
   until every web is as wide as asked. The bend line becomes
   construction geometry and is not cut.
+- Prepare has a **Bend relief** button beside Nest parts: set sheet and
+  webs there, then open a part of the job in the sketch with the bend
+  tool ready. Values set there or in the sketch are shared and kept.
 
 ## 0.1.0-alpha.4.1 — 2026-09-25
 

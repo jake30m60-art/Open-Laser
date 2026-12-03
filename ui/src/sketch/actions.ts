@@ -9,6 +9,7 @@ import { breakAt, chains, chamfer, circularPattern, extend, fillet, mirror, offs
 import { axisFor, labelAnchor, measure } from './annotations';
 import type { Field, Locked } from './tools';
 import { bendDefaults, bendRelief, type BendOptions } from './bend-relief';
+import { bendSettings } from './bend-settings.svelte';
 
 export type ConstraintId = 'coincident' | 'collinear' | 'concentric' | 'midpoint' | 'fix' | 'parallel' | 'perpendicular' | 'hv' | 'tangent' | 'equal' | 'symmetric';
 export type ModifyId = 'trim' | 'extend' | 'break' | 'fillet' | 'chamfer' | 'offset' | 'mirror' | 'rpattern' | 'cpattern' | 'bend';
@@ -518,8 +519,6 @@ class Dimensioning extends Action {
 class BendRelief extends Action {
   readonly id = 'bend';
   readonly name = t("Bend relief");
-  /** The values last applied, offered again next time. */
-  private set: BendOptions = bendDefaults(2);
   /** What the last preview found, to report it in the hint. */
   private last: { slots: number; narrowest: number; hookAngle: number; web: number; asked: number } | null = null;
   override reset(): void { super.reset(); this.last = null; }
@@ -533,8 +532,10 @@ class BendRelief extends Action {
   }
   /** The options: typed values first; web, hook and length follow a typed thickness. */
   private values(locked: Locked): BendOptions {
-    const thickness = locked.thickness ?? this.set.thickness;
-    const base = thickness === this.set.thickness ? this.set : bendDefaults(thickness);
+    // The values set in Prepare or last applied here; a typed thickness brings its own webs and hooks.
+    const set = bendSettings.value;
+    const thickness = locked.thickness ?? set.thickness;
+    const base = thickness === set.thickness ? set : { ...bendDefaults(thickness), margin: set.margin, slot: set.slot, hookAngle: set.hookAngle, truss: set.truss };
     return {
       thickness,
       margin: locked.margin ?? base.margin,
@@ -585,7 +586,7 @@ class BendRelief extends Action {
     if (!this.picks.length) return { kind: 'more' };
     const { r, v } = this.run(ctx, locked);
     if ('error' in r) return { kind: 'error', message: t(r.error) };
-    this.set = { ...v, hookAngle: locked.hookAngle ?? this.set.hookAngle };
+    bendSettings.set(v);
     this.reset();
     return { kind: 'apply', sketch: r.sketch, select: r.created, done: true };
   }

@@ -4179,5 +4179,17 @@
   "Every bend value must be above zero.": "Alle Werte der Biegekante müssen größer als null sein.",
   "The hook angle must lie between 0° and 90°.": "Der Hakenwinkel muss zwischen 0° und 90° liegen.",
   "The bend line is too short for this margin.": "Die Biegelinie ist für diesen Randabstand zu kurz.",
-  "That would make more than 2000 slots.": "Das würde mehr als 2000 Schlitze ergeben."
+  "That would make more than 2000 slots.": "Das würde mehr als 2000 Schlitze ergeben.",
+  "Cuts a bend line into slots with angled hooks, so sheet can be folded by hand. The diagonal webs left between the hooks twist instead of bending, and the faces turn about their inner edges without wedging.": "Zerlegt eine Biegelinie in Schlitze mit schrägen Haken, damit sich Blech von Hand kanten lässt. Die diagonalen Stege zwischen den Haken verdrehen sich, statt sich zu biegen, und die Flächen drehen um ihre Innenkanten, ohne sich zu verkeilen.",
+  "Web layout": "Steganordnung",
+  "Truss": "Fachwerk",
+  "Webs alternate / \\ / \\; the fold does not walk sideways": "Stege wechseln / \\ / \\; die Kante verzieht sich nicht seitlich",
+  "Same way": "Gleichsinnig",
+  "All webs lean the same way": "Alle Stege in dieselbe Richtung",
+  "Web, hook and slot length follow a new sheet thickness. Hooks coming too near other cuts are flattened until every web is as wide as set. Straight webs without hooks would need slots of at least {0} for a 90° fold.": "Steg, Haken und Schlitzlänge passen sich einer neuen Blechstärke an. Haken, die anderen Schnitten zu nahe kommen, werden abgeflacht, bis jeder Steg so breit ist wie eingestellt. Gerade Stege ohne Haken bräuchten für 90° Schlitze von mindestens {0}.",
+  "Values from the sheet thickness": "Werte aus der Blechstärke",
+  "Open in sketch with bend tool": "In Skizze mit Biegekante öffnen",
+  "No part in this job.": "Kein Teil in diesem Auftrag.",
+  "Click a bend line from edge to edge, or draw one first with the line tool.": "Biegelinie von Kante zu Kante anklicken oder zuerst mit dem Linienwerkzeug zeichnen.",
+  "Sheet and webs": "Blech und Stege"
 }

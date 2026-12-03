@@ -43,7 +43,7 @@ export interface Picking {
 const DRAW_BAR = ['fit', 'zoom-in', 'zoom-out', 'snap', 'grid', 'origin', 'layer', 'mirror-x', 'mirror-y', 'turn', 'scale', 'center', 'reset', 'group', 'ungroup', 'copy', 'paste', 'delete', 'whole-part', 'deselect', 'undo', 'redo'];
 
 /** The machining bar's default order: every machining tool, then nesting and copying. */
-const MACHINING_BAR = ['sheet', 'measure', ...FEATURE_IDS.flatMap((id) => (id === 'leads' ? ['leads', 'leadout'] : [id])), 'engrave', 'nest', 'simulation', 'copy'];
+const MACHINING_BAR = ['sheet', 'measure', ...FEATURE_IDS.flatMap((id) => (id === 'leads' ? ['leads', 'leadout'] : [id])), 'engrave', 'nest', 'bend', 'simulation', 'copy'];
 
 /** A saved order keeps only known tools and gains tools added since it was saved. */
 function withAll(order: string[], all: string[]): string[] {
@@ -95,7 +95,7 @@ class Ui {
    *  the library is not picking. */
   partPicks = $state<string[] | null>(null);
   selectedRecipe = $state<string | null>(null);
-  setupPanel = $state<FeatureId | 'leadout' | 'copy' | 'clipboard' | 'nest' | 'engrave' | 'simulation' | 'sheet' | 'measure' | null>(null);
+  setupPanel = $state<FeatureId | 'leadout' | 'copy' | 'clipboard' | 'nest' | 'bend' | 'engrave' | 'simulation' | 'sheet' | 'measure' | null>(null);
   /** The layer the machining panels edit; none edits the job's own. */
   machiningLayer = $state<string | null>(null);
   /** The layer whose settings sheet is open. */
