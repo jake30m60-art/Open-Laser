@@ -44,7 +44,7 @@ impl Coordinator {
         draft.current.features.leads =
             self.last_features.as_ref().and_then(|l| l.features.leads.clone());
         self.leave_draft();
-        self.draft_generation += 1;
+        self.opened_another_draft();
         self.draft = Some(draft);
         self.reprepare();
         Ok(())

@@ -330,7 +330,7 @@ impl Coordinator {
         set.active = index;
         set.pages[index].load(draft);
         draft.current.sheets = Some(set);
-        self.draft_generation += 1;
+        self.opened_another_draft();
         self.reprepare();
         Ok(())
     }

@@ -317,12 +317,15 @@ async fn a_job_runs_to_completion() {
     let document = shared.lock().await.document();
     assert_eq!(document.message.as_ref().map(|m| m.text.as_str()), Some("Job finished"));
     assert!(!document.can_resume);
+    assert!(document.execution.is_some(), "the finished run stays shown until another job opens");
 
     // A new draft on the same recipe starts from the saved job's features.
     let mut coordinator = shared.lock().await;
     let part = coordinator.document().library.parts[0].id.clone();
     let recipe = coordinator.document().library.recipes[0].id.clone();
     coordinator.open_part(&part).unwrap();
+    // The finished run gives way: the machine tab shows the new job.
+    assert!(coordinator.document().execution.is_none());
     coordinator.set_recipe(&recipe).unwrap();
     let draft = coordinator.document().draft.unwrap();
     assert!(draft.features.leads.is_some());

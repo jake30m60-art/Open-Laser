@@ -824,6 +824,23 @@ impl Coordinator {
         self.revisions.execution += 1;
     }
 
+    /// Another job or sheet was opened. A run that has ended no longer
+    /// stands for what the machine tab shows: it gives way, so the new job
+    /// appears on the sheet at once. A running, paused or failed run stays.
+    pub(crate) fn opened_another_draft(&mut self) {
+        use openlaser_controller::state::ProgramState;
+        self.draft_generation += 1;
+        let live = self.machine.state().program.as_ref().is_some_and(|p| {
+            matches!(p.state, ProgramState::Running | ProgramState::Finishing | ProgramState::Held)
+        });
+        if live || self.held.is_some() || self.execution.is_none() {
+            return;
+        }
+        self.completed_sheet = None;
+        self.postflight = None;
+        self.execution_changed(None);
+    }
+
     pub(crate) fn execution_changed(&mut self, execution: Option<Arc<ExecutionView>>) {
         self.execution = execution;
         self.revisions.execution += 1;
@@ -1522,7 +1539,7 @@ impl Coordinator {
             Some(FeatureSource { job: job.id.clone(), name: job.name.clone(), at: job.updated });
         self.leave_draft();
         let draft = self.retained(&format!("job-{id}"))?.unwrap_or(draft);
-        self.draft_generation += 1;
+        self.opened_another_draft();
         self.draft = Some(draft);
         self.reprepare();
         Ok(())

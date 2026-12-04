@@ -1306,17 +1306,22 @@ async fn reset_after_stop(shared: &Shared) {
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    {
-        let mut c = shared.lock().await;
+    let head = {
+        let c = shared.lock().await;
         if c.operation.is_some() {
             return;
         }
-        c.reset_after_stop();
-    }
+        c.bound().is_ok_and(|b| b.head_enabled)
+    };
     // The head's own reference search: straight up to its upper reference.
-    let head = shared.lock().await.bound().is_ok_and(|b| b.head_enabled);
+    // It comes first, and the job is cleared once it is done, so the screen
+    // offers Start only when nothing moves any more.
     if head && let Err(error) = shared.machine.home(true).await {
         shared.lock().await.note(format!("Stop: the head did not return up: {error}"), true);
+    }
+    let mut c = shared.lock().await;
+    if c.operation.is_none() {
+        c.reset_after_stop();
     }
 }
 

@@ -155,7 +155,7 @@ impl Coordinator {
         if self.draft.as_ref().is_some_and(|current| self::key(current) != key) {
             self.leave_draft();
         }
-        self.draft_generation += 1;
+        self.opened_another_draft();
         self.draft = Some(draft);
         self.reprepare();
         Ok(())
