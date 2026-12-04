@@ -91,6 +91,7 @@
     { id: 'mirror', label: t("Mirror"), icon: 'M12 3v18M9 7L4 17h5zM15 7l5 10h-5z' },
     { id: 'rpattern', label: t("Rectangular pattern"), icon: 'M4 4h5v5H4zM15 4h5v5h-5zM4 15h5v5H4zM15 15h5v5h-5z' },
     { id: 'cpattern', label: t("Circular pattern"), icon: 'M12 3a2 2 0 1 0 0 4a2 2 0 1 0 0-4M19 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4M12 17a2 2 0 1 0 0 4a2 2 0 1 0 0-4M5 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4' },
+    { id: 'bend', label: t("Bend relief"), icon: 'M2 12h6l3.5-3M8.5 15l3.5-3h4l3.5-3M16.5 15l3.5-3h2M4 5h16M4 19h16' },
   ];
   const RELATE: Button<ActionId>[] = [
     { id: 'coincident', label: t("Coincident"), glyph: '•' },
