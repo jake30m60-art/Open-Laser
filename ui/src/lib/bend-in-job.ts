@@ -8,6 +8,7 @@ import { bendRelief, type BendOptions } from '../sketch/bend-relief';
 import { toDxf } from '../sketch/dxf';
 import { fromDrawing } from '../sketch/from-drawing';
 import { addEntity, addPoint, isSketch } from '../sketch/model';
+import { supersede } from './supersede';
 
 type Point = [number, number];
 
@@ -43,5 +44,6 @@ export async function bendPart(draft: DraftView, part: string, a: Point, b: Poin
   const { id } = await api.importPart(fileName, bytes.buffer as ArrayBuffer);
   await api.savePartSketch(id, result.sketch);
   await api.replaceDraftPart(part, id, draft.revision);
+  await supersede(part, id);
   return { slots: result.slots, narrowest: result.narrowest };
 }

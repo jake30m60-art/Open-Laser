@@ -15,6 +15,7 @@
   import wasmUrl from '@salusoft89/planegcs/dist/planegcs_dist/planegcs.wasm?url';
   import { api } from '../api/client';
   import { server } from '../stores/server.svelte';
+  import { supersede } from '../lib/supersede';
   import { ui } from '../stores/ui.svelte';
   import { osk } from '../lib/osk.svelte';
   import { explain } from '../lib/format';
@@ -675,6 +676,7 @@
       if(store.target==='replace' && store.sourcePart && server.doc?.draft) await api.replaceDraftPart(store.sourcePart,id,server.doc.draft.revision);
       else if (store.target === 'add' && server.doc?.draft) await api.addParts([id]);
       else await api.openPart(id);
+      await supersede(store.sourcePart, id);
       store.bindPart(id);
       ui.tab = 'setup';
       ui.say(store.target === 'replace' ? t('Part saved in the job. Check the settings of changed contours.') : warnings?.length ? t("Sketch added as a part · {0}", warnings.join(' · ')) : t("Sketch added as a part. Choose a material to prepare it for cutting."));
