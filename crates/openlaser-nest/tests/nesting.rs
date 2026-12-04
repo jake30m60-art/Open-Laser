@@ -635,3 +635,17 @@ fn many_copies_need_a_plain_rectangular_sheet() {
     .unwrap_err();
     assert!(error.message.contains("rectangular sheet"), "{}", error.message);
 }
+
+#[test]
+fn a_zero_length_path_piece_is_checked_where_it_lies() {
+    let stock = rect(0., 0., 100., 100.);
+    let dot = |x: f64| Contour {
+        layer: "Lead".into(),
+        curves: vec![
+            Curve::Line { start: Point::new(10., 10.), end: Point::new(x, 10.) },
+            Curve::Line { start: Point::new(x, 10.), end: Point::new(x, 10.) },
+        ],
+    };
+    openlaser_nest::check_region(&stock, &[], &[dot(20.)], 1.).unwrap();
+    assert!(openlaser_nest::check_region(&stock, &[], &[dot(99.5)], 1.).is_err());
+}

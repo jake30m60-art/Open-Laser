@@ -102,6 +102,12 @@ pub fn check_region(
             }
         }
         for curve in &contour.curves {
+            // A piece of path too short to be a curve (a zero-length lead or
+            // overcut remainder) moves the head nowhere: check where it is.
+            if curve.length() <= 1e-9 && curve.start().is_finite() && curve.end().is_finite() {
+                check.path([curve.start(), curve.end()].into_iter())?;
+                continue;
+            }
             check.path(sample(curve)?.into_iter())?;
         }
     }
