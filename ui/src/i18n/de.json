@@ -1220,9 +1220,9 @@
   "Pause preview": "Vorschau pausieren",
   "Play cut order": "Schnittpfad abspielen",
   "Pick parts": "Teile auswählen",
-  "Folder": "Ordner",
+  "Folder": "Projekt",
   "Search parts and jobs": "Teile und Aufträge suchen",
-  "Empty folder": "Leerer Ordner",
+  "Empty folder": "Leeres Projekt",
   "Import DXF or SVG, or move parts here.": "DXF oder SVG importieren oder Teile hierher verschieben.",
   "History": "Verlauf",
   "{0} items": "{0} Einträge",
@@ -1391,7 +1391,7 @@
   "Edit engraving run-ups": "Gravur-Anlauf bearbeiten",
   "Geometry error": "Geometriefehler",
   "Show error · contour {0}": "Fehler anzeigen · Kontur {0}",
-  "New project": "Neues Projekt",
+  "New project": "Neue Skizze",
   "Edit drawing in sketch": "Zeichnung als Skizze bearbeiten",
   "Editing source geometry. Save creates a new part and opens a new project; the original remains available.": "Quellgeometrie wird bearbeitet. Übernehmen erstellt ein neues Teil und öffnet ein neues Projekt; das Original bleibt verfügbar.",
   "Creates a new project from this sketch. Existing jobs remain available.": "Erstellt aus dieser Skizze ein neues Projekt. Bestehende Aufträge bleiben verfügbar.",
@@ -4205,5 +4205,10 @@
   "Bend line cut: {0} slots, narrowest web {1}": "Biegekante geschnitten: {0} Schlitze, schmalster Steg {1}",
   "Cutting the bend reliefs…": "Biegeschlitze werden erzeugt…",
   "Now tap the other end of the bend line, on the opposite edge": "Jetzt das andere Ende der Biegekante antippen, an der gegenüberliegenden Kante",
-  "Tap the edge of the part where the bend line starts": "Die Teilekante antippen, wo die Biegekante beginnt"
+  "Tap the edge of the part where the bend line starts": "Die Teilekante antippen, wo die Biegekante beginnt",
+  "Move “{0}”": "„{0}“ verschieben",
+  "Move to folder": "In ein Projekt verschieben",
+  "No folders yet: make one with Folder in the library.": "Noch keine Projekte: mit „Projekt“ oben in der Bibliothek eines anlegen.",
+  "Could not move the sketch.": "Die Skizze konnte nicht verschoben werden.",
+  "New folder name": "Name des Projekts (Kunde oder Auftrag)"
 }

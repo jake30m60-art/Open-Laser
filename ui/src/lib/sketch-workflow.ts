@@ -8,7 +8,8 @@ import { ui } from '../stores/ui.svelte';
 import { explain } from './format';
 import { t } from '../i18n/index';
 export function beginProject(target: 'new' | 'add' = 'new'): void {
-  sketchStore.begin(emptySketch(),t(target === 'new' ? 'New project' : 'New sketch'),target);
+  // A new sketch belongs to the folder (project) open in the library.
+  sketchStore.begin(emptySketch(),t(target === 'new' ? 'New project' : 'New sketch'),target,undefined,undefined,ui.folder);
   ui.setupPanel = null; ui.tab = 'sketch';
 }
 export async function editPart(id: string, contour?: number): Promise<void> {
@@ -21,7 +22,8 @@ export async function editPart(id: string, contour?: number): Promise<void> {
     const bridged=replacement && current?.features.bridges?.connections.length ? (await api.bridgedPart(id)).drawing : null;
     // A DXF part as imported opens with its ellipses and splines as drawn.
     const exact=!bridged && !isSketch(sketch) && contour === undefined ? (await api.partSketchSource(id).catch(() => null))?.curves ?? null : null;
-    sketchStore.begin(bridged ? fromDrawing(bridged) : isSketch(sketch)?sketch:exact?fromSource(exact):fromDrawing(drawing),name,replacement?'replace':'new',id,replacement?current?.key:undefined);
+    sketchStore.begin(bridged ? fromDrawing(bridged) : isSketch(sketch)?sketch:exact?fromSource(exact):fromDrawing(drawing),name,replacement?'replace':'new',id,replacement?current?.key:undefined,
+      server.doc?.library.parts.find(p=>p.id===id)?.folder ?? ui.folder);
     if(!bridged && !sketch && contour !== undefined && drawing.contours[contour]) {
       const first=drawing.contours.slice(0,contour).reduce((n,c)=>n+c.curves.length,0);
       sketchStore.select(sketchStore.sketch.entities.slice(first,first+drawing.contours[contour]!.curves.length).map(e=>e.id));

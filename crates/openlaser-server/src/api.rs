@@ -76,6 +76,7 @@ pub fn router(shared: Shared, ui_dir: std::path::PathBuf) -> Router {
         .route("/api/sketches/removed", get(removed_sketches))
         .route("/api/sketches/{id}", get(get_sketch).post(save_sketch).delete(remove_sketch))
         .route("/api/sketches/{id}/restore", post(restore_sketch))
+        .route("/api/sketches/{id}/folder", post(sketch_folder))
         .route("/api/draft/part/{id}/bridged", get(bridged_part_drawing))
         .route("/api/parts/{id}/sketch", post(save_part_sketch))
         .route("/api/draft/replace-part", post(replace_draft_part))
@@ -616,6 +617,26 @@ async fn save_sketch(
 ) -> Reply {
     document.id = id;
     let saved = shared.lock().await.sketches.save(document)?;
+    Ok(Json(json!({ "ok": true, "updated": saved.updated })))
+}
+
+#[derive(Deserialize)]
+struct SketchFolder {
+    folder: Option<String>,
+}
+
+async fn sketch_folder(
+    State(shared): State<Shared>,
+    Path(id): Path<String>,
+    Json(change): Json<SketchFolder>,
+) -> Reply {
+    let c = shared.lock().await;
+    if let Some(folder) = &change.folder
+        && !c.library.folders().iter().any(|f| f.id.to_string() == *folder)
+    {
+        return Err(Error::Request("that folder is not in the library".into()).into());
+    }
+    let saved = c.sketches.set_folder(&id, change.folder)?;
     Ok(Json(json!({ "ok": true, "updated": saved.updated })))
 }
 

@@ -10,6 +10,8 @@ export interface RemoteSummary {
   name: string;
   target: string;
   source_part?: string;
+  /** The library folder (project) it is filed in. */
+  folder?: string | null;
   outline: [number, number][][];
   updated: number;
 }
@@ -38,9 +40,9 @@ export async function removedRemote(): Promise<RemoteSummary[] | null> {
   return (await call<{ sketches: RemoteSummary[] }>('GET', '/api/sketches/removed'))?.sketches ?? null;
 }
 
-type Saved = { id: string; name: string; sketch: unknown; target: string; source_part?: string; job_key?: string; updated: number };
+type Saved = { id: string; name: string; sketch: unknown; target: string; source_part?: string; job_key?: string; folder?: string | null; updated: number };
 const fromSaved = (d: Saved): SketchDocument | null => isSketch(d.sketch)
-  ? { id: d.id, name: d.name, sketch: d.sketch, target: targetOf(d.target), sourcePart: d.source_part, jobKey: d.job_key, updated: d.updated }
+  ? { id: d.id, name: d.name, sketch: d.sketch, target: targetOf(d.target), sourcePart: d.source_part, jobKey: d.job_key, folder: d.folder ?? null, updated: d.updated }
   : null;
 
 /** One sketch from the server. */
@@ -52,7 +54,7 @@ export async function getRemote(id: string): Promise<SketchDocument | null> {
 /** Keeps a sketch on the server; the time it was saved, or null. */
 export async function saveRemote(doc: SketchDocument): Promise<number | null> {
   const reply = await call<{ updated: number }>('POST', `/api/sketches/${encodeURIComponent(doc.id)}`, {
-    id: doc.id, name: doc.name, sketch: doc.sketch, target: doc.target, source_part: doc.sourcePart, job_key: doc.jobKey, outline: outline(doc.sketch), updated: 0,
+    id: doc.id, name: doc.name, sketch: doc.sketch, target: doc.target, source_part: doc.sourcePart, job_key: doc.jobKey, folder: doc.folder ?? undefined, outline: outline(doc.sketch), updated: 0,
   });
   return reply?.updated ?? null;
 }
@@ -87,4 +89,9 @@ export function outline(sketch: Sketch): [number, number][][] {
   }
   for (const text of sketch.texts ?? []) out.push(...placedText(text));
   return out;
+}
+
+/** Files a sketch in a library folder, or at the top level with null. */
+export async function fileRemote(id: string, folder: string | null): Promise<boolean> {
+  return !!(await call('POST', `/api/sketches/${encodeURIComponent(id)}/folder`, { folder }));
 }

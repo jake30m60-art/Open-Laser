@@ -33,6 +33,9 @@ pub struct SketchDocument {
     /// The working job it was opened from, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job_key: Option<String>,
+    /// The library folder (project) it is filed in; none is the top level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     /// Polylines of its curves for the list's preview, in millimetres.
     #[serde(default)]
     pub outline: Vec<Vec<[f64; 2]>>,
@@ -53,6 +56,8 @@ pub struct SketchSummary {
     /// The library part it was opened from, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_part: Option<String>,
+    /// The library folder it is filed in; none is the top level.
+    pub folder: Option<String>,
     /// Polylines for the preview.
     pub outline: Vec<Vec<[f64; 2]>>,
     /// When it was last saved.
@@ -115,6 +120,7 @@ impl Store {
                 name: d.name,
                 target: d.target,
                 source_part: d.source_part,
+                folder: d.folder,
                 outline: d.outline,
                 updated: d.updated,
             })
@@ -169,6 +175,46 @@ impl Store {
         Ok(document)
     }
 
+    /// Files a sketch in a folder, or at the top level with none.
+    pub fn set_folder(&self, id: &str, folder: Option<String>) -> Result<SketchDocument> {
+        let mut document = self.get(id)?;
+        document.folder = folder;
+        self.save(document)
+    }
+
+    /// Whether any kept sketch is filed in `folder`.
+    #[must_use]
+    pub fn uses_folder(&self, folder: &str) -> bool {
+        self.list().iter().any(|s| s.folder.as_deref() == Some(folder))
+    }
+
+    /// Files each sketch that has no folder where the part it was made from
+    /// is filed, when that part is in one: the only case where its project
+    /// is certain. Other sketches stay where they are. Returns how many moved.
+    pub fn file_by_part(&self, folder_of: impl Fn(&str) -> Option<String>) -> usize {
+        let mut moved = 0;
+        for summary in self.list() {
+            let Some(folder) = summary
+                .folder
+                .is_none()
+                .then(|| summary.source_part.as_deref().and_then(&folder_of))
+                .flatten()
+            else {
+                continue;
+            };
+            let Ok(mut document) = self.get(&summary.id) else { continue };
+            let Ok(path) = self.path(&document.id, false) else { continue };
+            // Keep its time: filing it is not an edit.
+            document.folder = Some(folder);
+            if let Ok(bytes) = serde_json::to_vec(&document)
+                && openlaser_library::atomic_write(&path, &bytes).is_ok()
+            {
+                moved += 1;
+            }
+        }
+        moved
+    }
+
     /// Moves a sketch to the removed ones, where it can be restored.
     pub fn remove(&self, id: &str) -> Result<()> {
         let from = self.path(id, false)?;
@@ -198,6 +244,7 @@ mod tests {
             target: "new".into(),
             source_part: None,
             job_key: None,
+            folder: None,
             outline: vec![vec![[0., 0.], [10., 0.]]],
             updated: 0,
         }
@@ -221,6 +268,24 @@ mod tests {
             store.save(SketchDocument { sketch: serde_json::json!({}), ..doc("bad") }).is_err()
         );
         assert!(store.get("../x").is_err());
+        drop(std::fs::remove_dir_all(&root));
+    }
+
+    #[test]
+    fn files_only_sketches_whose_part_has_a_folder() {
+        let root = std::env::temp_dir().join(format!("ol-sketch-folders-{}", std::process::id()));
+        let store = Store::open(&root).unwrap();
+        store.save(SketchDocument { source_part: Some("p1".into()), ..doc("a") }).unwrap();
+        store.save(SketchDocument { source_part: Some("p2".into()), ..doc("b") }).unwrap();
+        store.save(doc("c")).unwrap();
+        let moved = store.file_by_part(|part| (part == "p1").then(|| "kunde".to_owned()));
+        assert_eq!(moved, 1);
+        assert_eq!(store.get("a").unwrap().folder.as_deref(), Some("kunde"));
+        assert!(store.get("b").unwrap().folder.is_none());
+        assert!(store.get("c").unwrap().folder.is_none());
+        assert!(store.uses_folder("kunde"));
+        store.set_folder("a", None).unwrap();
+        assert!(!store.uses_folder("kunde"));
         drop(std::fs::remove_dir_all(&root));
     }
 }

@@ -4,15 +4,16 @@ import { api } from '../api/client';
 import { isSketch } from '../sketch/model';
 import { server } from '../stores/server.svelte';
 
-/** Puts the new version `id` where `old` was filed and removes `old` when a
- *  sketch made it. A drawing imported from a file stays, and so does any
- *  part a saved job still uses (the server refuses to remove it). */
-export async function supersede(old: string | undefined, id: string): Promise<void> {
-  if (!old || old === id) return;
-  const before = server.doc?.library.parts.find((p) => p.id === old);
+/** Files the new version `id` in `folder` (the sketch's project) or, with
+ *  none, where `old` was filed, and removes `old` when a sketch made it. A
+ *  drawing imported from a file stays, and so does any part a saved job
+ *  still uses (the server refuses to remove it). */
+export async function supersede(old: string | undefined, id: string, folder: string | null = null): Promise<void> {
+  const before = old && old !== id ? server.doc?.library.parts.find((p) => p.id === old) : undefined;
+  const target = folder ?? before?.folder ?? null;
+  if (target) await api.updatePart(id, { folder: target }).catch(() => undefined);
   if (!before) return;
-  if (before.folder) await api.updatePart(id, { folder: before.folder }).catch(() => undefined);
-  const source = await api.partDrawing(old).catch(() => null);
+  const source = await api.partDrawing(before.id).catch(() => null);
   if (!isSketch(source?.sketch)) return;
-  await api.removePart(old).catch(() => undefined);
+  await api.removePart(before.id).catch(() => undefined);
 }

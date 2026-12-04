@@ -620,6 +620,13 @@ fn save_library_job(library: &mut Library, draft: &Draft, name: &str) -> Result<
             .map(|id| library.part(id))
             .collect::<std::result::Result<Vec<_>, _>>()?;
         describe(&mut job, &parts);
+        // A new job goes into the project its parts are filed in, when they
+        // all share one.
+        if let Some(first) = parts.first()
+            && parts.iter().all(|p| p.folder == first.folder)
+        {
+            job.folder.clone_from(&first.folder);
+        }
     }
     Ok(match draft.saved_base.as_ref().filter(|base| library.job(&base.id).is_ok()) {
         Some(base) => {

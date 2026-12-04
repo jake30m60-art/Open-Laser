@@ -28,6 +28,8 @@ export class SketchStore {
   name = $state('Sketch');
   target = $state<SketchTarget>('add');
   documents = $state.raw<SketchDocument[]>([]);
+  /** The library folder (project) the open sketch is filed in; null at the top. */
+  folder = $state<string | null>(null);
   activeDocument = $state('');
   sourcePart = $state<string | undefined>();
   jobKey = $state<string | undefined>();
@@ -99,14 +101,14 @@ export class SketchStore {
     if (!full) return null;
     this.documents = this.documents.map((d) => (d.id === id ? full : d));
     if (id === this.activeDocument && !this.past.length) {
-      this.name = full.name; this.target = full.target; this.sourcePart = full.sourcePart; this.jobKey = full.jobKey;
+      this.name = full.name; this.target = full.target; this.sourcePart = full.sourcePart; this.jobKey = full.jobKey; this.folder = full.folder ?? null;
       this.sketch = primaryRelations(full.sketch); this.refreshFreedom();
     }
     return full;
   }
 
   private save(): void {
-    const document:SketchDocument={id:this.activeDocument,name:this.name,sketch:clone(this.sketch),target:this.target,sourcePart:this.sourcePart,jobKey:this.jobKey,updated:Math.floor(Date.now()/1000)};
+    const document:SketchDocument={id:this.activeDocument,name:this.name,sketch:clone(this.sketch),target:this.target,sourcePart:this.sourcePart,jobKey:this.jobKey,folder:this.folder,updated:Math.floor(Date.now()/1000)};
     this.documents=[...this.documents.filter(d=>d.id!==this.activeDocument),document];
     try { localStorage.setItem(ARCHIVE,JSON.stringify(this.documents.filter(d=>!d.remote))); localStorage.setItem(KEY, JSON.stringify({ name: this.name, sketch: this.sketch, target: this.target })); } catch { /* storage full or private */ }
     // A burst of edits goes to the server once, shortly after the last.
@@ -269,6 +271,13 @@ export class SketchStore {
   }
 
   bindPart(id:string): void {this.sourcePart=id;this.save();}
+  /** Files the open sketch in a library folder, or at the top level. */
+  fileIn(folder:string|null): void {this.folder=folder;this.save();}
+  /** Notes that the server filed sketch `id` elsewhere. */
+  filed(id:string,folder:string|null): void {
+    this.documents=this.documents.map(d=>d.id===id?{...d,folder}:d);
+    if(id===this.activeDocument)this.folder=folder;
+  }
 
   removedDocuments = $state<SketchDocument[]>([]);
   removeDocument(): void {
@@ -317,14 +326,15 @@ export class SketchStore {
     if(wanted?.remote){ const full = await this.load(id); if (!full) return false; }
     const doc=this.documents.find(d=>d.id===id); if(!doc)return false;
     this.save();
-    this.activeDocument=doc.id;this.name=doc.name;this.target=doc.target;this.sourcePart=doc.sourcePart;this.jobKey=doc.jobKey;
+    this.activeDocument=doc.id;this.name=doc.name;this.target=doc.target;this.sourcePart=doc.sourcePart;this.jobKey=doc.jobKey;this.folder=doc.folder ?? null;
     this.use(null);this.sketch=primaryRelations(doc.sketch);this.past=[];this.future=[];this.history();this.selection=new Set();this.view=null;this.save();this.refreshFreedom();
     return true;
   }
 
-  begin(sketch: Sketch, name: string, target: SketchTarget, sourcePart?:string, jobKey?:string): void {
+  begin(sketch: Sketch, name: string, target: SketchTarget, sourcePart?:string, jobKey?:string, folder:string|null=null): void {
     this.save();
     this.activeDocument='sketch-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);
+    this.folder = folder;
     this.sourcePart=sourcePart; this.jobKey=jobKey;
     this.past=[];this.future=[];this.history();
     this.target = target;
@@ -344,7 +354,7 @@ export class SketchStore {
 
 /** A server sketch in the list until it is opened. */
 function summaryDocument(r: RemoteSummary): SketchDocument {
-  return { id: r.id, name: r.name, sketch: emptySketch(), target: r.target === 'add' || r.target === 'replace' ? r.target : 'new', sourcePart: r.source_part, updated: r.updated, remote: true };
+  return { id: r.id, name: r.name, sketch: emptySketch(), target: r.target === 'add' || r.target === 'replace' ? r.target : 'new', sourcePart: r.source_part, folder: r.folder ?? null, updated: r.updated, remote: true };
 }
 
 export const sketchStore = new SketchStore();

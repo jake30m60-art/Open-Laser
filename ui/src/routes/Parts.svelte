@@ -3,7 +3,8 @@
 
   import { beginProject, editPart } from '../lib/sketch-workflow';
   import { sketchStore } from '../sketch/store.svelte';
-  import { listRemote, outline as sketchOutline, type RemoteSummary } from '../sketch/remote';
+  import { fileRemote, listRemote, outline as sketchOutline, type RemoteSummary } from '../sketch/remote';
+  import MoveToFolder from '../components/MoveToFolder.svelte';
   import SkippedFiles from '../components/SkippedFiles.svelte';
   import SheetLibrary from '../components/SheetLibrary.svelte';
   import StockEditor from '../components/StockEditor.svelte';
@@ -38,11 +39,11 @@
   let remoteSketches = $state<RemoteSummary[] | null>(null);
   $effect(() => { if (kindFilter === 'sketch' || kindFilter === 'all') void listRemote().then((r) => { remoteSketches = r; }); });
   const sketchCards = $derived.by((): Card[] => {
-    const from = remoteSketches ?? sketchStore.documents.filter((d) => !d.remote).map((d) => ({ id: d.id, name: d.name, outline: sketchOutline(d.sketch), updated: d.updated ?? 0 }));
+    const from = remoteSketches ?? sketchStore.documents.filter((d) => !d.remote).map((d) => ({ id: d.id, name: d.name, folder: d.folder ?? null, outline: sketchOutline(d.sketch), updated: d.updated ?? 0 }));
     return from.map((s) => {
       const box = boxOf(s.outline);
       return {
-        id: s.id, kind: 'sketch', name: s.name, search: '', folder: null, laser: null, material: '',
+        id: s.id, kind: 'sketch', name: s.name, search: '', folder: s.folder ?? null, laser: null, material: '',
         size: box ? `${quantityOf(box.maxX - box.minX, 'mm')} × ${quantityOf(box.maxY - box.minY, 'mm')}` : t('Empty sketch'),
         contours: 0, favourite: false, updated: s.updated, outline: s.outline, parts: 0,
       };
@@ -128,11 +129,11 @@
         .sort((a, b) => b[0] - a[0])
         .map((x) => x[1]);
     }
-    // Sketches have no folders: they all show together.
-    return favourites || kindFilter === 'sketch' ? items : items.filter((c) => (c.folder ?? null) === ui.folder);
+    // Sketches are filed in folders (projects) as parts and jobs are.
+    return favourites ? items : items.filter((c) => (c.folder ?? null) === ui.folder);
   });
   const folders = $derived(
-    q || kindFilter === 'sketch' ? []
+    q ? []
     : favourites ? library.folders.filter((f) => f.favourite)
     : library.folders.filter((f) => (f.parent ?? null) === ui.folder).sort((a, b) => Number(b.favourite) - Number(a.favourite)),
   );
@@ -221,6 +222,18 @@
   function starFolder(e: MouseEvent, folder: Folder): void {
     e.stopPropagation();
     api.updateFolder(folder.id, { favourite: !folder.favourite }).catch((error) => ui.say(explain(error), true));
+  }
+
+  /** The card being filed in another folder, if any. */
+  let moving = $state<Card | null>(null);
+  async function moveCard(card: Card, folder: string | null): Promise<void> {
+    if (card.kind === 'part') await api.updatePart(card.id, { folder });
+    else if (card.kind === 'job') await api.updateJob(card.id, { folder });
+    else if (card.kind === 'sketch') {
+      if (!await fileRemote(card.id, folder)) throw new Error(t('Could not move the sketch.'));
+      sketchStore.filed(card.id, folder);
+      remoteSketches = (remoteSketches ?? []).map((r) => (r.id === card.id ? { ...r, folder } : r));
+    }
   }
 
   /** Removes a sketch from the list; the sketch page can bring it back. */
@@ -362,6 +375,12 @@
               <i class="ic ic-trash"></i>
             </button>
           {/if}
+          {#if (c.kind === 'part' || c.kind === 'job' || c.kind === 'sketch') && !picking}
+            <button class="fav move-card" title={t('Move to folder')} aria-label={t('Move to folder')}
+              onclick={(e) => { e.stopPropagation(); moving = c; }}>
+              <i class="ic ic-folder"></i>
+            </button>
+          {/if}
           {#if c.kind === 'part' && !picking}
             <button class="fav edit-sketch" title={t('Edit as sketch')} aria-label={t('Edit as sketch')}
               onclick={(e) => { e.stopPropagation(); void editPart(c.id); }}>
@@ -410,6 +429,7 @@
   </div>
 {/if}
 </section>
+{#if moving}{@const m = moving}<MoveToFolder name={m.name} current={m.folder} onmove={(folder) => moveCard(m, folder)} onclose={() => (moving = null)} />{/if}
 {#if editingStock}<StockEditor id={editingStock} onclose={() => editingStock = null} />{/if}
 
 {#if kindFilter !== 'sheet'}{#if picking}<PartPicks shown={shownParts} />{:else}<PartsSide />{/if}{/if}
@@ -418,6 +438,7 @@
 <style>
   .sheet-library-page { grid-column:1 / -1; }
   :global(.card) .edit-sketch { right:56px; }
+  :global(.card) .move-card { right:auto; left:8px; }
   .edit-sketch svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
   .toolbar.parts-head { flex-shrink:0; justify-content:space-between; gap:12px; min-height:calc(var(--touch) + 25px); }
   .parts-actions { display:flex; align-items:center; gap:8px; min-width:0; }

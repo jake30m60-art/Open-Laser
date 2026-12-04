@@ -286,6 +286,15 @@ impl Coordinator {
         let fonts = crate::font_store::Store::open(&config.data_dir).map_err(|e| e.to_string())?;
         let sketches =
             crate::sketch_store::Store::open(&config.data_dir).map_err(|e| e.to_string())?;
+        let filed = sketches.file_by_part(|part| {
+            library
+                .part(&Id::from(part))
+                .ok()
+                .and_then(|p| p.folder.as_ref().map(ToString::to_string))
+        });
+        if filed > 0 {
+            tracing::info!(filed, "sketches filed in the folder of the part they were made from");
+        }
         let preflight = crate::preflight::PreflightPreferences::open(&config.data_dir)
             .map_err(|e| e.to_string())?;
         let soft = crate::soft_settings::SoftSettings::open(&config.data_dir)
@@ -1111,6 +1120,7 @@ impl Coordinator {
     pub fn remove_folder(&mut self, id: &Id) -> Result<()> {
         if self.inventory.iter().any(|i| i.folder.as_ref() == Some(id))
             || self.sheet_store.remnants().iter().any(|r| r.folder.as_ref() == Some(id))
+            || self.sketches.uses_folder(&id.to_string())
         {
             return Err(Error::Refused("the folder is not empty".into()));
         }
