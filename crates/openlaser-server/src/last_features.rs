@@ -27,9 +27,15 @@ pub fn open(root: &Path) -> Option<Last> {
         .ok()
 }
 
-/// Keeps `features` as the last machining set; failures only warn.
-pub fn save(root: &Path, features: &Features) -> Last {
-    let last = Last { features: features.reusable(), at: openlaser_library::now() };
+/// Keeps `features` as the last machining set; failures only warn. Leads
+/// switched off on one job keep the shape chosen before, so the next job
+/// starts with it again: only choosing other leads replaces it.
+pub fn save(root: &Path, features: &Features, previous: Option<&Last>) -> Last {
+    let mut features = features.reusable();
+    if features.leads.is_none() {
+        features.leads = previous.and_then(|p| p.features.leads.clone());
+    }
+    let last = Last { features, at: openlaser_library::now() };
     match serde_json::to_vec_pretty(&last) {
         Ok(bytes) => {
             if let Err(error) = openlaser_library::atomic_write(&root.join(FILE), &bytes) {
@@ -52,9 +58,19 @@ mod tests {
         assert!(open(&root).is_none());
         let mut features = Features::default();
         features.start.spots.push(openlaser_core::features::Spot { contour: 0, fraction: 0.5 });
-        let saved = save(&root, &features);
+        let saved = save(&root, &features, None);
         assert!(saved.features.start.spots.is_empty());
         assert_eq!(open(&root).unwrap(), saved);
+        let leads: openlaser_core::features::Leads = serde_json::from_value(serde_json::json!({
+            "side": "auto", "clearance": 1.3, "closed_only": true,
+            "entry": {"shape": "line_arc", "length": 0.5, "radius": 1.0, "angle": 90.0},
+            "exit": null, "overrides": []
+        }))
+        .unwrap();
+        features.leads = Some(leads.clone());
+        let chosen = save(&root, &features, Some(&saved));
+        features.leads = None;
+        assert_eq!(save(&root, &features, Some(&chosen)).features.leads, Some(leads));
         std::fs::remove_dir_all(root).ok();
     }
 }

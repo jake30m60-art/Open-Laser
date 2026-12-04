@@ -1533,6 +1533,8 @@ impl Coordinator {
             .as_ref()
             .filter(|last| source.as_ref().is_none_or(|(_, _, at, _)| last.at > *at))
             .map(|last| last.features.clone());
+        // The leads chosen last apply to every new material, older job or not.
+        let last_leads = self.last_features.as_ref().and_then(|l| l.features.leads.clone());
         let dxf = self.draft.as_ref().is_some_and(|d| self.any_dxf(&d.current.parts));
         let draft =
             self.draft.as_mut().ok_or_else(|| Error::Refused("open a part first".into()))?;
@@ -1587,13 +1589,27 @@ impl Coordinator {
             draft.current.features = with_material_defaults(&draft.current.features, features);
             draft.current.feature_source = Some(FeatureSource { job, name, at });
         }
+        if let Some(mut leads) = last_leads {
+            leads.overrides = draft
+                .current
+                .features
+                .leads
+                .as_ref()
+                .map(|l| l.overrides.clone())
+                .unwrap_or_default();
+            draft.current.features.leads = Some(leads);
+        }
         self.reprepare();
         Ok(())
     }
 
     /// Sets the draft's features.
     pub fn set_features(&mut self, features: Features) -> Result<()> {
-        self.last_features = Some(crate::last_features::save(&self.config.data_dir, &features));
+        self.last_features = Some(crate::last_features::save(
+            &self.config.data_dir,
+            &features,
+            self.last_features.as_ref(),
+        ));
         let draft = self.draft_mut()?;
         draft.remember();
         draft.current.features = features;

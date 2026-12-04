@@ -40,6 +40,9 @@ impl Coordinator {
         let mut draft = Draft::new(sources.clone());
         draft.current.placed = arrange(&sources, 0..parts.len(), None, self.row_width(), 0..);
         draft.current.correction = correction;
+        // A new job starts with the leads chosen last, whatever the material.
+        draft.current.features.leads =
+            self.last_features.as_ref().and_then(|l| l.features.leads.clone());
         self.leave_draft();
         self.draft_generation += 1;
         self.draft = Some(draft);
