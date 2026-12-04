@@ -47,11 +47,20 @@
 <p class="feat-desc">{t("Cuts a bend line into slots with angled hooks, so sheet can be folded by hand. The diagonal webs left between the hooks twist instead of bending, and the faces turn about their inner edges without wedging.")}</p>
 
 <div class="stack">
-  {#each draft.parts as part (part.id)}
-    <button class="btn btn-primary block" onclick={() => open(part.id)}>{t("Open in sketch with bend tool")}: {nameOf(part.id)}</button>
+  {#if draft.parts.length}
+    <button class="btn btn-primary lg block" class:on={!!ui.bendPicking} onclick={() => (ui.bendPicking = ui.bendPicking ? null : { first: null, busy: false })}>
+      {ui.bendPicking ? t("Stop picking bend lines") : t("Pick a bend line on the part")}
+    </button>
+    <p class="muted">{t("Tap the part's edge where the bend starts, then the opposite edge: the slots are cut along that line with the values below, and the part in the job is replaced. Undo brings the part back.")}</p>
+    <details>
+      <summary class="muted">{t("Or draw the bend line in the sketch")}</summary>
+      {#each draft.parts as part (part.id)}
+        <button class="btn btn-ghost block" onclick={() => open(part.id)}>{t("Open in sketch with bend tool")}: {nameOf(part.id)}</button>
+      {/each}
+    </details>
   {:else}
     <p class="muted">{t("No part in this job.")}</p>
-  {/each}
+  {/if}
 </div>
 
 <h3>{t("Sheet and webs")}</h3>

@@ -110,6 +110,8 @@ class Ui {
   nestPicking = $state(false);
   /** A tap on the drawing sets the point the origin stands for. */
   originPicking = $state(false);
+  /** Picking a bend line on a part: its first end once tapped. */
+  bendPicking = $state<{ first: import('../api').PickView | null; busy: boolean } | null>(null);
   selectionEpoch = $state(0);
   engravingLayer = $state<string | null>(null);
   engravingSession = $state(0);
