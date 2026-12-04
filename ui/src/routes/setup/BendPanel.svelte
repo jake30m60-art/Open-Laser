@@ -1,21 +1,24 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { t } from '../../i18n/index';
   import { quantity as measure } from '../../lib/units.svelte';
   import { osk } from '../../lib/osk.svelte';
+  import { explain } from '../../lib/format';
   import { server } from '../../stores/server.svelte';
   import { ui } from '../../stores/ui.svelte';
-  import { editPart } from '../../lib/sketch-workflow';
-  import { sketchStore } from '../../sketch/store.svelte';
   import { bendSettings } from '../../sketch/bend-settings.svelte';
+  import { bendSession } from '../../lib/bend-session.svelte';
   import type { BendOptions } from '../../sketch/bend-relief';
 
-  // Bend reliefs from the Prepare tab: set the sheet and the webs here, then
-  // open a part in the sketch with the bend tool ready and click its bend
-  // lines. Saving the sketch replaces the part in the job, as any edit does.
+  // Bend reliefs, all in this panel: tap a bend line on the part, see its
+  // slots on the sheet at once, change the values until they suit, then
+  // apply. The panel stays open for the next line; closing it tidies up the
+  // parts the bends made along the way.
   const doc = $derived(server.doc!);
   const draft = $derived(doc.draft!);
   const v = $derived(bendSettings.value);
-  const nameOf = (id: string) => doc.library.parts.find((p) => p.id === id)?.name ?? t('Missing part');
+  const preview = $derived(bendSession.preview(v));
+  const partName = $derived(doc.library.parts.find((p) => p.id === bendSession.part)?.name ?? bendSession.name);
   /** The least slot width that lets straight webs fold this far without the inner edges meeting. */
   const wedge = (o: BendOptions) => o.thickness * Math.tan((o.angle * Math.PI) / 360);
 
@@ -33,35 +36,45 @@
   function edit(key: Key, label: string, unit: string): void {
     osk.number(label, v[key], unit, (value) => { if (value > 0 && (key !== 'angle' || value < 180)) bendSettings.set({ [key]: value }); });
   }
-  async function open(id: string): Promise<void> {
-    await editPart(id);
-    // editPart leaves the Prepare tab only when the part opened.
-    if (ui.tab === 'sketch') { sketchStore.act('bend'); ui.say(t("Click a bend line from edge to edge, or draw one first with the line tool.")); }
+  async function apply(): Promise<void> {
+    try {
+      const done = await bendSession.apply(draft, v);
+      ui.say(t('Bend line cut: {0} slots, narrowest web {1}', done.slots, measure(done.narrowest, 'mm')));
+    } catch (error) { ui.say(explain(error), true); }
   }
+  onDestroy(() => { void bendSession.finish(server.doc?.draft ?? null); });
 </script>
 
 <div class="feat-head">
   <h2 class="feat-title">{t("Bend relief")}</h2>
   <button class="btn btn-ghost" onclick={() => (ui.setupPanel = null)}>{t("Close")}</button>
 </div>
-<p class="feat-desc">{t("Cuts a bend line into slots with angled hooks, so sheet can be folded by hand. The diagonal webs left between the hooks twist instead of bending, and the faces turn about their inner edges without wedging.")}</p>
 
-<div class="stack">
-  {#if draft.parts.length}
-    <button class="btn btn-primary lg block" class:on={!!ui.bendPicking} onclick={() => (ui.bendPicking = ui.bendPicking ? null : { first: null, busy: false })}>
-      {ui.bendPicking ? t("Stop picking bend lines") : t("Pick a bend line on the part")}
-    </button>
-    <p class="muted">{t("Tap the part's edge where the bend starts, then the opposite edge: the slots are cut along that line with the values below, and the part in the job is replaced. Undo brings the part back.")}</p>
-    <details>
-      <summary class="muted">{t("Or draw the bend line in the sketch")}</summary>
-      {#each draft.parts as part (part.id)}
-        <button class="btn btn-ghost block" onclick={() => open(part.id)}>{t("Open in sketch with bend tool")}: {nameOf(part.id)}</button>
-      {/each}
-    </details>
-  {:else}
-    <p class="muted">{t("No part in this job.")}</p>
-  {/if}
-</div>
+{#if !draft.parts.length}
+  <p class="muted">{t("No part in this job.")}</p>
+{:else if !bendSession.lines.length}
+  <div class="pick">
+    <strong>{bendSession.first ? t('Now tap the other end of the bend line, on the opposite edge') : t("Tap the bend line on the part")}</strong>
+    <p class="muted">{t("A line drawn in the part becomes the bend line and is no longer cut; where none is drawn, tap the part edge where the bend starts and then the opposite edge. The slots show at once and follow the values below.")}</p>
+    {#if bendSession.first}<button class="btn btn-ghost" onclick={() => bendSession.undoLast()}>{t("Cancel")}</button>{/if}
+  </div>
+{:else}
+  <div class="pick ready">
+    <strong>{t("{0} bend lines on {1}", bendSession.lines.length, partName)}</strong>
+    {#if preview?.error}
+      <p class="error">{t(preview.error)}</p>
+    {:else if preview}
+      <p>{t("{0} slots, narrowest web {1}", preview.count, measure(preview.narrowest, 'mm'))}</p>
+      {#if preview.narrowest < v.web - 1e-6}<p class="error">{t("A web is narrower than set: the hooks come too near other cuts.")}</p>{/if}
+    {/if}
+    <button class="btn btn-primary lg block" disabled={bendSession.busy || !!preview?.error} onclick={apply}>{bendSession.busy ? t('Cutting the bend reliefs…') : t("Apply bend reliefs")}</button>
+    <div class="row">
+      <button class="btn btn-ghost" disabled={bendSession.busy} onclick={() => bendSession.undoLast()}>{t("Remove last line")}</button>
+      <button class="btn btn-ghost" disabled={bendSession.busy} onclick={() => bendSession.discard()}>{t("Discard")}</button>
+    </div>
+    <p class="muted">{t("Tap more lines on the same part to add them.")}</p>
+  </div>
+{/if}
 
 <h3>{t("Sheet and webs")}</h3>
 <div class="values">
@@ -90,6 +103,10 @@
   .layout button small { display:block; color:var(--ink-3); font-size:var(--t-sm); margin-top:4px; }
   .layout button.on { border-color:var(--accent, currentColor); box-shadow:inset 0 0 0 1px var(--accent, currentColor); }
   .note { font-size:var(--t-sm); }
-  .stack { display:flex; flex-direction:column; gap:8px; }
+  .pick { display:flex; flex-direction:column; gap:8px; padding:12px 14px; border:1px dashed var(--accent, currentColor); border-radius:10px; }
+  .pick.ready { border-style:solid; }
+  .pick p { margin:0; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .error { color:#ef4444; }
   h3 { margin:12px 0 4px; color:var(--ink-2); font-size:var(--t-sm); }
 </style>

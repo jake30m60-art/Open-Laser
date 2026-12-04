@@ -15,7 +15,7 @@
   import ToolBar, { type Tool } from './ToolBar.svelte';
   import LayerAssign from './LayerAssign.svelte';
   import PickBar from './PickBar.svelte';
-  import { bendPart, bendTarget } from '../../lib/bend-in-job';
+  import { bendSession } from '../../lib/bend-session.svelte';
   import { bendSettings } from '../../sketch/bend-settings.svelte';
   import RepairPart from '../../components/RepairPart.svelte';
   import SelectionHud from './SelectionHud.svelte';
@@ -151,7 +151,7 @@
     const key = `${draft?.generation ?? ''}/${draft?.job ?? ''}/${frame.bed ? 'bed' : ''}/${content ? 'parts' : ''}/${sheetKey}`;
     if (key !== fitted) { fitted = key; untrack(fit); }
   });
-  $effect(() => () => { keepPendingPicks(); ui.originPicking = false; ui.bendPicking = null; });
+  $effect(() => () => { keepPendingPicks(); ui.originPicking = false; });
 
   // Shapes: the preview contours of each group, by the drawing contour they came from.
   const groupOf = $derived(new Map(groups.flatMap((members, g) => members.map((c) => [c, g] as const))));
@@ -284,7 +284,9 @@
     corner: 'a corner', end: 'a line end', middle: 'an edge middle', centre: 'a circle or arc centre',
     shape: 'a shape centre', part: 'a point of the part outline', crossing: 'a crossing', free: 'the tapped point',
   };
-  const canvasTaken = $derived(!!ui.picking || ui.nestShown || ui.nestPicking || ui.originPicking || !!ui.bendPicking);
+  /** The bend panel takes the taps. */
+  const bendOpen = $derived(ui.setupPanel === 'bend');
+  const canvasTaken = $derived(!!ui.picking || ui.nestShown || ui.nestPicking || ui.originPicking || bendOpen);
   /** Nothing on the canvas can be moved or edited. */
   const canvasBusy = $derived(updating || canvasTaken);
   /** The selection cannot be edited: there is none, or the canvas is busy. */
@@ -599,25 +601,32 @@
 
   const selectable = (c:PreviewContour) => !hidden(c.layer) && (ui.setupPanel !== 'engrave' || !marked.has(c.layer) || c.layer === ui.engravingLayer);
 
-  /** A bend line from edge to edge: the first tap takes one end, the second
-   *  the other, and the part is cut with the bend reliefs. */
+  /** A line drawn in a part becomes a bend line, or two taps on opposite
+   *  edges lay one. */
   function bendAt(at: Point): void {
-    const job = draft, picking = ui.bendPicking;
-    if (!job || !picking || picking.busy) return;
+    const job = draft;
+    if (!job || bendSession.busy) return;
     api.pick(at, 12 * view.mmPerPixel, false, job.revision).then(async ({ pick }) => {
-      if (ui.bendPicking !== picking) return;
-      if (!pick) { ui.say(t('Tap the edge of the part where the bend line starts and ends.'), true); return; }
-      if (!picking.first) { ui.bendPicking = { first: pick, busy: false }; return; }
-      const target = bendTarget(job, picking.first, pick);
-      if ('error' in target) { ui.bendPicking = { first: null, busy: false }; ui.say(t(target.error), true); return; }
-      ui.bendPicking = { first: picking.first, busy: true };
-      try {
-        const done = await bendPart(job, target.part, target.a, target.b, bendSettings.value);
-        ui.say(t('Bend line cut: {0} slots, narrowest web {1}', done.slots, quantity(done.narrowest, 'mm')));
-        ui.bendPicking = { first: null, busy: false };
-      } catch (error) { ui.bendPicking = { first: null, busy: false }; fail(error); }
+      if (ui.setupPanel !== 'bend') return;
+      if (!pick) { ui.say(t('Tap a bend line drawn in the part, or the part edge where the bend line starts.'), true); return; }
+      const message = await bendSession.tap(job, pick, 0.1);
+      if (message) ui.say(t(message), true);
     }).catch(fail);
   }
+  /** The slots the bend lines would cut, on every copy of the part, and
+   *  the drawn bend lines they replace, which are not cut. */
+  const bendPreview = $derived(bendOpen ? bendSession.preview(bendSettings.value) : null);
+  const bendCopies = $derived.by(() => {
+    const part = bendOpen && draft?.parts.find((p) => p.id === bendSession.part);
+    if (!part || !draft) return [];
+    const seen = new Map<number, Transform>();
+    for (const p of draft.placed) if (p.source >= part.first && p.source < part.first + part.contours && !seen.has(p.copy)) seen.set(p.copy, p.transform);
+    return [...seen.values()];
+  });
+  const bendHidden = $derived.by(() => {
+    const sources = new Set(bendOpen ? bendSession.lines.flatMap((l) => (l.source === null ? [] : [l.source])) : []);
+    return new Set(sources.size ? (draft?.placed ?? []).flatMap((p, i) => (sources.has(p.source) ? [i] : [])) : []);
+  });
 
   function ontap(where: Point, _target: Element, additive: boolean): void {
     if (updating) return;
@@ -641,7 +650,7 @@
       return;
     }
     if (ui.picking) { pickAt(at); return; }
-    if (ui.bendPicking && draft) { bendAt(at); return; }
+    if (bendOpen && draft) { bendAt(at); return; }
     // Each line has a halo: inside a shape it grows until it meets the next
     // line's, so the nearest line always wins and the middle of a hole takes
     // the hole; outside every shape it is a fingertip wide. A tap again on a
@@ -867,7 +876,7 @@
     {#each shapes.get(g) ?? [] as contour}
       {#if !hidden(contour.layer)}
         {@const picked = contour.sources.every(s=>pickSet.has(s))}
-        <g class="contour" class:picked class:output-excluded={ui.setupPanel === 'simulation' && contour.sources.some(s=>excluded.has(s))}>
+        <g class="contour" class:picked class:bend-hidden={contour.sources.length > 0 && contour.sources.every((s) => bendHidden.has(s))} class:output-excluded={ui.setupPanel === 'simulation' && contour.sources.some(s=>excluded.has(s))}>
         {#if picked}<path class="halo strong" d={contourPath(contour)} vector-effect="non-scaling-stroke"/>{/if}
         {#if ownShown && contour.sources.some((s) => ownMachining.has(s))}<path class="own-machining" d={contourPath(contour)} vector-effect="non-scaling-stroke"/>{/if}
         {#if filled.has(contour.layer) && preview?.engraving_regions?.some(r => r.sources[0] === contour.sources[0] && r.layer === contour.layer)}
@@ -983,7 +992,15 @@
       {/each}
       </g>
       {#each ui.picking?.marks ?? [] as [x, y]}<circle class="mark bridge" cx={x} cy={y} r={mark} />{/each}
-      {#if ui.bendPicking?.first}<circle class="mark bridge" cx={ui.bendPicking.first.point[0]} cy={ui.bendPicking.first.point[1]} r={mark} />{/if}
+      {#if bendOpen && bendSession.first}<circle class="mark bridge" cx={bendSession.first.point[0]} cy={bendSession.first.point[1]} r={mark * 1.5} />{/if}
+      {#if bendPreview}
+        {#each bendCopies as transform}
+          <g transform={svgMatrix(transform)} pointer-events="none">
+            {#each bendPreview.lines as [a, b]}<path class="bend-line" d={pathOf([a, b], false)} vector-effect="non-scaling-stroke" />{/each}
+            <path class="bend-slots" class:bend-error={!!bendPreview.error} d={bendPreview.slots.map((p) => pathOf(p, false)).join('')} vector-effect="non-scaling-stroke" />
+          </g>
+        {/each}
+      {/if}
       {#if trail}
         {#if ui.layerShown('travel')}<path class="trail-moved" d={trail.moved} vector-effect="non-scaling-stroke" />{/if}
         <path class="trail-cut" d={trail.cut} vector-effect="non-scaling-stroke" />
@@ -1023,7 +1040,7 @@
           {#each faultyParts as part}<button class="btn btn-primary" onclick={() => (repairing = { id: part.id, name: partName(part.id) })}>{t("Repair contours…")} · {partName(part.id)}</button>{/each}
         </div>
       {/if}
-      {#if ui.bendPicking}<div class="hint top">{ui.bendPicking.busy ? t('Cutting the bend reliefs…') : ui.bendPicking.first ? t('Now tap the other end of the bend line, on the opposite edge') : t('Tap the edge of the part where the bend line starts')} <button class="btn btn-ghost" onclick={() => (ui.bendPicking = null)}>{t("Done")}</button></div>{/if}
+      {#if bendOpen}<div class="hint top">{bendSession.busy ? t('Cutting the bend reliefs…') : bendSession.first ? t('Now tap the other end of the bend line, on the opposite edge') : bendSession.lines.length ? t('Check the slots, change the values in the panel, then apply · or tap the next bend line') : t('Tap a bend line drawn in the part, or the part edge where the bend line starts.')}</div>{/if}
       {#if ui.originPicking}<div class="hint top">{t("Tap the point the origin stands for: dots snap, anywhere else takes the tapped point")} <button class="btn btn-ghost" onclick={() => (ui.originPicking = false)}>{t("Cancel")}</button></div>{/if}
       {#if ui.picking && ui.picking.feature !== 'bridges'}
         <PickBar picking={ui.picking} picked={pickedCount} total={candidates.length} busy={updating || pickBusy} onfinish={finishPicks} />
@@ -1058,6 +1075,10 @@
 .error-chips .btn { min-width:44px; padding:0 10px; border:1px solid #ef4444; color:#ef4444; font-weight:700; }
 .error-outline { fill:none; stroke:#ef4444; stroke-width:3; pointer-events:none; }
 .raster { opacity:.85; pointer-events:none; }
+.contour.bend-hidden { opacity:.18; }
+.bend-line { fill:none; stroke:var(--accent); stroke-width:1; stroke-dasharray:6 4; }
+.bend-slots { fill:none; stroke:#f97316; stroke-width:1.5; stroke-linejoin:round; }
+.bend-slots.bend-error { stroke:#ef4444; }
 .own-machining { fill:none; stroke:#a78bfa; stroke-width:5; stroke-opacity:.55; stroke-dasharray:6 6; stroke-linejoin:round; pointer-events:none; }
 .error-halo { fill:none; stroke:#ef4444; stroke-width:12; stroke-opacity:.28; stroke-linejoin:round; pointer-events:none; }
 .error-location { fill:none; stroke:#ef4444; stroke-width:2; pointer-events:none; }

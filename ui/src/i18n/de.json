@@ -4210,5 +4210,19 @@
   "Move to folder": "In ein Projekt verschieben",
   "No folders yet: make one with Folder in the library.": "Noch keine Projekte: mit „Projekt“ oben in der Bibliothek eines anlegen.",
   "Could not move the sketch.": "Die Skizze konnte nicht verschoben werden.",
-  "New folder name": "Name des Projekts (Kunde oder Auftrag)"
+  "New folder name": "Name des Projekts (Kunde oder Auftrag)",
+  "Tap a bend line drawn in the part, or the part edge where the bend line starts.": "Eine im Teil gezeichnete Biegelinie antippen oder die Teilekante, wo die Biegelinie beginnt.",
+  "Check the slots, change the values in the panel, then apply · or tap the next bend line": "Schlitze prüfen, Werte im Panel anpassen, dann übernehmen · oder die nächste Biegelinie antippen",
+  "Tap a line of a part.": "Eine Linie eines Teils antippen.",
+  "Apply or discard the bend lines on the other part first.": "Erst die Biegelinien am anderen Teil übernehmen oder verwerfen.",
+  "This line is already a bend line.": "Diese Linie ist schon eine Biegelinie.",
+  "Pick a bend line first.": "Zuerst eine Biegelinie wählen.",
+  "Tap the bend line on the part": "Biegelinie am Teil antippen",
+  "A line drawn in the part becomes the bend line and is no longer cut; where none is drawn, tap the part edge where the bend starts and then the opposite edge. The slots show at once and follow the values below.": "Eine im Teil gezeichnete Linie wird zur Biegelinie und nicht mehr geschnitten; ist keine gezeichnet, erst die Teilekante antippen, wo die Biegung beginnt, dann die gegenüberliegende. Die Schlitze erscheinen sofort und folgen den Werten unten.",
+  "{0} bend lines on {1}": "{0} Biegelinie(n) an {1}",
+  "{0} slots, narrowest web {1}": "{0} Schlitze, schmalster Steg {1}",
+  "A web is narrower than set: the hooks come too near other cuts.": "Ein Steg ist schmaler als eingestellt: die Haken kommen anderen Schnitten zu nahe.",
+  "Apply bend reliefs": "Biegeschlitze übernehmen",
+  "Remove last line": "Letzte Linie entfernen",
+  "Tap more lines on the same part to add them.": "Weitere Linien am selben Teil antippen, um sie dazuzunehmen."
 }
