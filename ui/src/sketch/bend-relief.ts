@@ -12,6 +12,8 @@ import { addEntity, addPoint, clone, type Id, type Sketch } from './model';
 export interface BendOptions {
   /** Sheet thickness. */
   thickness: number;
+  /** How far the sheet is folded, degrees from flat. Sets the slot width and hook length it needs. */
+  angle: number;
   /** Solid material left between the outermost slots and the line's ends. */
   margin: number;
   /** Width of each slot. */
@@ -28,10 +30,26 @@ export interface BendOptions {
   truss: boolean;
 }
 
-/** Defaults that suit the thickness: webs as wide as the sheet, hooks long enough to twist 90°. */
-export function bendDefaults(thickness: number): BendOptions {
+/** Defaults that suit the sheet and the fold.
+ *
+ *  Slot: the torsion webs let the faces turn about their inner edges, but
+ *  not exactly; the slot leaves room for the pivot to sit up to an eighth
+ *  of the sheet below the inner face, which takes 2 · t/8 · tan(angle/2).
+ *  Hook: a web twists by the bend angle, so its length grows with the
+ *  angle to keep the twist per millimetre (and the strain) the same:
+ *  3.5 · t at 90°, never shorter than 2 · t.
+ *  Hook angle: the hooks reach about 1.5 · t to the side of the bend line,
+ *  so longer hooks lie flatter and come no nearer to other cuts; between
+ *  15° and 30°.
+ *  Web as wide as the sheet, straight slot 5 · t, margin 1.5 · t but at
+ *  least 3 mm. */
+export function bendDefaults(thickness: number, angle = 90): BendOptions {
   const t = thickness > 0 ? thickness : 2;
-  return { thickness: t, margin: Math.max(3, 1.5 * t), slot: 0.5, web: t, hook: round(3.5 * t), hookAngle: 25, length: round(5 * t), truss: true };
+  const a = angle > 0 && angle < 180 ? angle : 90;
+  const slot = Math.max(0.2, Math.ceil(((t / 4) * Math.tan((a * Math.PI) / 360)) * 20 - 1e-9) / 20);
+  const hook = round(Math.max(2 * t, 3.5 * t * (a / 90)));
+  const hookAngle = Math.min(30, Math.max(15, Math.round((Math.asin(Math.min(1, (1.5 * t) / hook)) * 180) / Math.PI)));
+  return { thickness: t, angle: a, margin: round(Math.max(3, 1.5 * t)), slot: round(slot), web: t, hook, hookAngle, length: round(5 * t), truss: true };
 }
 
 const round = (v: number): number => Math.round(v * 100) / 100;
@@ -45,6 +63,7 @@ export interface BendLayout {
 
 /** Where the slots go along the bend line from `a` to `b`, or why none fit. */
 export function bendLayout(a: Vec, b: Vec, o: BendOptions): BendLayout | { error: string } {
+  if (!(o.angle > 0 && o.angle < 180)) return { error: 'The bend angle must lie between 0° and 180°.' };
   if (!(o.thickness > 0 && o.slot > 0 && o.web > 0 && o.hook >= 0 && o.margin >= 0 && o.length > 0)) return { error: 'Every bend value must be above zero.' };
   if (!(o.hookAngle > 0 && o.hookAngle < 90)) return { error: 'The hook angle must lie between 0° and 90°.' };
   const total = dist(a, b);

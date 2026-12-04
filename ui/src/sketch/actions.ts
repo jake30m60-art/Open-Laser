@@ -532,12 +532,14 @@ class BendRelief extends Action {
   }
   /** The options: typed values first; web, hook and length follow a typed thickness. */
   private values(locked: Locked): BendOptions {
-    // The values set in Prepare or last applied here; a typed thickness brings its own webs and hooks.
+    // The values set in Prepare or last applied here; a typed thickness or
+    // bend angle brings every value that suits it.
     const set = bendSettings.value;
-    const thickness = locked.thickness ?? set.thickness;
-    const base = thickness === set.thickness ? set : { ...bendDefaults(thickness), margin: set.margin, slot: set.slot, hookAngle: set.hookAngle, truss: set.truss };
+    const thickness = locked.thickness ?? set.thickness, angle = locked.bendAngle ?? set.angle;
+    const base = thickness === set.thickness && angle === set.angle ? set : { ...bendDefaults(thickness, angle), truss: set.truss };
     return {
       thickness,
+      angle,
       margin: locked.margin ?? base.margin,
       slot: locked.slot ?? base.slot,
       web: locked.web ?? base.web,
@@ -552,6 +554,7 @@ class BendRelief extends Action {
     const v = this.values({});
     return [
       { key: 'thickness', label: t("Sheet thickness"), kind: 'length', value: v.thickness },
+      { key: 'bendAngle', label: t("Bend angle"), kind: 'angle', value: v.angle },
       { key: 'margin', label: t("Edge margin"), kind: 'length', value: v.margin },
       { key: 'slot', label: t("Slot width"), kind: 'length', value: v.slot },
       { key: 'web', label: t("Web width"), kind: 'length', value: v.web },

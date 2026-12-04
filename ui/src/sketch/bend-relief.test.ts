@@ -20,6 +20,27 @@ describe('bend relief', () => {
     expect(o.hook).toBe(7);
     expect(o.length).toBe(10);
     expect(o.truss).toBe(true);
+    expect(o.angle).toBe(90);
+    expect(o.slot).toBe(0.5);
+  });
+
+  it('widens the slot with the bend angle and lengthens the hooks', () => {
+    // 2 · t/8 · tan(angle/2), rounded up to 0.05 mm.
+    expect(bendDefaults(2, 85).slot).toBe(0.5);
+    expect(bendDefaults(2, 45).slot).toBe(0.25);
+    expect(bendDefaults(2, 135).slot).toBe(1.25);
+    expect(bendDefaults(2, 135).hook).toBe(10.5);
+    expect(bendDefaults(2, 30).hook).toBe(4);
+    expect(bendDefaults(0.8, 30).slot).toBe(0.2);
+    // Hooks reach about 1.5 · t to the side: flatter as they grow.
+    expect(bendDefaults(2, 90).hookAngle).toBe(25);
+    expect(bendDefaults(2, 135).hookAngle).toBe(17);
+    expect(bendDefaults(2, 45).hookAngle).toBe(30);
+    expect(bendDefaults(4, 90).margin).toBe(6);
+  });
+
+  it('refuses a bend angle outside 0° to 180°', () => {
+    expect(bendLayout(a, b, { ...bendDefaults(2), angle: 180 })).toEqual({ error: 'The bend angle must lie between 0° and 180°.' });
   });
 
   it('keeps the margin at both ends and fills the line between', () => {

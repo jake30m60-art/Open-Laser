@@ -18,6 +18,11 @@ Versions use Semantic Versioning, with prerelease identifiers for alpha builds.
 - Prepare has a **Bend relief** button beside Nest parts: set sheet and
   webs there, then open a part of the job in the sketch with the bend
   tool ready. Values set there or in the sketch are shared and kept.
+- Bend relief takes the **bend angle**. Every value follows sheet
+  thickness and angle: slot 2 · t/8 · tan(angle/2) (room for the pivot
+  to sit up to t/8 below the inner face), hook 3.5 · t · angle/90 (same
+  twist per mm), hook angle so the hooks reach about 1.5 · t to the side,
+  web t, straight slot 5 · t, margin 1.5 · t but at least 3 mm.
 
 ## 0.1.0-alpha.4.1 — 2026-09-25
 

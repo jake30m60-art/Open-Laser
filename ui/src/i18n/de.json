@@ -4186,10 +4186,12 @@
   "Webs alternate / \\ / \\; the fold does not walk sideways": "Stege wechseln / \\ / \\; die Kante verzieht sich nicht seitlich",
   "Same way": "Gleichsinnig",
   "All webs lean the same way": "Alle Stege in dieselbe Richtung",
-  "Web, hook and slot length follow a new sheet thickness. Hooks coming too near other cuts are flattened until every web is as wide as set. Straight webs without hooks would need slots of at least {0} for a 90° fold.": "Steg, Haken und Schlitzlänge passen sich einer neuen Blechstärke an. Haken, die anderen Schnitten zu nahe kommen, werden abgeflacht, bis jeder Steg so breit ist wie eingestellt. Gerade Stege ohne Haken bräuchten für 90° Schlitze von mindestens {0}.",
-  "Values from the sheet thickness": "Werte aus der Blechstärke",
   "Open in sketch with bend tool": "In Skizze mit Biegekante öffnen",
   "No part in this job.": "Kein Teil in diesem Auftrag.",
   "Click a bend line from edge to edge, or draw one first with the line tool.": "Biegelinie von Kante zu Kante anklicken oder zuerst mit dem Linienwerkzeug zeichnen.",
-  "Sheet and webs": "Blech und Stege"
+  "Sheet and webs": "Blech und Stege",
+  "Bend angle": "Biegewinkel",
+  "The bend angle must lie between 0° and 180°.": "Der Biegewinkel muss zwischen 0° und 180° liegen.",
+  "Values from sheet thickness and bend angle": "Werte aus Blechstärke und Biegewinkel",
+  "Every value follows sheet thickness and bend angle and can be changed after: the slot widens with tan(angle/2), the hooks grow with the angle so the webs twist no harder, and lie flatter so they reach no further to the side. Hooks coming too near other cuts are flattened until every web is as wide as set. Straight webs without hooks would need slots of at least {0} for this angle.": "Alle Werte folgen aus Blechstärke und Biegewinkel und lassen sich danach anpassen: Der Schlitz wächst mit tan(Winkel/2), die Haken werden mit dem Winkel länger, damit sich die Stege nicht stärker verdrehen, und dafür flacher, damit sie nicht weiter zur Seite reichen. Haken, die anderen Schnitten zu nahe kommen, werden abgeflacht, bis jeder Steg so breit ist wie eingestellt. Gerade Stege ohne Haken bräuchten für diesen Winkel Schlitze von mindestens {0}."
 }

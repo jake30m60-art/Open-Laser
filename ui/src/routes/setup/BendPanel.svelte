@@ -17,11 +17,12 @@
   const v = $derived(bendSettings.value);
   const nameOf = (id: string) => doc.library.parts.find((p) => p.id === id)?.name ?? t('Missing part');
   /** The least slot width that lets straight webs fold this far without the inner edges meeting. */
-  const wedge = (o: BendOptions, angle = 90) => o.thickness * Math.tan((angle * Math.PI) / 360);
+  const wedge = (o: BendOptions) => o.thickness * Math.tan((o.angle * Math.PI) / 360);
 
   type Key = Exclude<keyof BendOptions, 'truss'>;
   const FIELDS: { key: Key; label: string; unit: string }[] = [
     { key: 'thickness', label: t("Sheet thickness"), unit: 'mm' },
+    { key: 'angle', label: t("Bend angle"), unit: '°' },
     { key: 'margin', label: t("Edge margin"), unit: 'mm' },
     { key: 'slot', label: t("Slot width"), unit: 'mm' },
     { key: 'web', label: t("Web width"), unit: 'mm' },
@@ -30,7 +31,7 @@
     { key: 'length', label: t("Slot length"), unit: 'mm' },
   ];
   function edit(key: Key, label: string, unit: string): void {
-    osk.number(label, v[key], unit, (value) => { if (value > 0) bendSettings.set({ [key]: value }); });
+    osk.number(label, v[key], unit, (value) => { if (value > 0 && (key !== 'angle' || value < 180)) bendSettings.set({ [key]: value }); });
   }
   async function open(id: string): Promise<void> {
     await editPart(id);
@@ -68,8 +69,8 @@
   <button class:on={!v.truss} onclick={() => bendSettings.set({ truss: false })}><strong>{t("Same way")}</strong><small>{t("All webs lean the same way")}</small></button>
 </div>
 
-<p class="muted note">{t("Web, hook and slot length follow a new sheet thickness. Hooks coming too near other cuts are flattened until every web is as wide as set. Straight webs without hooks would need slots of at least {0} for a 90° fold.", measure(wedge(v), 'mm'))}</p>
-<button class="btn btn-ghost block" onclick={() => bendSettings.reset()}>{t("Values from the sheet thickness")}</button>
+<p class="muted note">{t("Every value follows sheet thickness and bend angle and can be changed after: the slot widens with tan(angle/2), the hooks grow with the angle so the webs twist no harder, and lie flatter so they reach no further to the side. Hooks coming too near other cuts are flattened until every web is as wide as set. Straight webs without hooks would need slots of at least {0} for this angle.", measure(wedge(v), 'mm'))}</p>
+<button class="btn btn-ghost block" onclick={() => bendSettings.reset()}>{t("Values from sheet thickness and bend angle")}</button>
 
 <style>
   .values { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
