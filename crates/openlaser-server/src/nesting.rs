@@ -1065,6 +1065,13 @@ pub(crate) fn check_prepared(
                 .collect(),
         })
         .collect();
-    openlaser_nest::check_region(&stock, cutouts(nesting), &paths, nesting.margin())
-        .map_err(|e| Error::Refused(e.to_string()))
+    openlaser_nest::check_region(&stock, cutouts(nesting), &paths, nesting.margin()).map_err(|e| {
+        // Name the piece of path the check refused, so a refusal seen only
+        // on the machine can be traced from the log.
+        let bad = paths.iter().enumerate().find_map(|(i, c)| {
+            c.curves.iter().position(|k| !k.is_valid()).map(|j| (i, j, c.curves[j]))
+        });
+        tracing::warn!(error = %e, stock = ?stock.bounds(), invalid = ?bad, paths = paths.len(), "prepared job refused by the sheet check");
+        Error::Refused(e.to_string())
+    })
 }
