@@ -9,6 +9,7 @@ import {
 import { addConstraint, addEntity, addPoint, clampedKnots, pointAt, type Id, type Sketch } from './model';
 import { splineAt } from './curves';
 import type { Snap } from './snap';
+import { solve } from './solver';
 
 export type ToolId = 'line' | 'rect2' | 'rectc' | 'circle' | 'circle2' | 'arc3' | 'arcc' | 'slot' | 'polygon' | 'ellipse' | 'spline';
 
@@ -46,6 +47,13 @@ function moved(snap: Snap, to: Vec): Snap {
 /** The sketch point for a snapped position, recording a midpoint or on-curve landing. */
 function use(sketch: Sketch, s: Snap, automatic = false): Id {
   const id = pointAt(sketch, s.x, s.y, s.point);
+  // A landing snapped onto a curve or its midpoint always stays there, as
+  // in Fusion: a dimension changed later moves the point along with it.
+  if (s.point === undefined && s.entity !== undefined && !s.tangent) {
+    if (s.kind === 'mid') addConstraint(sketch, { kind: 'midpoint', point: id, line: s.entity });
+    else if (s.kind === 'on') addConstraint(sketch, { kind: 'on', point: id, curve: s.entity });
+    return id;
+  }
   if (!automatic) return id;
   if (s.tangent?.at === 'end') {
     const curve=sketch.entities.find(e=>e.id===s.tangent!.curve);
@@ -65,8 +73,16 @@ function use(sketch: Sketch, s: Snap, automatic = false): Id {
 function addLine(sketch: Sketch, a: Id, b: Id, from: Vec, to: Vec, construction = false, inferAxes = true): Id {
   const id = addEntity(sketch, { kind: 'line', a, b, ...(construction ? { construction } : {}) });
   if (!construction && inferAxes) {
-    if (Math.abs(to.y - from.y) < 1e-9) addConstraint(sketch, { kind: 'horizontal', line: id });
-    else if (Math.abs(to.x - from.x) < 1e-9) addConstraint(sketch, { kind: 'vertical', line: id });
+    const axis = Math.abs(to.y - from.y) < 1e-9 ? 'horizontal' : Math.abs(to.x - from.x) < 1e-9 ? 'vertical' : null;
+    if (axis) {
+      const relation = addConstraint(sketch, { kind: axis, line: id });
+      // Between two midpoints, say, the direction already follows: a second
+      // statement of it would make the sketch overdefined once a size changes.
+      const solved = solve(sketch);
+      if (solved.redundant.includes(relation) || solved.conflicting.includes(relation)) {
+        sketch.constraints = sketch.constraints.filter((c) => c.id !== relation);
+      }
+    }
   }
   return id;
 }
