@@ -175,26 +175,27 @@ html[data-layout="mobile"] .toast { max-width:calc(100vw - 32px); bottom:calc(14
 .phone-detail-materials > .panel { flex:none; overflow:visible; }
 .phone-detail-materials .panel-head { padding:0 0 12px; flex-wrap:wrap; }
 .phone-detail-materials > .panel.side { padding:0; }
-.phone-detail-materials > .panel.library { flex:1; min-height:0; padding:0; }
-.phone-detail-materials > .panel.library .tree { overflow:visible; }
+.phone-detail-materials > .panel.library { padding:0; overflow:visible; }
+.phone-detail-materials .library-head,.phone-detail-materials .recipe-tabs { position:static; }
+.phone-detail-materials .library-head { margin:0; padding:0 0 12px; }
+.phone-detail-materials .recipe-scroll { overflow:visible; }
 .phone-detail-materials .recipe-head { display:flex; flex-direction:column; gap:12px; }
 .phone-detail-materials .recipe-head .art { width:76px; height:92px; border-radius:10px; }
 .phone-detail-materials .recipe-head > div { min-width:0; width:100%; }
 .phone-detail-materials .recipe-identity { gap:12px; }
 .phone-detail-materials .recipe-head h1 { font-size:var(--t-lg); }
 .phone-detail-materials .actions,.phone-detail-materials .recipe-tabs,.phone-detail-materials .panel-foot { flex-wrap:wrap; }
-.phone-detail-materials .recipe-use { flex-direction:row; gap:8px; }
+.phone-detail-materials .recipe-use { flex-wrap:wrap; }
 .phone-detail-materials .recipe-use .btn-primary { flex:1; }
 .phone-detail-materials .recipe-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
 .phone-detail-materials .recipe-actions .btn { padding:8px 10px; font-size:var(--t-sm); white-space:normal; }
-.phone-detail-materials .recipe-actions .recipe-delete { grid-column:1 / -1; }
 .phone-detail-materials .setup-strip { flex-direction:column; align-items:stretch; gap:8px; padding:12px 0; }
 .phone-detail-materials .setup-strip > span { align-items:flex-start; }
 .phone-detail-materials .setup-strip .text { white-space:normal; }
 .phone-detail-materials .recipe-tabs { padding:12px 0; gap:8px; }
 .phone-detail-materials .recipe-tabs .seg { max-width:100%; }
 .phone-detail-materials .recipe-tabs .seg > button { padding-inline:12px; font-size:var(--t-sm); }
-.phone-detail-materials .recipe-body { overflow:visible; padding:16px 0; }
+.phone-detail-materials .recipe-body { padding:16px 0; }
 .phone-detail-materials .fields { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .phone-detail-materials .box { padding:8px; gap:4px; }
 .phone-detail-materials .box b { font-size:var(--t-lg); }

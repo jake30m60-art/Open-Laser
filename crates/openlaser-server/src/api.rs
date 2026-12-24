@@ -72,6 +72,7 @@ pub fn router(shared: Shared, ui_dir: std::path::PathBuf) -> Router {
         .route("/api/parts/review", post(review_part))
         .route("/api/parts/{id}", post(update_part).delete(remove_part))
         .route("/api/parts/{id}/drawing", get(part_drawing))
+        .route("/api/parts/{id}/dxf", get(part_dxf))
         .route("/api/parts/{id}/sketch-source", get(part_sketch_source))
         .route("/api/sketches", get(list_sketches))
         .route("/api/sketches/removed", get(removed_sketches))
@@ -549,6 +550,14 @@ async fn part_drawing(State(shared): State<Shared>, Path(id): Path<String>) -> R
     Ok(Json(json!({ "name": part.name, "drawing": part.drawing, "sketch": part.sketch })))
 }
 
+/// A part's drawing as a clean DXF: its lines and arcs as LINE, ARC and
+/// CIRCLE entities on their layers, in millimetres.
+async fn part_dxf(State(shared): State<Shared>, Path(id): Path<String>) -> Reply {
+    let c = shared.lock().await;
+    let part = c.library.part(&Id::from(id.as_str())).map_err(Error::from)?;
+    Ok(Json(json!({ "name": part.name, "dxf": openlaser_dxf::write(&part.drawing) })))
+}
+
 /// A part's curves as its DXF file draws them, ellipses and splines kept,
 /// for the sketch editor. None when the part is not a DXF as imported:
 /// a repaired, simplified or otherwise changed part edits as its drawing.
@@ -569,12 +578,21 @@ async fn part_sketch_source(State(shared): State<Shared>, Path(id): Path<String>
     };
     let curves = tokio::task::spawn_blocking(move || {
         let options = openlaser_dxf::Options::default();
-        let same =
-            openlaser_dxf::import_with(&bytes, &options).is_ok_and(|i| i.drawing == *drawing);
-        if !same {
+        let raw = openlaser_dxf::import_with(&bytes, &options).ok()?.drawing;
+        let as_drawn = raw == *drawing;
+        if !as_drawn && crate::imports::cleaned(&raw).is_none_or(|c| c.drawing != *drawing) {
             return None;
         }
-        openlaser_dxf::sketch_with(&bytes, &options).ok().map(|s| s.curves)
+        let curves = openlaser_dxf::sketch_with(&bytes, &options).ok()?.curves;
+        // A file cleaned on import edits as its clean drawing, not as its
+        // short lines, unless it draws curves only the file has exactly.
+        let exact = curves.iter().any(|(_, primitive)| {
+            matches!(
+                primitive,
+                openlaser_dxf::Primitive::Ellipse { .. } | openlaser_dxf::Primitive::Spline { .. }
+            )
+        });
+        (as_drawn || exact).then_some(curves)
     })
     .await
     .map_err(|e| Error::Refused(format!("sketch source task: {e}")))?;
@@ -943,9 +961,24 @@ async fn add_parts(
     .await
 }
 
-async fn open_job(State(shared): State<Shared>, Path(id): Path<String>) -> Reply {
+#[derive(Deserialize)]
+struct OpenJob {
+    /// As it was saved, with edits not saved one Undo away.
+    #[serde(default)]
+    saved: bool,
+}
+
+async fn open_job(
+    State(shared): State<Shared>,
+    Path(id): Path<String>,
+    Query(open): Query<OpenJob>,
+) -> Reply {
     edit(&shared, None, |c| {
-        c.open_job(&Id::from(id.as_str()))?;
+        let id = Id::from(id.as_str());
+        if open.saved {
+            return Ok(json!({ "edited": c.open_saved_job(&id)? }));
+        }
+        c.open_job(&id)?;
         Ok(Value::Null)
     })
     .await
@@ -1311,12 +1344,30 @@ async fn compile(
     Ok(Json(json!({ "ok": true, "draft": doc.draft, "draft_revision": doc.draft_revision })))
 }
 
+#[derive(Deserialize)]
+struct SaveJob {
+    name: String,
+    /// As a new job, leaving the one it was opened from as saved.
+    #[serde(default)]
+    copy: bool,
+    /// Over this job instead of the one it was opened from.
+    over: Option<Id>,
+}
+
 async fn save_job(
     State(shared): State<Shared>,
     Query(v): Query<Revision>,
-    Json(named): Json<Named>,
+    Json(save): Json<SaveJob>,
 ) -> Reply {
-    edit(&shared, Some(v.revision), |c| Ok(json!({ "id": c.save_job(&named.name)?.id }))).await
+    edit(&shared, Some(v.revision), |c| {
+        let saved = if save.copy || save.over.is_some() {
+            c.save_job_as(&save.name, save.over.as_ref())?
+        } else {
+            c.save_job(&save.name)?
+        };
+        Ok(json!({ "id": saved.id }))
+    })
+    .await
 }
 
 async fn set_stock(

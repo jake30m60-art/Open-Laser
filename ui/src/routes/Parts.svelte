@@ -1,10 +1,10 @@
 <script lang="ts">
   import { t } from '../i18n/index';
+  import { listed } from '../lib/library-parts';
 
-  import { beginProject, editPart } from '../lib/sketch-workflow';
+  import { beginProject } from '../lib/sketch-workflow';
   import { sketchStore } from '../sketch/store.svelte';
-  import { fileRemote, listRemote, outline as sketchOutline, type RemoteSummary } from '../sketch/remote';
-  import MoveToFolder from '../components/MoveToFolder.svelte';
+  import { listRemote, outline as sketchOutline, type RemoteSummary } from '../sketch/remote';
   import SkippedFiles from '../components/SkippedFiles.svelte';
   import SheetLibrary from '../components/SheetLibrary.svelte';
   import StockEditor from '../components/StockEditor.svelte';
@@ -12,6 +12,7 @@
   import ImportParts from '../components/ImportParts.svelte';
   import EditHistory from '../components/EditHistory.svelte';
   import PartsSide from './PartsSide.svelte';
+  import SketchSide from './SketchSide.svelte';
   import PartPicks from '../components/PartPicks.svelte';
   import { api } from '../api/client';
   import { server } from '../stores/server.svelte';
@@ -32,6 +33,8 @@
   type Card = {
     id: string; kind: 'part' | 'job' | 'stock' | 'remnant' | 'sketch'; name: string; search: string; folder: string | null; laser: 'fiber' | 'co2' | null;
     material: string; size: string; contours: number; favourite: boolean; updated: number; outline: number[][][]; parts: number; image?: string;
+    /** A sketch: the part it is saved as. */
+    saved?: string;
   };
 
   let kindFilter = $state<'all' | 'part' | 'job' | 'sheet' | 'sketch'>('all');
@@ -39,16 +42,28 @@
   let remoteSketches = $state<RemoteSummary[] | null>(null);
   $effect(() => { if (kindFilter === 'sketch' || kindFilter === 'all') void listRemote().then((r) => { remoteSketches = r; }); });
   const sketchCards = $derived.by((): Card[] => {
-    const from = remoteSketches ?? sketchStore.documents.filter((d) => !d.remote).map((d) => ({ id: d.id, name: d.name, folder: d.folder ?? null, outline: sketchOutline(d.sketch), updated: d.updated ?? 0 }));
+    const from = remoteSketches ?? sketchStore.documents.filter((d) => !d.remote).map((d) => ({ id: d.id, name: d.name, folder: d.folder ?? null, outline: sketchOutline(d.sketch), updated: d.updated ?? 0, source_part: d.sourcePart, saved_part: d.savedPart }));
     return from.map((s) => {
       const box = boxOf(s.outline);
       return {
         id: s.id, kind: 'sketch', name: s.name, search: '', folder: s.folder ?? null, laser: null, material: '',
-        size: box ? `${quantityOf(box.maxX - box.minX, 'mm')} × ${quantityOf(box.maxY - box.minY, 'mm')}` : t('Empty sketch'),
+        size: box ? size({ min: { x: box.minX, y: box.minY }, max: { x: box.maxX, y: box.maxY } }) : t('Empty sketch'),
         contours: 0, favourite: false, updated: s.updated, outline: s.outline, parts: 0,
+        saved: [s.saved_part, s.source_part].find((id) => library.parts.some((p) => p.id === id && listed(p))),
       };
     });
   });
+  const chosenSketch = $derived(remoteSketches || sketchStore.documents.length ? sketchCards.find((c) => c.id === ui.selected) ?? null : null);
+  /** The list as this screen changed it; the server has it a moment later. */
+  function patchSketch(id: string, change: Partial<RemoteSummary>): void {
+    remoteSketches = (remoteSketches ?? []).some((r) => r.id === id)
+      ? (remoteSketches ?? []).map((r) => (r.id === id ? { ...r, ...change } : r))
+      : [{ id, name: '', target: 'new', outline: [], updated: Math.floor(Date.now() / 1000), ...change }, ...(remoteSketches ?? [])];
+  }
+  function dropSketch(id: string): void {
+    remoteSketches = (remoteSketches ?? []).filter((r) => r.id !== id);
+    ui.selected = null;
+  }
   /** Opens a sketch to edit; one only the server has is fetched first. */
   async function openSketch(id: string): Promise<void> {
     if (!sketchStore.documents.some((d) => d.id === id)) await sketchStore.sync();
@@ -76,11 +91,10 @@
       document.removeEventListener('keydown', escape);
     };
   });
-  let page = $state(0);
   let historyOpen = $state(false);
 
   const cards = $derived.by((): Card[] => {
-    const parts = library.parts.filter((p) => !p.calibration).map((p): Card => ({
+    const parts = library.parts.filter(listed).map((p): Card => ({
       id: p.id, kind: 'part', name: p.name, search: `${p.tags.join(' ')} ${p.notes}`, folder: p.folder, laser: null, material: '',
       size: size(p.bounds), contours: p.contours, favourite: p.favourite, updated: p.updated, outline: p.outline, parts: 1,
       image: p.has_image ? `${api.partImageUrl(p.id)}?v=${p.updated}` : undefined,
@@ -106,7 +120,10 @@
       size: boundsLabel(r.bounds), contours: 0, favourite: false,
       updated: r.at, outline: [r.outline, ...r.cutouts], parts: 0,
     }));
-    return kindFilter === 'sketch' ? sketchCards : [...parts, ...jobs, ...stock, ...remnants, ...sketchCards];
+    // A sketch saved as a part is that part here, and an empty page is nothing
+    // to pick; both are under Sketches.
+    const loose = sketchCards.filter((c) => !c.saved && c.outline.length);
+    return kindFilter === 'sketch' ? sketchCards : [...parts, ...jobs, ...stock, ...remnants, ...loose];
   });
   let editingStock = $state<string | null>(null);
 
@@ -129,8 +146,8 @@
         .sort((a, b) => b[0] - a[0])
         .map((x) => x[1]);
     }
-    // Sketches are filed in folders (projects) as parts and jobs are.
-    return favourites ? items : items.filter((c) => (c.folder ?? null) === ui.folder);
+    // Sketches are filed in folders (projects) as parts and jobs are; the latest comes first.
+    return (favourites ? items : items.filter((c) => (c.folder ?? null) === ui.folder)).sort((a, b) => b.updated - a.updated);
   });
   const folders = $derived(
     q ? []
@@ -138,35 +155,14 @@
     : library.folders.filter((f) => (f.parent ?? null) === ui.folder).sort((a, b) => Number(b.favourite) - Number(a.favourite)),
   );
 
-  // Cards never scroll: as many as fit, the rest on further pages.
-  let grid = $state<HTMLDivElement | null>(null);
-  let per = $state(8);
-  $effect(() => {
-    if (!grid) return;
-    const measure = () => {
-      const rect = grid!.getBoundingClientRect();
-      const cols = Math.max(1, Math.floor((rect.width - 44 + 12) / (210 + 12)));
-      const rows = Math.max(1, Math.floor((rect.height - 24 + 12) / (172 + 12)));
-      per = cols * rows;
-      grid!.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
-      // Rows share the spare height, so previews grow instead of leaving a gap.
-      grid!.style.gridAutoRows = `${Math.max(172, Math.floor((rect.height - 24 - (rows - 1) * 12) / rows))}px`;
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(grid);
-    return () => observer.disconnect();
-  });
   const total = $derived(folders.length + visible.length);
-  const pages = $derived(Math.max(1, Math.ceil(total / per)));
-  $effect(() => { if (page > pages - 1) page = pages - 1; });
-  const shown = $derived.by(() => {
-    const all: Array<{ folder: Folder } | { card: Card }> = [
-      ...folders.map((folder) => ({ folder })),
-      ...visible.map((card) => ({ card })),
-    ];
-    return all.slice(page * per, page * per + per);
-  });
+  const shown = $derived<Array<{ folder: Folder } | { card: Card }>>([
+    ...folders.map((folder) => ({ folder })),
+    ...visible.map((card) => ({ card })),
+  ]);
+  /** Another folder, filter or search starts at the top. */
+  let grid = $state<HTMLDivElement | null>(null);
+  $effect(() => { void ui.folder; void kindFilter; void q; void favourites; void laserFilter; if (grid) grid.scrollTop = 0; });
 
   const thumb = (outline: number[][][]) => {
     const box = boxOf(outline);
@@ -179,8 +175,8 @@
   const shownParts = $derived(visible.filter((c) => c.kind === 'part').map((c) => c.id));
   function choose(card: Card): void {
     if (card.kind === 'stock' || card.kind === 'remnant') { editingStock = card.id; return; }
-    if (card.kind === 'sketch') { void openSketch(card.id); return; }
     if (!picking) { ui.selected = card.id; return; }
+    if (card.kind === 'sketch') return;
     if (card.kind === 'job') {
       ui.say(t("A saved job cuts its own parts. Pick parts to set up a new job."));
       return;
@@ -224,26 +220,6 @@
     api.updateFolder(folder.id, { favourite: !folder.favourite }).catch((error) => ui.say(explain(error), true));
   }
 
-  /** The card being filed in another folder, if any. */
-  let moving = $state<Card | null>(null);
-  async function moveCard(card: Card, folder: string | null): Promise<void> {
-    if (card.kind === 'part') await api.updatePart(card.id, { folder });
-    else if (card.kind === 'job') await api.updateJob(card.id, { folder });
-    else if (card.kind === 'sketch') {
-      if (!await fileRemote(card.id, folder)) throw new Error(t('Could not move the sketch.'));
-      sketchStore.filed(card.id, folder);
-      remoteSketches = (remoteSketches ?? []).map((r) => (r.id === card.id ? { ...r, folder } : r));
-    }
-  }
-
-  /** Removes a sketch from the list; the sketch page can bring it back. */
-  async function removeSketch(e: MouseEvent, card: Card): Promise<void> {
-    e.stopPropagation();
-    if (!await ui.confirm({ title: t('Remove sketch?'), body: t('{0} leaves the list. Restore brings it back on the sketch page.', card.name), confirm: t('Remove sketch'), danger: true })) return;
-    sketchStore.removeById(card.id);
-    remoteSketches = (remoteSketches ?? []).filter((r) => r.id !== card.id);
-    ui.say(t('Sketch removed'));
-  }
   function starCard(e: MouseEvent, card: Card): void {
     e.stopPropagation();
     star(card);
@@ -269,9 +245,8 @@
       <button class="btn btn-ghost" class:on={picking} aria-pressed={picking} onclick={() => (ui.partPicks = picking ? null : [])}>
         <i class="ic ic-check"></i>{t("Pick parts")}
       </button>
-      <button class="btn btn-ghost" onclick={newFolder}><i class="ic ic-folder-plus"></i>{t("Folder")}</button>
-      <button class="btn btn-ghost" onclick={() => beginProject()}>{t("New project")}</button>
-      <ImportParts />
+      <button class="btn btn-ghost" onclick={() => beginProject('new')}><i class="ic ic-plus"></i>{t("New sketch")}</button>
+      <ImportParts more={[{ label: t('New folder'), icon: 'ic-folder-plus', run: newFolder }]} />
     </div>{/if}
   </div>
   <div class="toolbar parts-filters">
@@ -356,11 +331,12 @@
         <div
           class="card"
           class:selected={picking ? pick >= 0 : c.id === ui.selected}
-          class:unpickable={picking && c.kind === 'job'}
+          class:unpickable={picking && c.kind !== 'part'}
           role="button"
           tabindex="0"
           aria-pressed={picking && c.kind === 'part' ? pick >= 0 : undefined}
           onclick={() => choose(c)}
+          ondblclick={() => { if (c.kind === 'sketch' && !picking) void openSketch(c.id); }}
           onkeydown={(e) => { if (e.key === 'Enter') choose(c); }}>
           {#if picking && c.kind === 'part'}
             <span class="pick-mark" class:on={pick >= 0} aria-hidden="true">{pick >= 0 ? pick + 1 : ''}</span>
@@ -368,23 +344,6 @@
           {#if c.kind === 'part' || c.kind === 'job'}
             <button class="fav" class:on={c.favourite} aria-label={t("Star")} onclick={(e) => starCard(e, c)}>
               <i class="ic {c.favourite ? 'ic-star-fill' : 'ic-star'}"></i>
-            </button>
-          {/if}
-          {#if c.kind === 'sketch' && !picking}
-            <button class="fav" title={t('Remove sketch')} aria-label={t('Remove sketch')} onclick={(e) => void removeSketch(e, c)}>
-              <i class="ic ic-trash"></i>
-            </button>
-          {/if}
-          {#if (c.kind === 'part' || c.kind === 'job' || c.kind === 'sketch') && !picking}
-            <button class="fav move-card" title={t('Move to folder')} aria-label={t('Move to folder')}
-              onclick={(e) => { e.stopPropagation(); moving = c; }}>
-              <i class="ic ic-folder"></i>
-            </button>
-          {/if}
-          {#if c.kind === 'part' && !picking}
-            <button class="fav edit-sketch" title={t('Edit as sketch')} aria-label={t('Edit as sketch')}
-              onclick={(e) => { e.stopPropagation(); void editPart(c.id); }}>
-              <svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16zM14 7l3 3" /></svg>
             </button>
           {/if}
           <div class="thumb">
@@ -415,31 +374,23 @@
   </div>
 
   <div class="panel-foot">
-    <button class="btn btn-ghost" onclick={() => (historyOpen = true)}>{t("History")}</button>
-    <span class="muted">{q ? plural(visible.length, 'result') : plural(total, 'item')}</span>
-    <div class="pager">
-      <button onclick={() => (page = Math.max(0, page - 1))} disabled={page === 0} aria-label={t("Previous page")}>
-        <i class="ic ic-chev-left"></i>
-      </button>
-      <span>{page + 1} / {pages}</span>
-      <button onclick={() => (page = Math.min(pages - 1, page + 1))} disabled={page >= pages - 1} aria-label={t("Next page")}>
-        <i class="ic ic-chev-right"></i>
-      </button>
+    <div class="foot-links">
+      <button class="link" onclick={() => (historyOpen = true)}>{t("History")}</button>
     </div>
+    <span class="muted">{q ? plural(visible.length, 'result') : plural(total, 'item')}</span>
   </div>
 {/if}
 </section>
-{#if moving}{@const m = moving}<MoveToFolder name={m.name} current={m.folder} onmove={(folder) => moveCard(m, folder)} onclose={() => (moving = null)} />{/if}
 {#if editingStock}<StockEditor id={editingStock} onclose={() => editingStock = null} />{/if}
 
-{#if kindFilter !== 'sheet'}{#if picking}<PartPicks shown={shownParts} />{:else}<PartsSide />{/if}{/if}
+{#if kindFilter !== 'sheet'}{#if picking}<PartPicks shown={shownParts} />
+{:else if chosenSketch}<SketchSide sketch={chosenSketch} onopen={() => openSketch(chosenSketch.id)} onchanged={patchSketch} onremoved={dropSketch} />
+{:else}<PartsSide />{/if}{/if}
 {#if historyOpen}<EditHistory onclose={() => (historyOpen = false)} />{/if}
 
 <style>
   .sheet-library-page { grid-column:1 / -1; }
-  :global(.card) .edit-sketch { right:56px; }
-  :global(.card) .move-card { right:auto; left:8px; }
-  .edit-sketch svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .foot-links { display:flex; gap:12px; }
   .toolbar.parts-head { flex-shrink:0; justify-content:space-between; gap:12px; min-height:calc(var(--touch) + 25px); }
   .parts-actions { display:flex; align-items:center; gap:8px; min-width:0; }
   .parts-filters { flex-shrink:0; padding:12px 16px 0; gap:8px; }
@@ -454,9 +405,12 @@
   .filter-pop { position:absolute; top:calc(100% + 8px); left:0; z-index:20; width:280px; display:grid; gap:8px; padding:12px; background:var(--panel); border:1px solid var(--line); border-radius:var(--r); box-shadow:var(--shadow); }
   .filter-label { font-size:var(--t-sm); font-weight:600; color:var(--ink-3); }
   .fav-toggle { justify-content:flex-start; }
-  .parts-grid .card { height:auto; min-height:0; }
+  .parts-grid { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; align-content:start; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); grid-auto-rows:216px; }
+  .parts-grid .card { height:auto; min-height:0; content-visibility:auto; contain-intrinsic-size:auto 216px; }
   .part-image { width:100%; height:100%; min-height:0; object-fit:contain; }
   .parts-grid .card .thumb { flex:1 1 64px; height:auto; min-height:64px; }
+  /* The end of a name is what tells a copy from its original. */
+  .parts-grid .card .title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; white-space:normal; overflow-wrap:anywhere; line-height:1.25; }
   .pick-mark { position:absolute; top:8px; left:8px; width:32px; height:32px; border-radius:50%; border:2px solid var(--ink-3); background:var(--panel); display:grid; place-items:center; font-weight:700; font-size:var(--t-sm); z-index:1; }
   .pick-mark.on { background:var(--accent); border-color:var(--accent); color:#fff; }
   .card.unpickable { opacity:.45; }

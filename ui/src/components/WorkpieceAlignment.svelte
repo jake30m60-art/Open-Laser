@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { t } from '../i18n/index';
+  import { listed } from '../lib/library-parts';
   import Modal from './Modal.svelte';
   import { api } from '../api/client';
   import { server } from '../stores/server.svelte';
@@ -75,7 +76,7 @@
   async function cancel(){try{view=await api.cancelAlignment();reply=null;error='';}catch(e){error=explain(e);}}
 </script>
 
-<button class="btn" disabled={!doc.draft && !remnantId} onclick={show}>{t('Align workpiece')}{#if view?.enabled} · {t('Enabled')}{/if}</button>
+<button class="btn" disabled={!doc.draft && !remnantId} onclick={show}>{t('Align workpiece')}{#if view?.enabled}{' · '}{t('Enabled')}{/if}</button>
 {#if open}
 <Modal title={t('Align workpiece')} wide onclose={()=>open=false}>
   <div class="alignment">
@@ -91,7 +92,7 @@
       {:else if template.shape.kind==='disc'}
         <label>{t('Outside diameter')} (mm)<input type="number" min="0.1" max="10000" bind:value={template.shape.diameter} oninput={edited} /></label>
       {:else}
-        <label>{t('Reference source')}<select bind:value={part}><option value="">{t('Current drawing')}</option>{#each doc.library.parts.filter((p) => !p.calibration) as p}<option value={p.id}>{p.name}</option>{/each}</select></label>
+        <label>{t('Reference source')}<select bind:value={part}><option value="">{t('Current drawing')}</option>{#each doc.library.parts.filter(listed) as p}<option value={p.id}>{p.name}</option>{/each}</select></label>
         <button class="btn" disabled={disabled} onclick={source}>{t('Load reference')}</button>
       {/if}
     </div>

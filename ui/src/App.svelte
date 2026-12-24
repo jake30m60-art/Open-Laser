@@ -17,13 +17,12 @@
   import { explain } from './lib/format';
   import { WORKFLOW, SETTINGS } from './lib/navigation';
   import { confirmDisconnect, connectionLabel } from './lib/connection';
-  import { partsOf, sourceLabel } from './lib/job-parts';
-  import { pending } from './lib/pending.svelte';
   import { setupAlarms } from './lib/setup-alarms';
   import { holdScrollPositions } from './lib/scroll-hold';
   import { logUi, startUiLog } from './lib/ui-log';
   import PendantChip from './components/PendantChip.svelte';
   import LaserSwitch from './components/LaserSwitch.svelte';
+  import { toSetup } from './lib/sketch-workflow';
 
   // Start on the pendant: the Run page answers it as its own Start button.
   let pendantStarts: number | undefined;
@@ -53,14 +52,24 @@
   const busy = $derived(!!link && link.phase !== 'idle' && link.phase !== 'failed');
   const label = $derived(connectionLabel(doc));
   const alarms = $derived((doc?.machine.alarms.length ?? 0) + setupAlarms(doc).length);
-  const brandSub = $derived(doc?.draft ? sourceLabel(partsOf(doc.draft, doc.library.parts)) : '');
+  /** The open job, by its saved name or its parts'. */
+  const brandSub = $derived(doc?.draft?.name ?? '');
 
-  function setTab(tab: Tab): void {
-    ui.tab = tab;
+  /** Another page. What was drawn goes along into the job, so the machine
+   *  never cuts the drawing as it was before. */
+  async function setTab(tab: Tab): Promise<void> {
+    try {
+      if (ui.tab === 'sketch' && (tab === 'setup' || tab === 'run')) await toSetup(tab === 'run');
+      ui.tab = tab;
+    } catch (error) { ui.say(explain(error), true); }
   }
 
+  /** The step a page beside the job was opened from; closing it goes back there. */
+  let before: Tab = 'parts';
   function togglePage(page: Tab): void {
-    ui.tab = ui.tab === page ? 'parts' : page;
+    if (ui.tab === page) { ui.tab = before; return; }
+    if (ui.tab !== 'materials' && ui.tab !== 'machine') before = ui.tab;
+    ui.tab = page;
   }
 
   async function connect(): Promise<void> {
@@ -82,12 +91,12 @@
   <header class="topbar">
     <div class="brand">
       <Brand />
-      <span class="brand-sub">{brandSub}</span>
+      <span class="brand-sub" title={brandSub}>{brandSub}</span>
     </div>
 
     <nav class="tabs">
       {#each WORKFLOW as { id: tab, number: num, label }}
-        <button class="tab" class:active={ui.tab === tab} class:done={done[tab as 'parts' | 'setup'] ?? false} onclick={() => setTab(tab as Tab)}>
+        <button class="tab" class:active={ui.tab === tab || (tab === 'setup' && ui.tab === 'sketch')} class:done={done[tab as 'parts' | 'setup'] ?? false} onclick={() => void setTab(tab as Tab)}>
           <span class="tab-num">{#if done[tab as 'parts' | 'setup']}<i class="ic ic-check"></i>{:else}{num}{/if}</span><span>{t(label)}</span>
         </button>
       {/each}
@@ -95,11 +104,9 @@
 
     <div class="topbar-actions">
       {#if doc?.calibration_run}<button class="btn btn-primary page-btn" onclick={() => (ui.calibrationOpen = true)}>{t('Calibration · step {0} of {1}', doc.calibration_run.step + 1, doc.calibration_run.steps.length)}</button>{/if}
-      {#if pending.count > 0}<button class="btn btn-ghost page-btn pending-btn" onclick={() => (ui.modal = 'pending')}>{t("Pending changes")}<span class="badge">{pending.count}</span></button>{/if}
-      <button class="btn btn-ghost icon-btn page-btn" class:active={ui.tab === 'sketch'} onclick={() => togglePage('sketch')} title={t("Sketch a part")}><svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16zM14 7l3 3" /></svg><span>{t("Sketch")}</span></button>
-      <button class="btn btn-ghost icon-btn page-btn" class:active={ui.tab === 'materials'} onclick={() => togglePage('materials')} title={t("Material library")}><i class="ic ic-layers"></i><span>{t("Materials")}</span></button>
-      <button class="btn btn-ghost icon-btn page-btn" class:active={ui.tab === SETTINGS.id} onclick={() => togglePage(SETTINGS.id)} title={t(SETTINGS.label)}><i class="ic ic-gear"></i><span>{t(SETTINGS.label)}</span></button>
-      <button class="btn btn-ghost icon-btn alarm" onclick={() => (ui.modal = 'alarms')} title={t("Alarms")}><i class="ic ic-bell"></i><span>{t("Alarms")}</span>{#if alarms > 0}<span class="badge">{alarms}</span>{/if}</button>
+      <button class="btn btn-ghost icon-btn page-btn" class:active={ui.tab === 'materials'} onclick={() => togglePage('materials')} title={recipeEdits.pending.length ? t("Material library · unsaved values") : t("Material library")}><i class="ic ic-layers"></i><span>{t("Materials")}</span>{#if recipeEdits.pending.length}<i class="staged" aria-hidden="true"></i>{/if}</button>
+      <button class="btn btn-ghost icon-btn page-btn" class:active={ui.tab === SETTINGS.id} onclick={() => togglePage(SETTINGS.id)} title={settingsEdits.pending.length ? t("Settings · unsaved values") : t(SETTINGS.label)}><i class="ic ic-gear"></i><span>{t(SETTINGS.label)}</span>{#if settingsEdits.pending.length}<i class="staged" aria-hidden="true"></i>{/if}</button>
+      <button class="btn btn-ghost icon-btn" class:alarm={alarms > 0} onclick={() => (ui.modal = 'alarms')} title={t("Alarms")}><i class="ic ic-bell"></i><span>{t("Alarms")}</span>{#if alarms > 0}<span class="badge">{alarms}</span>{/if}</button>
       {#if doc}<LaserSwitch />{/if}
       {#if doc?.pendant}<PendantChip pendant={doc.pendant} />{/if}
       <button class="btn btn-primary connect" class:connected class:busy onclick={connect} disabled={!server.link} title={link?.detail ?? ''}><span class="dot"></span><span>{t(label)}</span>{#if busy}<span class="cancel">{t("Cancel")}</span>{/if}</button>
@@ -130,10 +137,10 @@
 </div>
 
 <style>
-  .pending-btn { position: relative; }
-  .pending-btn .badge { margin-left: 8px; background: var(--accent); }
+  /* Values not saved yet wait on that page: a dot on its button, no counter. */
+  .page-btn { position: relative; }
+  .staged { position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
   .app:has(.persistence-error) { grid-template-rows:68px auto minmax(0,1fr); }
   .persistence-error { padding: 8px 20px; background: var(--warn-soft); color: var(--warn); }
-  .ic-svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
   .workspace.sketch { grid-template-columns: minmax(0, 1fr) clamp(260px, 20vw, 320px); }
 </style>

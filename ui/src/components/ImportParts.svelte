@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from '../i18n/index';
 
+  import Menu, { type MenuItem } from './Menu.svelte';
   import Modal from './Modal.svelte';
   import ImportReview from './ImportReview.svelte';
   import ImportImage from './ImportImage.svelte';
@@ -11,6 +12,11 @@
   import { explain } from '../lib/format';
   import { needsReview } from '../lib/import-review';
   import { macMetadata } from '../lib/files';
+
+  /** With `more`, the rarer imports sit in a menu with those actions. */
+  let { more }: { more?: MenuItem[] } = $props();
+  let folderInput = $state<HTMLInputElement | null>(null);
+  let pictureInput = $state<HTMLInputElement | null>(null);
 
   type Choice = 'import' | 'skip' | 'stop';
   interface Reviewing { file: File; bytes: ArrayBuffer; review: Review; options: ImportOptions; busy: boolean; error: string; resolve: (choice: Choice) => void }
@@ -93,8 +99,13 @@
 
 <div class="import-parts">
   <label class="btn btn-primary">{importing ? `${importing.done} / ${importing.total}` : '+ DXF / SVG'}<input type="file" multiple accept=".dxf,.svg" hidden disabled={!!importing} onchange={importFiles}></label>
-  <label class="btn btn-ghost">{t("Import folder")}<input type="file" multiple webkitdirectory accept=".dxf,.svg" hidden disabled={!!importing} onchange={importFiles}></label>
-  <label class="btn btn-ghost">{t("+ Picture")}<input type="file" accept="image/png,image/jpeg,image/bmp,image/webp,image/gif" hidden disabled={!!importing} onchange={choosePicture}></label>
+  <label class="btn btn-ghost" hidden={!!more}>{t("Import folder")}<input bind:this={folderInput} type="file" multiple webkitdirectory accept=".dxf,.svg" hidden disabled={!!importing} onchange={importFiles}></label>
+  <label class="btn btn-ghost" hidden={!!more}>{t("+ Picture")}<input bind:this={pictureInput} type="file" accept="image/png,image/jpeg,image/bmp,image/webp,image/gif" hidden disabled={!!importing} onchange={choosePicture}></label>
+  {#if more}<Menu label={t("More")} text="" icon="ic-more" items={[
+    { label: t("Import folder"), icon: 'ic-folder', disabled: !!importing, run: () => folderInput?.click() },
+    { label: t("Import picture"), icon: 'ic-tool-engrave', disabled: !!importing, run: () => pictureInput?.click() },
+    ...more.map((item, i) => (i ? item : { ...item, line: true })),
+  ]} />{/if}
   {#if importing}<button class="btn btn-ghost" onclick={() => (cancelled = true)}>{t("Stop importing")}</button>{/if}
 </div>
 {#if picture}<ImportImage file={picture} onclose={() => (picture = null)} />{/if}
@@ -113,4 +124,5 @@
 <style>
   .import-parts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
   label { cursor: pointer; white-space: nowrap; }
+  label[hidden] { display: none; }
 </style>

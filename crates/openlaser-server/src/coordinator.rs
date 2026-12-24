@@ -1425,6 +1425,8 @@ impl Coordinator {
     /// Adds bundled recipes once per collection, preserving saved edits and
     /// keeping deleted defaults from returning on later launches.
     pub fn seed_defaults(&mut self) {
+        self.tidy_sketch_parts();
+        self.prune_sketch_parts(openlaser_library::now().saturating_sub(7 * 24 * 3600));
         let marker = self.config.data_dir.join("defaults-seeded");
         if !marker.exists() && self.library.recipes().next().is_none() {
             let (name, bytes) = crate::defaults::CO2;
@@ -1450,6 +1452,90 @@ impl Coordinator {
         if complete && let Err(error) = std::fs::write(&metals, b"") {
             tracing::warn!(%error, "the metal library marker was not written");
         }
+    }
+
+    /// Takes the parts earlier versions made whenever a sketch was cut out of
+    /// the parts lists, once. Only a part its kept sketch still stands for
+    /// goes, and only one never renamed or starred; nothing is deleted.
+    fn tidy_sketch_parts(&mut self) {
+        let marker = self.config.data_dir.join("sketch-parts-tidied");
+        if marker.exists() {
+            return;
+        }
+        // Without the marker a part saved later would be taken out again.
+        if let Err(error) = std::fs::write(&marker, b"") {
+            tracing::warn!(%error, "the sketch parts marker was not written");
+            return;
+        }
+        let sketched: std::collections::BTreeSet<String> =
+            self.sketches.list().into_iter().filter_map(|s| s.source_part).collect();
+        let ids: Vec<Id> = self
+            .library
+            .parts()
+            .filter(|p| {
+                let stem = std::path::Path::new(&p.file_name).file_stem().and_then(|s| s.to_str());
+                p.sketch.is_some()
+                    && !p.favourite
+                    && stem == Some(p.name.as_str())
+                    && sketched.contains(p.id.as_str())
+            })
+            .map(|p| p.id.clone())
+            .collect();
+        for id in ids {
+            let tagged = self
+                .library
+                .update_part(&id, |p| p.tags.push(crate::sketch_store::SKETCH_TAG.to_owned()));
+            if let Err(error) = tagged {
+                tracing::warn!(%id, %error, "a sketch's part stays in the parts list");
+            }
+        }
+        self.library_changed();
+    }
+
+    /// Removes the parts of sketches cut before `before` that nothing needs
+    /// any more: each change of a sketch that is cut leaves the last version
+    /// behind, so that Undo in the job still finds it. A part a sketch, a
+    /// saved job or a retained job setup names stays, and so does an imported
+    /// drawing a sketch was saved over.
+    pub fn prune_sketch_parts(&mut self, before: u64) {
+        // A setup that cannot be read may need any of them.
+        let Ok(setups) = self.retained_text() else { return };
+        let documents = self.sketches.list().into_iter().chain(self.sketches.removed());
+        let sketched: std::collections::BTreeSet<String> =
+            documents.flat_map(|s| [s.source_part, s.saved_part]).flatten().collect();
+        let open = self.draft.as_ref().map(|d| d.current.parts.clone()).unwrap_or_default();
+        let ids: Vec<Id> = self
+            .library
+            .parts()
+            .filter(|p| {
+                p.updated < before
+                    && p.sketch.is_some()
+                    && !p.favourite
+                    && p.tags.iter().any(|t| t == crate::sketch_store::SKETCH_TAG)
+                    && !sketched.contains(p.id.as_str())
+                    && !open.contains(&p.id)
+                    && !setups.iter().any(|text| text.contains(p.id.as_str()))
+                    && !self.library.jobs().any(|j| j.parts.contains(&p.id))
+            })
+            .map(|p| p.id.clone())
+            .collect();
+        for id in &ids {
+            if let Err(error) = self.library.remove_part(id) {
+                tracing::warn!(%id, %error, "an old version of a sketch was not removed");
+            }
+        }
+        if !ids.is_empty() {
+            self.library_changed();
+        }
+    }
+
+    /// The retained job setups as they are on disk.
+    fn retained_text(&self) -> std::io::Result<Vec<String>> {
+        let dir = self.config.data_dir.join("drafts");
+        if !dir.exists() {
+            return Ok(Vec::new());
+        }
+        std::fs::read_dir(dir)?.map(|entry| std::fs::read_to_string(entry?.path())).collect()
     }
 
     /// Adds the bundled engraving recipes once, without a thickness.
@@ -1528,8 +1614,39 @@ impl Coordinator {
 
     // Draft ---------------------------------------------------------------------
 
-    /// Opens a saved job as the draft.
+    /// Opens a saved job as the draft, with the edits not saved yet.
     pub fn open_job(&mut self, id: &Id) -> Result<()> {
+        let saved = self.saved_draft(id)?;
+        self.leave_draft();
+        let draft = self.retained(&format!("job-{id}"))?.unwrap_or(saved);
+        self.opened_another_draft();
+        self.draft = Some(draft);
+        self.reprepare();
+        Ok(())
+    }
+
+    /// Opens a saved job as it was saved. Edits not saved are one Undo away;
+    /// true when there were any.
+    pub fn open_saved_job(&mut self, id: &Id) -> Result<bool> {
+        let mut draft = self.saved_draft(id)?;
+        self.leave_draft();
+        let left = self.retained(&format!("job-{id}")).unwrap_or_else(|error| {
+            tracing::warn!(%id, %error, "the unsaved edits of a job cannot be brought back");
+            None
+        });
+        let left = left.filter(Draft::dirty);
+        let edited = left.is_some();
+        if let Some(left) = left {
+            draft.set_aside(left);
+        }
+        self.opened_another_draft();
+        self.draft = Some(draft);
+        self.reprepare();
+        Ok(edited)
+    }
+
+    /// A draft holding what a saved job holds.
+    fn saved_draft(&self, id: &Id) -> Result<Draft> {
         let job = self.library.job(id)?.clone();
         let sources = Arc::new(self.library.job_drawing(&job.parts)?);
         if job.placed.iter().any(|p| p.source >= sources.contours()) {
@@ -1557,12 +1674,7 @@ impl Coordinator {
         draft.calibration = job.calibration;
         draft.current.feature_source =
             Some(FeatureSource { job: job.id.clone(), name: job.name.clone(), at: job.updated });
-        self.leave_draft();
-        let draft = self.retained(&format!("job-{id}"))?.unwrap_or(draft);
-        self.opened_another_draft();
-        self.draft = Some(draft);
-        self.reprepare();
-        Ok(())
+        Ok(draft)
     }
 
     /// Chooses the draft's recipe, with the film process it refers to as

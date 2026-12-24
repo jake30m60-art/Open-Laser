@@ -260,7 +260,7 @@
         <p class="warn-box">{tr("This layer has no recipe yet, so nothing on it is worked out or engraved. Choose one:")}</p>
       {/if}
       <details class="recipe-picker">
-        <summary>{tr("Recipe")}: {used ? `${materialLabel(used.name)} · ${used.attributes['CutSpeed'] ?? '?'} mm/s` : tr("Choose one")}{#if used && !layer.recipe} · {tr("from the material")}{:else if layer.recipe} · {tr("own recipe")}{/if}</summary>
+        <summary>{tr("Recipe")}: {used ? `${materialLabel(used.name)} · ${used.attributes['CutSpeed'] ?? '?'} mm/s` : tr("Choose one")}{#if used && !layer.recipe}{' · '}{tr("from the material")}{:else if layer.recipe}{' · '}{tr("own recipe")}{/if}</summary>
       <div class="recipes" role="group" aria-label={tr("Engraving recipes")}>
         {#if draft.recipe && isEngraving(draft.recipe)}
           <button class="chip" class:on={!layer.recipe} disabled={busy} onclick={() => change({ kind: 'recipe', layer: layer.name, recipe: null }).catch(() => undefined)}>{tr("Material")}: {materialLabel(draft.recipe.name)} · {draft.recipe.attributes['CutSpeed'] ?? '?'} mm/s</button>

@@ -178,5 +178,18 @@ export function groupAlarms(alarms: AlarmView[]): AlarmGroup[] {
   return groups;
 }
 
+/**
+ * An alarm's name in the operator's language. The input alarms carry the
+ * name the machine backup gives the input, which is shown as it is.
+ */
+export function alarmName(title: string): string {
+  const listed = t(title);
+  if (listed !== title) return listed;
+  const feedback = /^(.+) feedback alarm$/.exec(title);
+  if (feedback) return t('{0}: no feedback', feedback[1]);
+  const input = /^(.+) alarm$/.exec(title);
+  return input ? t('Alarm: {0}', input[1]) : title;
+}
+
 /** The distinct plain names of a set of rows, in order. */
 export const alarmTitles = (alarms: AlarmView[]): string[] => [...new Set(alarms.map((alarm) => alarm.title))];

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AlarmView } from '../api';
-import { blockedControls, groupAlarms, plain } from './plain';
+import { alarmName, blockedControls, groupAlarms, plain } from './plain';
 
 const alarm = (title: string, fix: string, moves_axes = false): AlarmView => ({
   active: true, relief: { label: moves_axes ? 'Home head' : 'Reset', moves_axes }, id: moves_axes ? 45 : null,
@@ -52,5 +52,13 @@ describe('groupAlarms', () => {
 
   it('keeps rows apart when nothing offers homing', () => {
     expect(groupAlarms([alarm('Head fault', 'Home the head.')])).toHaveLength(1);
+  });
+});
+
+describe('alarmName', () => {
+  it('names an input alarm after the input in the machine backup', () => {
+    expect(alarmName('Druckluft feedback alarm')).toBe('Druckluft: no feedback');
+    expect(alarmName('Absaugung alarm')).toBe('Alarm: Absaugung');
+    expect(alarmName('Head fault')).toBe('Head fault');
   });
 });

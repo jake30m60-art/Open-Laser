@@ -140,33 +140,6 @@
         </div>
       </div>
 
-      <h3 class:warn-text={!layer.chosen}>{tr("Recipe{0}", !layer.chosen ? ' · choose one' : '')}</h3>
-      <p class="recipe-note">{layer.mode === 'cut' ? tr("Cuts run on the material unless you choose another.") : tr("The material's recipe would cut through: choose an engraving or marking recipe.")}</p>
-      <div class="recipes">
-        {#if layer?.mode !== 'mark' || (draft.recipe && isEngraving(draft.recipe))}
-        <button class="choice" class:on={usesJob} disabled={busy} onclick={() => use(null)}>
-          <strong>{tr("Material")}</strong><small>{draft.recipe ? `${recipeLabel(draft.recipe)} · ${draft.recipe.attributes['CutSpeed'] ?? '?'} mm/s` : tr("Not chosen yet")}</small>
-        </button>
-        {/if}
-        {#each groups as [heading, materials] (heading)}
-          {#if materials.length}
-            <span class="group-head">{heading === tr("Engraving") ? tr("Engraving recipes") : tr("Cutting recipes")}</span>
-            {#each materials as m (m.key)}
-              <div class="material">
-                <span class="mat-name">{materialLabel(m.name)}</span>
-                <div class="chips">
-                  {#each m.recipes as r (r.id)}
-                    <button class="chip" class:on={layer.recipe?.id === r.id} disabled={busy} onclick={() => use(r.id)}>
-                      {r.thickness_mm > 0 ? `${quantity(r.thickness_mm, 'mm')} · ` : ''}{r.attributes['CutSpeed'] ?? '?'} mm/s · {tr(r.gas)}
-                    </button>
-                  {/each}
-                </div>
-              </div>
-            {/each}
-          {/if}
-        {/each}
-      </div>
-
       {#if layer.mode === 'mark'}
         <div class="setting">
           <span><strong>{tr("Fill")}</strong><small>{fill ? tr("Engraves the closed shapes line by line") : tr("Traces the outlines only")}</small></span>
@@ -183,6 +156,32 @@
         <button class="btn btn-ghost" onclick={machining}>{tr("Edit")}</button>
       </div>
 
+      <h3 class:warn-text={!layer.chosen}>{tr("Recipe{0}", !layer.chosen ? ' · choose one' : '')}</h3>
+      <p class="recipe-note">{layer.mode === 'cut' ? tr("Cuts run on the material unless you choose another.") : tr("The material's recipe would cut through: choose an engraving or marking recipe.")}</p>
+      <div class="recipes">
+        {#if layer?.mode !== 'mark' || (draft.recipe && isEngraving(draft.recipe))}
+        <button class="choice" class:on={usesJob} disabled={busy} onclick={() => use(null)}>
+          <strong>{tr("Material")}</strong><small>{draft.recipe ? `${recipeLabel(draft.recipe)} · ${quantity(draft.recipe.attributes['CutSpeed'], 'mm/s')}` : tr("Not chosen yet")}</small>
+        </button>
+        {/if}
+        {#each groups as [heading, materials] (heading)}
+          {#if materials.length}
+            <span class="group-head">{heading === tr("Engraving") ? tr("Engraving recipes") : tr("Cutting recipes")}</span>
+            {#each materials as m (m.key)}
+              <div class="material">
+                <span class="mat-name">{materialLabel(m.name)}</span>
+                <div class="chips">
+                  {#each m.recipes as r (r.id)}
+                    <button class="chip" class:on={layer.recipe?.id === r.id} disabled={busy} onclick={() => use(r.id)}>
+                      {r.thickness_mm > 0 ? `${quantity(r.thickness_mm, 'mm')} · ` : ''}{quantity(r.attributes['CutSpeed'], 'mm/s')} · {tr(r.gas)}
+                    </button>
+                  {/each}
+                </div>
+              </div>
+            {/each}
+          {/if}
+        {/each}
+      </div>
     {/if}
   </div>
 </Modal>
@@ -204,12 +203,14 @@
   .setting { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:52px; padding:4px 0; border-top:1px solid var(--line); }
   .setting > span { display:grid; gap:2px; min-width:0; }
   .setting strong { font-size:var(--t-base); }
+  .setting .seg { flex:none; flex-wrap:nowrap; }
   .setting .seg button { min-height:44px; padding:0 16px; }
   .setting .btn { min-height:44px; }
   h3 { margin:6px 0 0; padding-top:12px; border-top:1px solid var(--line); }
   .recipe-note { margin:-4px 0 0; font-size:var(--t-sm); color:var(--ink-3); }
   .group-head { font-size:var(--t-sm); font-weight:700; color:var(--ink-2); text-transform:uppercase; letter-spacing:.04em; margin-top:4px; }
-  .recipes { display:grid; gap:10px; max-height:42vh; overflow-y:auto; overscroll-behavior:contain; }
+  /* Last, and as long as it is: the whole sheet scrolls, not a box inside it. */
+  .recipes { display:grid; gap:10px; }
   .choice { min-height:52px; display:grid; gap:2px; padding:8px 14px; border:1px solid var(--line); border-radius:10px; background:var(--panel-2); color:var(--ink); font:inherit; text-align:left; cursor:pointer; }
   .choice.on { border-color:var(--accent); background:var(--accent-soft); }
   .material { display:grid; gap:6px; }

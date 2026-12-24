@@ -64,6 +64,15 @@ favourite: boolean,
  */
 calibration: boolean,
 /**
+ * A sketch made it, not a drawing imported from a file.
+ */
+from_sketch: boolean,
+/**
+ * Made only to cut a sketch and not saved as a part: the parts lists
+ * leave it out, the sketch stands for it.
+ */
+sketch_only: boolean,
+/**
  * When it last changed.
  */
 updated: number, };

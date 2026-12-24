@@ -541,6 +541,16 @@ impl Draft {
         self.future.clear();
     }
 
+    /// Puts the edits of `left`, an unsaved working copy of the same job,
+    /// one Undo away.
+    pub(crate) fn set_aside(&mut self, left: Self) {
+        self.past = left.past;
+        self.past.push(Arc::new(left.current));
+        if self.past.len() > HISTORY {
+            self.past.remove(0);
+        }
+    }
+
     /// Goes back one edit.
     pub fn undo(&mut self) -> Result<()> {
         self.step(true)

@@ -14,8 +14,11 @@ export type ConfirmRequest = {
   confirm: string;
   /** Loses work or changes the machine: shown in the danger colour. */
   danger?: boolean;
+  /** A second way to go on, beside the confirming one. */
+  other?: string;
 };
-type Confirmation = ConfirmRequest & { resolve: (ok: boolean) => void };
+type Answer = 'confirm' | 'other' | null;
+type Confirmation = ConfirmRequest & { resolve: (answer: Answer) => void };
 
 const FEATURE_IDS = ['leads', 'joints', 'cooling', 'kerf', 'bridges', 'order', 'start', 'common', 'fly'] as const;
 export type FeatureId = (typeof FEATURE_IDS)[number];
@@ -120,7 +123,6 @@ class Ui {
   engravingSession = $state(0);
   /** A special sheet is being sketched for the open job. */
   sheetSketch = $state(false);
-  jobOverviewOpen = $state(false);
   engravingPreview = $state.raw<{ preview: Preview; features: Features; error: string | null; revision: number } | null>(null);
   picking = $state.raw<Picking | null>(null);
   /** Drawing layers hidden on the canvas, for this session. */
@@ -148,7 +150,7 @@ class Ui {
   toast = $state<{ text: string; error: boolean; stay?: boolean; at: number } | null>(null);
   /** The confirmation on screen, if one is asked. */
   confirmation = $state<Confirmation | null>(null);
-  modal = $state<'pending' | 'alarms' | 'material' | 'recipe' | 'outputs' | null>(null);
+  modal = $state<'pending' | 'merge' | 'alarms' | 'material' | 'recipe' | 'outputs' | null>(null);
   pendingJobName = $state<string | null>(null);
 
   editChecklist(scope: 'defaults' | 'pause' | 'postflight'): void {
@@ -218,17 +220,22 @@ class Ui {
   }
 
   /** Asks before something that loses work or changes the machine; true to go ahead. */
-  confirm(request: ConfirmRequest): Promise<boolean> {
-    this.answer(false);
+  async confirm(request: ConfirmRequest): Promise<boolean> {
+    return await this.choose(request) === 'confirm';
+  }
+
+  /** Asks which of two ways to go; null for neither. */
+  choose(request: ConfirmRequest): Promise<Answer> {
+    this.answer(null);
     logUi('ask', `${request.title}: ${request.body}`);
     return new Promise((resolve) => { this.confirmation = { ...request, resolve }; });
   }
 
-  answer(ok: boolean): void {
+  answer(answer: Answer): void {
     const asked = this.confirmation;
     this.confirmation = null;
-    if (asked) logUi('answer', `${asked.title}: ${ok ? asked.confirm : 'abgebrochen'}`);
-    asked?.resolve(ok);
+    if (asked) logUi('answer', `${asked.title}: ${answer === 'confirm' ? asked.confirm : answer === 'other' ? asked.other : 'abgebrochen'}`);
+    asked?.resolve(answer);
   }
 }
 

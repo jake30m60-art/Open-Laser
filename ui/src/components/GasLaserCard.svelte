@@ -76,7 +76,7 @@
     </div>
     <p class="detail">
       {#each estimate.gases as line, i}{#if i}, {/if}<span class="dot" style="background:{GAS_COLORS[line.gas]}"></span>{t(GAS_NAMES[line.gas])} {quantity(line.pressure, 'bar')}{/each}
-      {#if estimate.nozzle} · {t('{0} {1} nozzle', quantity(estimate.nozzle.diameter, 'mm', 1), t(estimate.nozzle.kind))}{:else} · {t('no nozzle in the recipe')}{/if}
+      {#if estimate.nozzle}{' · '}{t('{0} {1} nozzle', quantity(estimate.nozzle.diameter, 'mm', 1), t(estimate.nozzle.kind))}{:else}{' · '}{t('no nozzle in the recipe')}{/if}
       · {t('{0} pierces', estimate.pierces * runs)} · {t('{0} cut', quantity(estimate.cut * runs / 1000, 'm', 1))}
     </p>
     {#if perRun === null || unpriced}

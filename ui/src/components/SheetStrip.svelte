@@ -12,7 +12,7 @@
     if (busy || !sheets || index === sheets.active) return;
     const page = sheets.pages[index]!;
     await withBusy((b) => (busy = b), async () => {
-      if (page.job) await api.openJob(page.job); else await api.selectSheet(index);
+      if (page.job) await api.openJob(page.job, true); else await api.selectSheet(index);
       ui.selectionEpoch++; ui.setupPanel = null; ui.tab = 'setup';
     });
   }

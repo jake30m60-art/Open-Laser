@@ -88,7 +88,7 @@
   const engravingPasses = $derived(new Set(compiled?.engraving_passes ?? []));
   const engravingPaths = $derived(compiled?.engraving_paths ?? (preview?.contours ?? []).filter(c => !c.closed && engravingRegions.some(r => r.layer === c.layer)).flatMap(c => c.paths.filter(p => p.kind === 'cut')));
   const engravingLayers = $derived([...new Set(engravingRegions.map(c => c.layer))]);
-  const jobName = $derived(displayed?.name ?? (draft?.name || 'untitled'));
+  const jobName = $derived(displayed?.name ?? (draft?.name || t('Current job')));
   // A job running, paused or being recovered stays where it was cut; a
   // finished one gives way to the next run: floating, it follows the head.
   // A finished job keeps its recovery record for a restart; only an open
@@ -142,7 +142,8 @@
   const eta = $derived.by(() => {
     if (recovering) return t('Original program');
     if (execution) {
-      const left = 1 - (doc.progress?.completed ?? 0) / Math.max(1, execution.compiled.plan.length);
+      // After the job the next run is the one shown, with all of it to go.
+      const left = 1 - (ghost ? 0 : doc.progress?.completed ?? 0) / Math.max(1, execution.compiled.plan.length);
       return seconds(execution.compiled.seconds * left);
     }
     return compiled ? seconds(compiled.seconds) : '—';
@@ -336,7 +337,7 @@
         <div class="run-meta">
           <strong>{execution?.frame ? t('Frame') : `${Math.round(pct)}%`}</strong>
           <span>{execution?.frame ? t("Laser off") : t("{0} / {1} passes", done, contours)}</span>
-          {#if !execution?.frame}<span>{execution && !recovering && program?.state === 'completed' ? 'done' : eta}</span>{/if}
+          {#if !execution?.frame}<span>{execution && !recovering && !ghost && program?.state === 'completed' ? t("Done") : eta}</span>{/if}
         </div>
         <span class="float-spacer"></span>
         <RunChip message={choosingRun ? t('Preparing…') : message} gates={statusGates} tone={statusTone} />

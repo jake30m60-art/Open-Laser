@@ -15,8 +15,9 @@ const fine = (v: number): string => {
 };
 const deg = (radians: number): string => num((((radians * 180) / Math.PI) % 360 + 360) % 360);
 
-export function toDxf(sketch: Sketch): string {
-  const out: string[] = ['0', 'SECTION', '2', 'HEADER', '9', '$ACADVER', '1', 'AC1009', '9', '$INSUNITS', '70', '4', '0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES'];
+/** `mark` tells the file apart from another with the same drawing. */
+export function toDxf(sketch: Sketch, mark?: string): string {
+  const out: string[] = ['0', 'SECTION', '2', 'HEADER', '9', '$ACADVER', '1', 'AC1009', '9', '$INSUNITS', '70', '4', ...(mark ? ['9', '$PROJECTNAME', '1', mark] : []), '0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES'];
   for (const e of sketch.entities) {
     if (e.construction) continue;
     const layer = (e.layer ?? '0').replace(/[\r\n]/g,' ');

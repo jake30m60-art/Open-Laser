@@ -114,8 +114,8 @@
     </div>
     {#if editing || !selected}
       <button class="tile arrange" class:on={editing}
-        title={editing ? t('Finish arranging') : t('Drag the tools into your order')} onclick={() => (editing = !editing)}>
-        <i class="ic {editing ? 'ic-check' : 'ic-grip'}"></i><small>{editing ? t("Done") : t("Order")}</small>
+        title={editing ? t('Finish arranging') : t('Drag the tools into your order')} aria-label={editing ? t('Finish arranging') : t('Drag the tools into your order')} onclick={() => (editing = !editing)}>
+        <i class="ic {editing ? 'ic-check' : 'ic-grip'}"></i>{#if editing}<small>{t("Done")}</small>{/if}
       </button>
     {/if}
   </div>
@@ -137,14 +137,14 @@
   .editing .tiles { flex-wrap: wrap; overflow: visible; }
   .editing .tiles > .slot { flex: 0 0 72px; }
   .names .editing .tiles > .slot { flex: 0 0 136px; }
-  .tool-row > .arrange { flex: 0 0 56px; align-self: flex-start; }
+  .tool-row > .arrange { flex: 0 0 48px; align-self: stretch; padding: 0; justify-content: center; }
   .editing .tiles .tile, .tool-col.editing .tile { cursor: grab; border-style: dashed; touch-action: none; }
   /* A corner bar lays its row and column into the parent's grid. */
   .tool-bar.corner { display: contents; }
   .corner > .tool-row { grid-area: top; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
   .corner .editing .tiles { flex-wrap: nowrap; overflow: hidden; }
   .corner .editing .tiles > .slot { flex: 1 0 136px; }
-  .tool-col { grid-area: side; width: 160px; display: flex; flex-direction: column; gap: 6px; padding: 8px; overflow-y: auto; scrollbar-width: none; background: var(--panel); border-right: 1px solid var(--line); }
+  .tool-col { grid-area: side; width: clamp(164px, 11.5vw, 216px); display: flex; flex-direction: column; gap: 6px; padding: 8px; overflow-y: auto; scrollbar-width: thin; background: var(--panel); border-right: 1px solid var(--line); }
   .tool-col > .slot { flex: none; }
   .tile {
     width: 100%; min-height: 66px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
@@ -156,7 +156,7 @@
   .tile small { font-size: var(--t-sm); font-weight: 700; color: var(--ink-3); white-space: normal; overflow-wrap: normal; hyphens: auto; line-height: 1.2; letter-spacing: 0; padding: 0 3px; }
   .tile strong { font-size: var(--t-base); }
   .tile .name { font-size: var(--t-base); white-space: normal; overflow-wrap: normal; hyphens: auto; line-height: 1.2; max-width: 100%; }
-  .tile .detail { font-weight: 600; max-width: 100%; overflow-wrap: normal; hyphens: auto; }
+  .tile .detail { font-weight: 600; max-width: 100%; padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tile .ic { width: 23px; height: 23px; }
   .tile.arrange { align-items: center; }
   .tile.on { background: var(--accent-soft); border-color: transparent; color: var(--accent-2); }

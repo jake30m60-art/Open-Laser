@@ -15,6 +15,10 @@ const MAX_BYTES: usize = 16 * 1024 * 1024;
 /// The most sketches kept, removed ones included.
 const MAX_SKETCHES: usize = 5000;
 
+/// The tag of a library part made only to cut a sketch: the parts lists
+/// leave it out until the operator saves it as a part.
+pub const SKETCH_TAG: &str = "openlaser-skizze";
+
 /// One sketch as saved.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SketchDocument {
@@ -30,6 +34,10 @@ pub struct SketchDocument {
     /// The library part it was opened from, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_part: Option<String>,
+    /// The part of the parts lists it was opened from or saved as, which
+    /// changes only when the sketch is saved over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_part: Option<String>,
     /// The working job it was opened from, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job_key: Option<String>,
@@ -56,6 +64,9 @@ pub struct SketchSummary {
     /// The library part it was opened from, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_part: Option<String>,
+    /// The part of the parts lists it was opened from or saved as.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_part: Option<String>,
     /// The library folder it is filed in; none is the top level.
     pub folder: Option<String>,
     /// Polylines for the preview.
@@ -120,6 +131,7 @@ impl Store {
                 name: d.name,
                 target: d.target,
                 source_part: d.source_part,
+                saved_part: d.saved_part,
                 folder: d.folder,
                 outline: d.outline,
                 updated: d.updated,
@@ -243,6 +255,7 @@ mod tests {
             sketch: serde_json::json!({ "points": [], "entities": [], "constraints": [], "next": 1 }),
             target: "new".into(),
             source_part: None,
+            saved_part: None,
             job_key: None,
             folder: None,
             outline: vec![vec![[0., 0.], [10., 0.]]],

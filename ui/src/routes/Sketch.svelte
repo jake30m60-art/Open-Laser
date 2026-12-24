@@ -4,6 +4,9 @@
   import { appendDrawing, appendSketch } from '../sketch/append-drawing';
   import { fromSource } from '../sketch/from-source';
   import { beginProject } from '../lib/sketch-workflow';
+  import Menu, { type MenuItem } from '../components/Menu.svelte';
+  import SketchSwitch from '../components/SketchSwitch.svelte';
+  import type { PartView } from '../api';
   import { t } from '../i18n/index';
 
   // A 2D sketch drawn as in Fusion: create, modify, constrain and dimension.
@@ -15,10 +18,10 @@
   import wasmUrl from '@salusoft89/planegcs/dist/planegcs_dist/planegcs.wasm?url';
   import { api } from '../api/client';
   import { server } from '../stores/server.svelte';
-  import { supersede } from '../lib/supersede';
+  import { cutPlan, cutSketch, dxfName, freePartName, partNamed, savedPart, saveSketchAsPart } from '../lib/sketch-cut.svelte';
   import { ui } from '../stores/ui.svelte';
   import { osk } from '../lib/osk.svelte';
-  import { explain } from '../lib/format';
+  import { ago, explain } from '../lib/format';
   import { displayNumber, toSource, unitLabel } from '../lib/units.svelte';
   import { sketchStore as store } from '../sketch/store.svelte';
   import { clone, isDimension, merge, placedText, point, scaledText, type Constraint, type Dimension, type Id, type Sketch, type SketchText } from '../sketch/model';
@@ -65,7 +68,7 @@
   const textPath = (text: SketchText): string => placedText(text).map((line) => line.map(([x, y], i) => { const q = toScreen({ x, y }); return `${i ? 'L' : 'M'}${q.x.toFixed(1)} ${q.y.toFixed(1)}`; }).join('')).join('');
   let importInput:HTMLInputElement;
   async function insertPart(id:string){const {drawing}=await api.partDrawing(id);const exact=(await api.partSketchSource(id).catch(()=>null))?.curves ?? null;let ids:number[]=[];const error=store.change(s=>{ids=exact?appendSketch(s,fromSource(exact)):appendDrawing(s,drawing);});if(error)throw new Error(error);store.select(ids);fit();}
-  async function importDrawing(event:Event){const input=event.currentTarget as HTMLInputElement,file=input.files?.[0];if(!file)return;importing=true;try{const {id,warnings}=await api.importPart(file.name,await file.arrayBuffer());await insertPart(id);if(warnings?.length)ui.say(warnings.join(' · '));}catch(e){ui.say(explain(e),true);}finally{importing=false;input.value='';}}
+  async function importDrawing(event:Event){const input=event.currentTarget as HTMLInputElement,file=input.files?.[0];if(!file)return;importing=true;try{const known=server.doc?.library.parts.map(p=>p.id) ?? [];const {id,warnings}=await api.importPart(file.name,await file.arrayBuffer());try{await insertPart(id);}finally{/* Only its lines are wanted, in this sketch: no part of its own. */if(!known.includes(id))await api.removePart(id).catch(()=>undefined);}if(warnings?.length)ui.say(warnings.join(' · '));}catch(e){ui.say(explain(e),true);}finally{importing=false;input.value='';}}
 
   type Button<T> = { id: T; label: string; key?: string; icon?: string; glyph?: string };
   const CREATE: Button<ToolId | null>[] = [
@@ -662,36 +665,64 @@
 
   // ---- Leaving the sketch ------------------------------------------------------------------------
   let sending = $state(false);
-  const fileName = $derived(`${store.name.replace(/[\\/:*?"<>|]/g, ' ').trim() || 'Sketch'}.dxf`);
+  const plan = $derived(cutPlan());
+  const cuttable = $derived(hasCut(store.sketch));
+  const rename = () => osk.text(t("Sketch name"), store.name, (v) => store.rename(v));
+  async function openKept(id: string): Promise<void> {
+    if (await store.openDocument(id)) fit();
+    else ui.say(t('Could not load sketches.'), true);
+  }
+  /** What is seldom needed with the whole sketch. */
+  const more = $derived<MenuItem[]>([
+    { label: t("Rename"), icon: 'ic-edit', run: rename },
+    { label: t("Make a copy"), icon: 'ic-copy', disabled: !store.kept, run: () => { store.duplicate(); fit(); ui.say(t('Now drawing in the copy: {0}', store.name)); } },
+    { label: t("Download DXF"), icon: 'ic-arrow-down', disabled: !cuttable, run: download },
+    { label: t("Clear this sketch"), icon: 'ic-x', disabled: !store.sketch.entities.length, line: true, run: () => store.clear() },
+    { label: t("Remove sketch"), icon: 'ic-trash', danger: true, disabled: !store.kept, run: () => { store.removeDocument(); fit(); } },
+  ]);
+  const PLAN_LABEL = { update: 'Update job →', add: 'Add to job →', new: 'Set up job →' } as const;
+  const PLAN_NOTE = {
+    update: 'The open job cuts this sketch; it takes over the changes.',
+    add: 'Goes beside the parts of the open job.',
+    new: 'Changes are kept as you draw.',
+  } as const;
 
-  async function send(): Promise<void> {
-    if (sending || !hasCut(store.sketch)) return;
+  async function send(action: () => Promise<void>): Promise<void> {
+    if (sending) return;
     sending = true;
-    try {
-      if(store.target==='replace' && (!store.sourcePart || store.jobKey!==server.doc?.draft?.key))throw new Error(t('The edited job changed. Open the part again before replacing it.'));
-      const bytes = new TextEncoder().encode(toDxf(store.sketch));
-      const { id, warnings } = await api.importPart(fileName, bytes.buffer as ArrayBuffer);
-      await api.savePartSketch(id,$state.snapshot(store.sketch));
-      ui.selected = id;
-      if(store.target==='replace' && store.sourcePart && server.doc?.draft) await api.replaceDraftPart(store.sourcePart,id,server.doc.draft.revision);
-      else if (store.target === 'add' && server.doc?.draft) await api.addParts([id]);
-      else await api.openPart(id);
-      await supersede(store.sourcePart, id, store.folder);
-      store.bindPart(id);
-      ui.tab = 'setup';
-      ui.say(store.target === 'replace' ? t('Part saved in the job. Check the settings of changed contours.') : warnings?.length ? t("Sketch added as a part · {0}", warnings.join(' · ')) : t("Sketch added as a part. Choose a material to prepare it for cutting."));
-    } catch (reason) {
-      ui.say(explain(reason), true);
-    } finally {
-      sending = false;
-    }
+    try { await action(); } catch (reason) { ui.say(explain(reason), true); } finally { sending = false; }
+  }
+
+  /** Saves it among the parts: over the part it belongs to or as a copy; one
+   *  still called "New sketch" is asked for its name. */
+  function savePart(): void {
+    const saved = savedPart();
+    if (saved) void saveOver(saved);
+    else if (store.name.startsWith(t('New sketch'))) askName(t('Name of the part'), store.name);
+    else saveAs(store.name);
+  }
+  const askName = (title: string, suggested: string) => osk.text(title, suggested, (name) => { if (name.trim()) saveAs(name.trim()); });
+  function saveAs(name: string): void {
+    const taken = partNamed(name);
+    if (taken) { void saveOver(taken); return; }
+    if (name !== store.name) store.rename(name);
+    void send(() => saveSketchAsPart(name));
+  }
+  async function saveOver(part: PartView): Promise<void> {
+    const answer = await ui.choose({
+      title: t('Overwrite the saved part?'),
+      body: t('“{0}” is already saved. A copy leaves it as it is.', part.name),
+      confirm: t('Overwrite'), other: t('Save as a copy'),
+    });
+    if (answer === 'confirm') void send(() => saveSketchAsPart(part.name, part));
+    else if (answer === 'other') askName(t('Name of the copy'), freePartName(t('{0} copy', part.name)));
   }
 
   function download(): void {
     const url = URL.createObjectURL(new Blob([toDxf(store.sketch)], { type: 'application/dxf' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = fileName;
+    a.download = dxfName(store.name);
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -901,20 +932,21 @@
 </section>
 
 <aside class="panel side sketch-side">
-  <label for="sketch-archive">{t("Saved sketches")}</label>
-  <div class="sketch-archive-row">
-    <select id="sketch-archive" value={store.activeDocument} onchange={async e=>{if (await store.openDocument(e.currentTarget.value)) fit(); else ui.say(t('Could not load sketches.'), true);}}>{#each store.documents as document}<option value={document.id}>{document.name}</option>{/each}</select>
-    <button class="sk-tool" title={t('Remove chosen sketch: {0}', store.name)} aria-label={t('Remove chosen sketch: {0}', store.name)} onclick={()=>{store.removeDocument();fit();}}><i class="ic ic-trash" aria-hidden="true"></i></button>
-  </div>
-  {#if store.removedDocuments.length}<button class="btn btn-soft" onclick={()=>{store.restoreDocument();fit();}}>{t('Undo remove: {0}', store.removedDocuments.at(-1)?.name)}</button>{/if}
-  <button class="btn btn-ghost" onclick={()=>beginProject('new')}>{t("New sketch")}</button>
-  <div class="sk-name"><span>{t("Name")}</span><button class="sk-name-field" onclick={() => osk.text(t("Sketch name"), store.name, (v) => store.rename(v))}>{store.name}</button></div>
-
-  <div class="sk-facts">
-    <h3>{t("Sketch")}</h3>
+  <div class="sk-head">
+    <SketchSwitch />
+    <div class="sk-pick">
+      <select id="sketch-archive" aria-label={t("Saved sketches")} value={store.activeDocument} onchange={(e) => void openKept(e.currentTarget.value)}>
+        {#if !store.kept}<option value={store.activeDocument}>{store.name}</option>{/if}
+        {#each [...store.documents].reverse() as document (document.id)}<option value={document.id}>{document.name}{document.updated && document.id !== store.activeDocument ? ` · ${ago(document.updated)}` : ''}</option>{/each}
+      </select>
+      <button class="btn btn-ghost icon-only" title={t("New sketch")} aria-label={t("New sketch")} onclick={() => beginProject('new')}><i class="ic ic-plus"></i></button>
+      <Menu label={t("More")} text="" icon="ic-more" items={more} />
+    </div>
     <p class="sk-status" class:done={status === t("Fully defined")}>{t(status)}</p>
+    {#if store.removedDocuments.length}<button class="link sk-restore" onclick={() => { store.restoreDocument(); fit(); }}><i class="ic ic-undo"></i>{t('Undo remove: {0}', store.removedDocuments.at(-1)?.name)}</button>{/if}
   </div>
 
+  <div class="sk-body">
   <div class="sk-facts">
     <h3>{t("Selection")}</h3>
     {#if selectedTexts.length === 1 && !selected.length && !selectedNotes.length}
@@ -951,8 +983,7 @@
       </div>
     {:else}<p class="muted">{t("Now")} {displayNumber(minor, 'mm')} {unitLabel('mm')}{t(", following the zoom.")}</p>{/if}
     <label class="sk-check"><input type="checkbox" bind:checked={store.gridSnap} /> {t("Snap to grid (G)")}</label>
-    <label class="sk-check"><input type="checkbox" bind:checked={store.automaticConstraints} onchange={()=>store.use(store.tool?.id ?? null)} /> {t("Add further relations automatically")}</label>
-    <p class="muted">{t("By default only joined end points and the basic shape. Set tangents and other relations yourself when needed.")}</p>
+    <label class="sk-check"><input type="checkbox" bind:checked={store.automaticConstraints} onchange={()=>store.use(store.tool?.id ?? null)} /> <span title={t("By default only joined end points and the basic shape. Set tangents and other relations yourself when needed.")}>{t("Add further relations automatically")}</span></label>
     <label class="sk-check"><input type="checkbox" bind:checked={store.showConstraints} /> {t("Show constraints")}</label>
     <label class="sk-check"><input type="checkbox" bind:checked={store.showDimensions} /> {t("Show dimensions")}</label>
   </div>
@@ -973,18 +1004,22 @@
     </dl>
   </details>
 
+  </div>
+
   <div class="sk-actions">
-    <p class="muted">{t(store.target === 'replace' ? "Replaces this part in the open job. Original stays available; Undo restores it. Bridges are cleared and changed contour settings must be reviewed." : store.target === 'new' ? "Creates a new project from this sketch. Existing jobs remain available." : "Adds this sketch to the open project.")}</p>
-    <button class="btn btn-primary lg block" disabled={sending || !hasCut(store.sketch)} onclick={send}>{sending ? t("Adding…") : t(store.target === 'replace' ? "Replace part in job" : store.target === 'new' ? "Create project from sketch" : "Add to parts")}</button>
-    <button class="btn btn-ghost block" disabled={!hasCut(store.sketch)} onclick={download}>{t("Download DXF")}</button>
-    <button class="btn btn-ghost block" disabled={!store.sketch.entities.length} onclick={() => store.clear()}>{t("Clear this sketch")}</button>
+    <p class="muted">{t(PLAN_NOTE[plan])}</p>
+    <button class="btn btn-primary lg block" disabled={sending || !cuttable} onclick={() => send(() => cutSketch())}>{t(PLAN_LABEL[plan])}</button>
+    {#if plan === 'new' && server.doc?.draft}<button class="btn btn-ghost block" disabled={sending || !cuttable} onclick={() => send(() => cutSketch('add'))}>{t("Add to the open job")}</button>{/if}
+    <button class="btn btn-ghost block" disabled={sending || !cuttable} onclick={savePart}>{t("Save as part")}</button>
   </div>
 </aside>
 
 <style>
-  .sketch-archive-row { display:grid; grid-template-columns:minmax(0,1fr) 44px; gap:6px; align-items:center; }
-  .sketch-archive-row .sk-tool { border-color:var(--line); background:var(--panel-2); }
-  .sketch-side select{width:100%;min-height:44px;color:var(--ink);background:var(--panel-2);border:1px solid var(--line);padding:8px;margin:6px 0}
+  .sketch-side select { flex: 1; min-width: 0; min-height: var(--touch); padding: 0 12px; color: var(--ink); background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; font: inherit; text-overflow: ellipsis; }
+  .sk-head { flex: none; display: flex; flex-direction: column; gap: 10px; }
+  .sk-pick { display: flex; gap: 8px; }
+  .sk-restore { align-self: flex-start; padding: 0; min-height: 36px; font-size: var(--t-sm); }
+  .sk-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; display: flex; flex-direction: column; gap: 16px; border-top: 1px solid var(--line); padding-top: 14px; }
   .sketch-main { position: relative; }
   .sketch-bar { display: flex; flex-wrap: wrap; gap: 14px; padding: 10px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
   .sk-group { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
@@ -1062,10 +1097,8 @@
   .sketch-status { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; gap: 12px; padding: 6px 12px; font-size: var(--t-sm); color: var(--ink-2); background: color-mix(in srgb, var(--panel) 85%, transparent); border-top: 1px solid var(--line); pointer-events: none; }
   .sketch-coords { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .sketch-coords b { color: var(--ok); margin-right: 10px; }
-  .sketch-side { gap: 14px; }
-  .sk-name { display: flex; flex-direction: column; gap: 6px; font-size: var(--t-sm); color: var(--ink-3); font-weight: 600; }
-  .sk-name-field { min-height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); font-weight: 600; color: var(--ink); text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sk-status { margin: 6px 0 0; font-size: var(--t-sm); color: var(--sketch); font-weight: 600; }
+  .panel.side.sketch-side { gap: 12px; overflow: hidden; }
+  .sk-status { margin: 0; font-size: var(--t-sm); color: var(--sketch); font-weight: 600; }
   .sk-status.done { color: var(--ok); }
   .sk-facts dl, .sk-keys dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 8px 0 0; font-size: var(--t-sm); }
   .sk-facts dt { color: var(--ink-3); }
@@ -1078,5 +1111,6 @@
   .sk-check { display: flex; align-items: center; gap: 8px; min-height: 36px; font-size: var(--t-sm); cursor: pointer; }
   .sk-keys dt { font-weight: 600; }
   .sk-keys dd { text-align: left; color: var(--ink-2); }
-  .sk-actions { display: flex; flex-direction: column; gap: 8px; margin-top: auto; }
+  .sk-actions { flex: none; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+  .sk-actions p { margin: 0; font-size: var(--t-sm); }
 </style>

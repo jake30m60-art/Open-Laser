@@ -11,16 +11,17 @@ braucht. Die ausführliche (englische) Anleitung ist [USAGE.md](USAGE.md).
 
 - **OpenLaser (Maschine)** auf dem Desktop startet mit der echten Steuerung,
   **OpenLaser Simulator** ohne Maschine – zum Üben und Ausprobieren.
-- Oben die drei Schritte: **Teile → Vorbereitung → Maschine**. Daneben der
-  Stift (Skizze), die Materialbibliothek und die Einstellungen.
+- Oben die drei Schritte: **Teile → Vorbereitung → Maschine**. Daneben die
+  Materialbibliothek, die Einstellungen und die Alarme.
 - Sprache: Einstellungen → Allgemein → *Sprache · Language*.
 - Wird ein Fenster „… hat die Steuerung“ angezeigt, bedient gerade ein anderer
   Bildschirm (z. B. das Handy). **Bedienung übernehmen** holt sie hierher.
 
 ## 2. Teile
 
-- **+ DXF / SVG** importiert Zeichnungen, **Ordner importieren** ganze Ordner,
-  **+ Bild** Fotos/Grafiken (PNG, JPEG, BMP, WebP, GIF) zum Graustufen-Gravieren.
+- **+ DXF / SVG** importiert Zeichnungen. Unter **…** daneben: **Ordner
+  importieren** für ganze Ordner, **Bild importieren** für Fotos/Grafiken (PNG,
+  JPEG, BMP, WebP, GIF) zum Graustufen-Gravieren und **Neues Projekt**.
 - Nach dem Import zeigt eine Prüfung Größe, offene Konturen und Probleme.
   Rot markierte Konturen (kreuzt sich / berührt andere) mit
   **Konturen reparieren…** in den Teile-Details beheben.
@@ -28,11 +29,16 @@ braucht. Die ausführliche (englische) Anleitung ist [USAGE.md](USAGE.md).
   zu Bögen zusammen und speichert das als neues Teil.
 - Mehrere Teile in einen Auftrag: **Teile auswählen**, Teile antippen, dann
   **Auftrag vorbereiten**.
-- Reiter **Skizzen** zeigt alle gespeicherten Skizzen; der Stift auf einer
-  Karte öffnet sie wieder zum Bearbeiten.
+- Reiter **Skizzen** zeigt alle Skizzen; Doppelklick auf eine Karte oder
+  **Skizze bearbeiten** öffnet sie wieder.
+- Ein gespeicherter Auftrag öffnet immer so, wie er gespeichert wurde. Nicht
+  gespeicherte Änderungen holt **Rückgängig** zurück.
 
 ## 3. Skizze (eigene Teile zeichnen)
 
+- In der Vorbereitung rechts oben zwischen **Skizze** und **Vorbereiten**
+  umschalten. Was gezeichnet wurde, übernimmt der Auftrag beim Zurückschalten;
+  Material und Einstellungen bleiben.
 - Werkzeuge links: Linie, Rechteck, Kreis, Bogen, Polygon, Langloch, Text …
   Maße während des Zeichnens eintippen, **Tab** wechselt das Feld, **Enter**
   übernimmt.
@@ -41,9 +47,11 @@ braucht. Die ausführliche (englische) Anleitung ist [USAGE.md](USAGE.md).
 - Blau = noch beweglich, Schwarz = vollständig bestimmt.
 - Text bleibt Text: verschieben, Doppelklick zum Ändern (Schrift, Größe),
   am **Eckgriff** ziehen zum Skalieren. Schriften des PCs sind wählbar.
-- **Zeichnung als Skizze bearbeiten** (in der Vorbereitung) öffnet ein
-  vorhandenes Teil als Skizze; Brücken aus dem Auftrag werden mit übernommen.
-- Speichern legt ein neues Teil an oder ersetzt das Teil im Auftrag.
+- **Als Skizze bearbeiten** (in den Teile-Details) öffnet ein vorhandenes Teil
+  als Skizze; Brücken aus dem Auftrag werden mit übernommen.
+- Eine Skizze sichert sich laufend selbst. Schneiden legt **kein** Teil an und
+  ändert kein gespeichertes Teil. Das macht nur **Als Teil speichern**: Gibt es
+  das Teil schon, wählst du **Überschreiben** oder **Als Kopie speichern**.
 
 ## 4. Vorbereitung
 

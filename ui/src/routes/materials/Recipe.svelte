@@ -19,6 +19,7 @@
   import { PROCESS, engravingAttributes } from '../../lib/engraving';
   import Sheets from './Sheets.svelte';
   import MaterialSummary from '../../components/MaterialSummary.svelte';
+  import Menu, { type MenuItem } from '../../components/Menu.svelte';
   import { summaryOf, type SummaryKey } from '../../lib/summary';
   import { api } from '../../api/client';
   import { server } from '../../stores/server.svelte';
@@ -50,9 +51,12 @@
   /** An engraving recipe, as staged. */
   const engraving = $derived(values[PROCESS] === 'engrave');
   let openedRecipe: string | null = null;
+  /** The whole recipe scrolls as one page; another recipe starts at its top. */
+  let scroller = $state<HTMLDivElement | null>(null);
   $effect(() => {
     if (openedRecipe !== recipe.id) {
       openedRecipe = recipe.id;
+      if (scroller) scroller.scrollTop = 0;
       page = engraving ? 'engraving' : 'cutting';
     }
   });
@@ -156,10 +160,19 @@
     });
     if (confirmed) run(() => api.removeRecipe(recipe.id), () => ui.say(tr("Recipe removed; saved jobs keep their copy.")));
   };
+  /** What is seldom needed, off the page and in one menu. */
+  const more = $derived<MenuItem[]>([
+    { label: tr("Rename"), icon: 'ic-edit', run: rename },
+    ...(engraving ? [] : [{ label: tr("Change thickness"), run: thickness }]),
+    { label: tr("Imported values"), icon: 'ic-layers', run: () => (sheet = 'inspector') },
+    { label: engraving ? tr("Make it a cutting recipe") : tr("Make it an engraving recipe"), icon: 'ic-tool-engrave', run: toggleProcess },
+    { label: tr("Delete recipe"), icon: 'ic-trash', danger: true, line: true, run: remove },
+  ]);
   const use = () => run(() => api.setRecipe(recipe.id), () => (ui.tab = 'setup'));
 </script>
 
-<section class="panel main">
+<section class="panel main recipe-page">
+  <div class="recipe-scroll" bind:this={scroller}>
   <div class="panel-head recipe-head">
     <div class="recipe-identity">
       {#if art}<img class="art" src={art} alt={recipe.photo ? tr('Sample cut') : ''}>{:else}<div class="art blank"><i class="ic ic-layers"></i></div>{/if}
@@ -176,16 +189,12 @@
         aria-label={recipe.favourite ? tr('Remove from my recipes') : tr('Add to my recipes')} aria-pressed={recipe.favourite}
       ><i class="ic {recipe.favourite ? 'ic-star-fill' : 'ic-star'}"></i></button>
       <button class="btn btn-primary" onclick={use} disabled={!doc.draft}>{doc.draft ? tr("Use in current job") : tr("Open a part to use it")}</button>
+      <Menu label={tr("More")} items={more} />
     </div>
-    <div class="recipe-actions" role="group" aria-label={tr("Recipe actions")}>
-      <button class="btn btn-ghost" onclick={rename}>{tr("Rename")}</button>
-      {#if !engraving}<button class="btn btn-ghost" data-numpad onclick={thickness}>{tr("Thickness")}</button>{/if}
-      <button class="btn btn-ghost" onclick={() => (sheet = 'inspector')}>{tr("Imported values")}</button>
-      {#if !engraving}<button class="btn btn-ghost" onclick={oncopy}><i class="ic ic-copy"></i>{tr("Copy to thickness")}</button>{/if}
-      {#if !engraving}<button class="btn btn-ghost" onclick={calibrate}>{tr("Calibrate cutting")}</button>{/if}
-      <button class="btn btn-ghost" onclick={toggleProcess}>{engraving ? tr("Make it a cutting recipe") : tr("Make it an engraving recipe")}</button>
-      <button class="btn btn-ghost recipe-delete" onclick={remove}><i class="ic ic-trash"></i>{tr("Delete recipe")}</button>
-    </div>
+    {#if !engraving}<div class="recipe-actions" role="group" aria-label={tr("Recipe actions")}>
+      <button class="btn btn-ghost" onclick={calibrate}><i class="ic ic-target"></i>{tr("Calibrate cutting")}</button>
+      <button class="btn btn-ghost" onclick={oncopy}><i class="ic ic-copy"></i>{tr("Copy to thickness")}</button>
+    </div>{/if}
   </div>
   <div class="setup-strip">
     <span><b>{tr("Setup")}</b><span class="text">{noteLine || tr('No setup note yet')}</span></span>
@@ -222,14 +231,15 @@
       <Options {ed} {film} onopen={(id) => (sheet = id)} />
     {/if}
   </div>
-  <div class="panel-foot">
-    <span class="changes" class:some={pending}>{pending ? plural(pending, 'unsaved change') : tr("No unsaved changes")}</span>
+  </div>
+  {#if pending || saving}<div class="panel-foot">
+    <span class="changes some">{plural(pending, 'unsaved change')}</span>
     <div class="actions">
       <button class="link" onclick={() => (sheet = 'review')} disabled={!pending}>{tr("Review changes")}</button>
       <button class="btn btn-ghost" onclick={ondiscard} disabled={!pending || saving}>{tr("Discard")}</button>
       <button class="btn btn-primary" onclick={onsave} disabled={!pending || saving}><i class="ic ic-check"></i>{saving ? tr("Saving…") : tr("Save recipe")}</button>
     </div>
-  </div>
+  </div>{/if}
 </section>
 
 {#if sheet}

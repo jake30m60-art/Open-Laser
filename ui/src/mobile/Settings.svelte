@@ -4,7 +4,8 @@
   import { ui } from '../stores/ui.svelte';
   import { SETTINGS_PAGES } from '../lib/navigation';
   import { APP_VERSION } from '../lib/version';
-  import { pending } from '../lib/pending.svelte';
+  import { recipeEdits } from '../lib/recipe-edits.svelte';
+  import { settingsEdits } from '../lib/settings-edits.svelte';
   import Machine from '../routes/Machine.svelte';
   let { open, materials }: { open:(page:number) => void; materials:() => void } = $props();
 </script>
@@ -15,7 +16,7 @@
 <div class="phone-action-list phone-settings-list">{#each SETTINGS_PAGES as page}<button onclick={() => open(page.id)}>{t(page.label)}<i class="ic ic-arrow-right"></i></button>{/each}</div>
 <div class="phone-action-list phone-settings-list">
   <button onclick={materials}>{t("Material library")}<i class="ic ic-arrow-right"></i></button>
-  {#if pending.count > 0}<button onclick={() => ui.modal = 'pending'}>{t('Pending changes')} · {pending.count}<i class="ic ic-arrow-right"></i></button>{/if}
+  {#if recipeEdits.pending.length || settingsEdits.pending.length}<button onclick={() => ui.modal = 'pending'}>{t('Unsaved values')}<i class="ic ic-arrow-right"></i></button>{/if}
 </div>
 {/if}
 

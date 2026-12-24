@@ -122,7 +122,7 @@
     {#if byHand}
       <p class="muted">{t('Lower the head with Z down (not Follow), then move the pointer onto the bore edge and take the point; the points spread around the edge.')}</p>
       <button class="btn btn-primary block" disabled={busy || !head} onclick={takePoint}>
-        {t('Take edge point {0} of {1}', handPoints.length + 1, count)}{#if head} · X {distance(head[0])} · Y {distance(head[1])}{/if}
+        {t('Take edge point {0} of {1}', handPoints.length + 1, count)}{#if head}{' · '}X {distance(head[0])} · Y {distance(head[1])}{/if}
       </button>
       {#if handPoints.length}<button class="btn btn-ghost block" onclick={() => (handPoints = [])}>{t('Start the points again')}</button>{/if}
     {:else}
@@ -143,7 +143,7 @@
     <div class="result">
       {#if result.corner}
         <p><strong>{t('Corner')}</strong> X {distance(result.corner[0])} · Y {distance(result.corner[1])} {unitLabel('mm')}</p>
-        <p><strong>{t('Angle')}</strong> {(result.angle_deg ?? 0).toFixed(3)}°{#if result.squareness_deg !== null} · {t('square within {0}°', Math.abs(result.squareness_deg).toFixed(2))}{/if}</p>
+        <p><strong>{t('Angle')}</strong> {(result.angle_deg ?? 0).toFixed(3)}°{#if result.squareness_deg !== null}{' · '}{t('square within {0}°', Math.abs(result.squareness_deg).toFixed(2))}{/if}</p>
         <div class="seg block" role="group" aria-label={t('Job origin')}>
           <button class:on={origin === 'corner'} onclick={() => (origin = 'corner')}>{t('Origin at the corner')}</button>
           <button class:on={origin === 'offset'} onclick={() => (origin = 'offset')}>{t('Corner + offset')}</button>

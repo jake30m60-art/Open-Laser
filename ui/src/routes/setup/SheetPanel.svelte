@@ -94,7 +94,7 @@
     <div class="sheet-origin">
       <span>{t("Sheet origin")}: {#if corner}X {distance(corner[0])} · Y {distance(corner[1])} {unitLabel('mm')}{:else}{t("bed corner")}{/if}</span>
       <HoldButton class="btn btn-move" kind="zero" disabled={busy || !head} onhold={() => setOrigin()}>
-        {t("Set sheet origin here")}{#if head} · X {distance(head[0])} · Y {distance(head[1])}{/if}
+        {t("Set sheet origin here")}{#if head}{' · '}X {distance(head[0])} · Y {distance(head[1])}{/if}
       </HoldButton>
       {#if corner}<button class="btn btn-ghost" disabled={busy} onclick={() => setOrigin('clear')}>{t("Back to the bed corner")}</button>{/if}
     </div>

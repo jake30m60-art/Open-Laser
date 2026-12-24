@@ -12,17 +12,15 @@
   import { holdSeconds } from '../lib/hold-confirm';
   import { explain, laserLabel, plural } from '../lib/format';
   import { shown } from '../lib/recipe';
-  import { conflictText, reviewText } from '../lib/review-values';
+  import { reviewText } from '../lib/review-values';
   import { xmlValue, type XmlField } from '../lib/machine-settings';
   import { actionName } from '../lib/preflight';
-  import type { MergeReview, PendingDraft, PreflightPreferences, RecipeView } from '../api';
+  import type { PreflightPreferences, RecipeView } from '../api';
 
   let { onclose }: { onclose: () => void } = $props();
   const doc = $derived(server.doc!);
   const staged = $derived(settingsEdits.entries);
-  let drafts = $state<PendingDraft[]>([]);
   let preferences = $state<PreflightPreferences | null>(null);
-  let reviewing = $state<{ key: string; name: string; review: MergeReview; choices: Record<string, boolean> } | null>(null);
   let busy = $state(false);
   let loaded = $state(false);
   let error = $state('');
@@ -55,12 +53,8 @@
   const holdConflict = $derived(!!staged.hold && !same(doc.hold, staged.hold.base));
   let xmlFields = $state<XmlField[]>([]);
   const display = (v: unknown): string => reviewText(v);
-  const unresolved = $derived(
-    !!reviewing && reviewing.review.conflicts.some(c => reviewing?.choices[c.path] === undefined),
-  );
-
   async function refresh(): Promise<void> {
-    [drafts, preferences] = await Promise.all([api.pendingDrafts(), api.preflightPreferences()]);
+    preferences = await api.preflightPreferences();
     if (staged.xml) xmlFields = (await api.machineSettings()).fields;
     savedTheme = settingsEdits.readTheme();
     loaded = true;
@@ -82,37 +76,6 @@
     void run(refresh);
   });
 
-  async function open(draft: PendingDraft): Promise<void> {
-    if (draft.problem) throw new Error(draft.problem);
-    const active = doc.draft;
-    if (active?.key === draft.key) return;
-    ui.pendingJobName = null;
-    await api.openRetained(draft.key);
-  }
-  async function saveDraft(draft: PendingDraft): Promise<void> {
-    await open(draft);
-    const name = ui.pendingJobName ?? draft.name;
-    if (server.doc?.draft?.sheets?.pages.some(p => !p.job)) {
-      await api.saveJob(name);
-      ui.pendingJobName = null;
-      return;
-    }
-    const review = await api.mergeReview(name);
-    if (review.conflicts.length) {
-      reviewing = { key: draft.key, name, review, choices: {} };
-      return;
-    }
-    await api.saveJob(review.name);
-    ui.pendingJobName = null;
-  }
-  async function resolveJob(): Promise<void> {
-    if (!reviewing) return;
-    const { review, choices, name } = $state.snapshot(reviewing);
-    const merged = await api.resolveMerge(review.token, choices, name);
-    await api.saveJob(merged.name);
-    reviewing = null;
-    ui.pendingJobName = null;
-  }
   async function saveRecipe(recipe: RecipeView): Promise<void> {
     if (recipeEdits.conflicts(recipe).length) throw new Error(t('Choose the material values to keep.'));
     const save = recipeEdits.begin(recipe.id);
@@ -170,34 +133,6 @@
     await settingsEdits.discard(key, true);
   }
 
-  function chooseJob(path: string, keep: boolean): void {
-    if (reviewing) reviewing.choices[path] = keep;
-  }
-  function draftNote(draft: PendingDraft): string {
-    const kind = t(draft.job ? 'Job' : 'Unsaved job setup');
-    return `${kind}${draft.problem ? ` · ${t(draft.problem)}` : !draft.can_save ? ` · ${t('choose a material before saving')}` : ''}`;
-  }
-  function openDraft(draft: PendingDraft): Promise<void> {
-    return run(async () => {
-      await open(draft);
-      ui.tab = 'setup';
-      onclose();
-    });
-  }
-  async function discardDraft(draft: PendingDraft): Promise<void> {
-    const ok = await ui.confirm({
-      title: t('Discard this job setup?'),
-      body: t('The working copy of “{0}” is deleted. Saved jobs and parts stay as they are.', draft.name),
-      confirm: 'Discard setup',
-      danger: true,
-    });
-    if (ok) {
-      run(async () => {
-        await api.discardDraft(draft.key);
-        reviewing = null;
-      });
-    }
-  }
   function openRecipe(id: string): void {
     ui.selectedRecipe = id;
     ui.tab = 'materials';
@@ -248,43 +183,13 @@
     if (preferences) run(() => settingsEdits.resolvePreflight(key, $state.snapshot(preferences!), ours));
   }
 </script>
-<Modal title={t("Pending changes")} wide {onclose}>
+<Modal title={t("Unsaved values")} wide {onclose}>
   <p class="muted">{t("Review and save each item.")}</p>
   {#if error}<p class="warn-text" role="alert">{error}</p>{/if}
   {#if doc.persistence_error || recipeEdits.storageError || settingsEdits.error}
     <p class="warn-text" role="alert">{doc.persistence_error ?? recipeEdits.storageError ?? settingsEdits.error}</p>
   {/if}
   {#if !loaded}<p class="muted">{t("Loading retained edits…")}</p>{/if}
-  {#if reviewing}
-    <section class="pending-item"><h3>{t('Resolve {0}', reviewing.name)}</h3>
-      {#each reviewing.review.conflicts as conflict}
-        <div class="conflict">
-          <strong>{conflict.path === '/part' ? t('Parts and their layout') : conflict.path}</strong>
-          <small>{t('Base: {0}', conflictText(conflict.base, conflict.path))}</small>
-          <button class="choice" class:chosen={reviewing.choices[conflict.path] === true} onclick={() => chooseJob(conflict.path, true)}
-            >{t('Keep draft: {0}', conflictText(conflict.draft, conflict.path))}</button>
-          <button class="choice" class:chosen={reviewing.choices[conflict.path] === false} onclick={() => chooseJob(conflict.path, false)}
-            >{t('Keep saved: {0}', conflictText(conflict.saved, conflict.path))}</button>
-        </div>
-      {/each}
-      <div class="actions">
-        <button class="btn btn-ghost" onclick={() => (reviewing = null)}>{t("Back")}</button>
-        <button class="btn btn-primary" disabled={busy || unresolved} onclick={() => run(resolveJob)}>{t("Resolve and save")}</button>
-      </div>
-    </section>
-  {/if}
-  {#each drafts as draft (draft.key)}
-    <section class="pending-item">
-      <div class="row">
-        <div><h3>{draft.name}</h3><small>{draftNote(draft)}</small></div>
-        <div class="actions">
-          <button class="btn btn-ghost" disabled={busy || !!draft.problem} onclick={() => openDraft(draft)}>{t("Open")}</button>
-          <button class="btn btn-ghost" disabled={busy} onclick={() => discardDraft(draft)}>{t("Discard")}</button>
-          <button class="btn btn-primary" disabled={busy || !draft.can_save} onclick={() => run(() => saveDraft(draft))}>{t("Save job")}</button>
-        </div>
-      </div>
-    </section>
-  {/each}
   {#each recipeEdits.pending as id (id)}
     {@const recipe = doc.library.recipes.find(r => r.id === id)}
     {@const conflicts = recipe ? recipeEdits.conflicts(recipe) : []}
@@ -392,8 +297,7 @@
       {/if}
     </section>
   {/each}
-  {#if ui.picking}<p class="muted">{t("Finish or cancel point edits in Setup.")}</p>{/if}
-  {#if loaded && !drafts.length && !recipeEdits.pending.length && !settingsEdits.pending.length}<p>{t("No pending changes.")}</p>{/if}
+  {#if loaded && !recipeEdits.pending.length && !settingsEdits.pending.length}<p>{t("No pending changes.")}</p>{/if}
 </Modal>
 
 <style>
@@ -403,6 +307,5 @@
   .conflict { display: grid; gap: 8px; background: var(--panel-2); padding: 12px; border-radius: 8px; }
   .checklist-review { margin: 14px 0; } .checklist-review ul { margin: 6px 0; padding-left: 22px; } .checklist-review li + li { margin-top: 6px; }
   .choice { text-align: left; padding: 10px; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; overflow-wrap: anywhere; white-space: pre-wrap; }
-  .choice.chosen { border-color: var(--accent); background: var(--accent-soft); }
   pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; font-size: var(--t-sm); } summary { cursor: pointer; color: var(--ink-2); }
 </style>

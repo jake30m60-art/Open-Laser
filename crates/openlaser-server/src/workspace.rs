@@ -48,6 +48,8 @@ pub struct PendingDraft {
     pub can_save: bool,
     /// Missing or invalid source that prevents opening this retained draft.
     pub problem: Option<String>,
+    /// When it was last kept, in seconds since the epoch.
+    pub updated: u64,
 }
 
 /// One value changed independently in both the draft and the saved job.
@@ -120,6 +122,16 @@ fn path(root: &Path, key: &str) -> Result<PathBuf> {
     Ok(root.join("drafts").join(format!("{key}.json")))
 }
 
+/// When a retained draft was last written; one still on its way to disk is new.
+fn written(root: &Path, key: &str) -> u64 {
+    let modified = path(root, key)
+        .ok()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .and_then(|m| m.modified().ok())
+        .unwrap_or_else(std::time::SystemTime::now);
+    modified.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
 impl Coordinator {
     /// Saves the draft as a job, or updates the job it was opened from.
     pub fn save_job(&mut self, name: &str) -> Result<JobView> {
@@ -128,11 +140,40 @@ impl Coordinator {
         }
         let draft =
             self.draft.as_ref().ok_or_else(|| Error::Refused("open a part first".into()))?;
-        let old_key = crate::workspace::key(draft);
         let saved = save_library_job(&mut self.library, draft, name)?;
-        let prepared_changed = preparation_changed(draft, &saved);
+        self.saved_as(&saved)
+    }
+
+    /// Saves the draft as another job than the one it was opened from: over
+    /// job `over`, or as a new one. The job it was opened from stays as saved.
+    pub fn save_job_as(&mut self, name: &str, over: Option<&Id>) -> Result<JobView> {
+        let mut draft =
+            self.draft.clone().ok_or_else(|| Error::Refused("open a part first".into()))?;
+        if draft.current.sheets.is_some() {
+            return self.save_sheets(name);
+        }
+        let saved = if let Some(id) = over {
+            draft.saved_base = Some(self.library.job(id)?.clone());
+            save_library_job(&mut self.library, &draft, name)?
+        } else if draft.saved_base.is_some() {
+            let mut job = draft.job_value(name)?;
+            job.favourite = false;
+            job.sheet = None;
+            self.library.add_job(job)?
+        } else {
+            save_library_job(&mut self.library, &draft, name)?
+        };
+        self.saved_as(&saved)
+    }
+
+    /// Goes on with the open draft as the working copy of the job just saved.
+    fn saved_as(&mut self, saved: &Job) -> Result<JobView> {
+        let draft =
+            self.draft.as_ref().ok_or_else(|| Error::Refused("open a part first".into()))?;
+        let old_key = crate::workspace::key(draft);
+        let prepared_changed = preparation_changed(draft, saved);
         if let Some(draft) = &mut self.draft {
-            draft.adopt(&saved);
+            draft.adopt(saved);
         }
         self.attach_draft()?;
         if prepared_changed {
@@ -144,7 +185,7 @@ impl Coordinator {
             self.draft_store.remove(&old_key);
         }
         self.library_changed();
-        Ok(JobView::new(&saved, &self.library.job_drawing(&saved.parts)?))
+        Ok(JobView::new(saved, &self.library.job_drawing(&saved.parts)?))
     }
 
     /// Opens a retained working copy, including one whose saved job was deleted.
@@ -262,6 +303,7 @@ impl Coordinator {
                             job: None,
                             can_save: false,
                             problem: Some(error.to_string()),
+                            updated: written(&self.config.data_dir, key),
                         });
                         continue;
                     }
@@ -275,10 +317,11 @@ impl Coordinator {
                     job: draft.job,
                     can_save: draft.current.recipe.is_some(),
                     problem: None,
+                    updated: written(&self.config.data_dir, key),
                 });
             }
         }
-        pending.sort_by(|a, b| a.name.cmp(&b.name));
+        pending.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.name.cmp(&b.name)));
         Ok(pending)
     }
 
@@ -651,14 +694,16 @@ fn save_library_job(library: &mut Library, draft: &Draft, name: &str) -> Result<
 /// A new job's tags, notes and quantity: its part's, or for several parts,
 /// every part's tags and each part's notes under its name, for one set.
 fn describe(job: &mut Job, parts: &[&openlaser_library::Part]) {
+    // Being made to cut a sketch says nothing about the job.
+    let own = |tag: &&String| *tag != crate::sketch_store::SKETCH_TAG;
     if let [part] = parts {
-        job.tags.clone_from(&part.tags);
+        job.tags = part.tags.iter().filter(own).cloned().collect();
         job.notes.clone_from(&part.notes);
         job.quantity = part.quantity;
         return;
     }
     job.tags.clear();
-    for tag in parts.iter().flat_map(|part| &part.tags) {
+    for tag in parts.iter().flat_map(|part| &part.tags).filter(own) {
         if job.tags.len() < 40 && !job.tags.contains(tag) {
             job.tags.push(tag.clone());
         }

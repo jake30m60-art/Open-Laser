@@ -495,6 +495,7 @@ pub struct SkippedView {
 /// A part without its geometry.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[allow(clippy::struct_excessive_bools, reason = "independent facts about one part")]
 pub struct PartView {
     /// Searchable operator tags.
     pub tags: Vec<String>,
@@ -525,6 +526,11 @@ pub struct PartView {
     pub favourite: bool,
     /// A test coupon, which the parts lists leave out.
     pub calibration: bool,
+    /// A sketch made it, not a drawing imported from a file.
+    pub from_sketch: bool,
+    /// Made only to cut a sketch and not saved as a part: the parts lists
+    /// leave it out, the sketch stands for it.
+    pub sketch_only: bool,
     /// When it last changed.
     pub updated: u64,
 }
@@ -563,6 +569,8 @@ impl PartView {
             layers,
             favourite: part.favourite,
             calibration: crate::cut_calibration::is_calibration_part(&part.tags, &part.file_name),
+            from_sketch: part.sketch.is_some(),
+            sketch_only: part.tags.iter().any(|t| t == crate::sketch_store::SKETCH_TAG),
             updated: part.updated,
         }
     }

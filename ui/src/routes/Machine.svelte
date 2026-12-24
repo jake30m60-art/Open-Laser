@@ -28,6 +28,7 @@
   import { ui } from '../stores/ui.svelte';
   import { osk } from '../lib/osk.svelte';
   import { explain, laserLabel } from '../lib/format';
+  import { alarmName } from '../lib/plain';
   import { units, distance, displayNumber, quantity, unitLabel } from '../lib/units.svelte';
 
   let { compact = false, sectionOnly = false }: { compact?: boolean; sectionOnly?: boolean } = $props();
@@ -262,7 +263,7 @@
     <div class="setting-group"><h3>{t("Safety inputs")}</h3>
       {#each bindings?.rules ?? [] as rule}
         <div class="setting">
-          <div class="lbl">{rule.label}<small>{t("Input {0}", rule.input)}</small></div>
+          <div class="lbl">{alarmName(rule.label)}<small>{t("Input {0}", rule.input)}</small></div>
           <div class="val">{feedback ? (inputOn(rule.input) ? t("high") : t("low")) : '—'}</div>
         </div>
       {:else}
@@ -291,7 +292,7 @@
     <div class="setting-group"><h3>{t("Head calibration")}</h3>
       <div class="setting">
         <div class="lbl">{t("On this connection")}<small>{t("Calibrate from Run")}</small></div>
-        <div class="val">{machine.session.calibration ?? t('not yet')}</div>
+        <div class="val">{t(machine.session.calibration ?? 'not yet')}</div>
       </div>
     </div>
   {:else if name === 'matrix'}
@@ -303,7 +304,7 @@
       <div class="setting"><div class="lbl">{t("Route")}<small>{t("Network adapter")}</small></div><div class="val">{routeText}</div></div>
       <div class="setting">
         <div class="lbl">{t("Last attempt")}<small>{attemptText}</small></div>
-        <div class="val">{link.detail || (connection.state === 'connected' ? 'connected' : '—')}</div>
+        <div class="val">{link.detail || (connection.state === 'connected' ? t("connected") : '—')}</div>
       </div>
       {#if link.choices.length}
         <div class="setting"><div class="lbl">{t("Machine adapter")}<small>{t("Used from the next connection")}</small></div>
@@ -355,6 +356,7 @@
           onclick={() => openPage(item.id)}
         >{t(item.label)}</button>
       {/each}
+      {#if settingsEdits.pending.length}<button class="btn btn-primary settings-save" onclick={() => (ui.modal = 'pending')}>{t("Review and save")}</button>{/if}
     </nav>
   {/if}
   <div class="settings-content" bind:this={content}>
@@ -384,6 +386,7 @@
   .settings-page.section-only { grid-template-columns: minmax(0, 1fr); border: 0; background: transparent; box-shadow: none; }
   .section-only .settings-content { padding: 0; overflow: visible; }
   .settings-sidebar { display: flex; flex-direction: column; gap: 4px; padding: 16px 12px; border-right: 1px solid var(--line); overflow-y: auto; }
+  .settings-save { flex: none; position: sticky; bottom: 0; margin-top: auto; }
   .settings-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; padding: 0 8px 8px; }
   .settings-title span { font-size: var(--t-sm); color: var(--ink-3); }
   .settings-search :global(input) { min-width: 0; width: 100%; }

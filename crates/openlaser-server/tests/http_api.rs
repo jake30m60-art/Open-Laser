@@ -1200,7 +1200,14 @@ async fn font_uploads_drive_svg_import_and_text_creation_with_explicit_face_sele
     let (status, after) =
         server.request("POST", "/api/parts?name=lettering.svg", Some(svg), &[]).await;
     assert_eq!(status, 200, "{after}");
-    assert!(response_json(&after)["warnings"].as_array().unwrap().is_empty());
+    // Only the note that the outlines were cleaned is left.
+    assert!(
+        response_json(&after)["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|w| w.as_str().unwrap().starts_with("Cleaned the drawing"))
+    );
     // Reimport after resolving a fallback must preserve the corrected geometry.
     assert_ne!(response_json(&before)["id"], response_json(&after)["id"]);
     let text = serde_json::json!({"value":"Lobster\nB & <O>", "size":20, "font":font});
@@ -1310,6 +1317,81 @@ async fn sketches_and_replaced_job_parts_survive_the_http_boundary() {
         server.request("POST", &format!("/api/parts/{new}/sketch"), Some("{}"), &[]).await;
     assert_ne!(status, 200);
     assert_eq!(server.shared.lock().await.library.part(&new).unwrap().sketch, Some(sketch));
+    server.close().await;
+}
+
+/// A sketch that was cut leaves a part behind; the parts lists leave it out,
+/// and its old versions go once no sketch, job or job setup names them.
+#[tokio::test]
+async fn parts_made_to_cut_a_sketch_stay_out_of_the_parts_lists() {
+    use openlaser_core::geometry::{Contour, Curve, Drawing};
+    let server = Server::start().await;
+    let model = serde_json::json!({"points":[{"id":1,"x":0,"y":0},{"id":2,"x":9,"y":0}],"entities":[{"id":3,"kind":"line","a":1,"b":2}],"constraints":[],"next":4});
+    let mut ids = Vec::new();
+    for (n, name) in ["cut.dxf", "renamed.dxf", "starred.dxf", "orphan.dxf", "imported.dxf"]
+        .into_iter()
+        .enumerate()
+    {
+        let x = f64::from(u8::try_from(n).unwrap());
+        let drawing = Drawing {
+            contours: vec![Contour {
+                layer: "0".into(),
+                curves: vec![Curve::Line { start: [x, 0.].into(), end: [x + 9., 0.].into() }],
+            }],
+        };
+        let id = {
+            let mut c = server.shared.lock().await;
+            c.library.add_part(name, name.as_bytes(), drawing).unwrap().id
+        };
+        if name != "imported.dxf" {
+            let body = model.to_string();
+            let path = format!("/api/parts/{id}/sketch");
+            assert_eq!(server.request("POST", &path, Some(&body), &[]).await.0, 200);
+        }
+        if name != "orphan.dxf" {
+            let body = serde_json::json!({"id":format!("sketch-{n}"),"name":name,"sketch":model,"source_part":id});
+            let path = format!("/api/sketches/sketch-{n}");
+            let (status, response) =
+                server.request("POST", &path, Some(&body.to_string()), &[]).await;
+            assert_eq!(status, 200, "{response}");
+        }
+        ids.push(id);
+    }
+    let mut c = server.shared.lock().await;
+    c.library.update_part(&ids[1], |p| p.name = "Bracket".into()).unwrap();
+    c.library.update_part(&ids[2], |p| p.favourite = true).unwrap();
+    let hidden = |c: &openlaser_server::Coordinator| -> Vec<String> {
+        let tag = openlaser_server::sketch_store::SKETCH_TAG;
+        let tagged = c.library.parts().filter(|p| p.tags.iter().any(|t| t == tag));
+        tagged.map(|p| p.name.clone()).collect()
+    };
+    c.seed_defaults();
+    assert_eq!(hidden(&c), ["cut"], "only what a sketch stands for, as it was made");
+
+    // Saved as a part it shows, and a later start leaves it so.
+    c.library.update_part(&ids[0], |p| p.tags.clear()).unwrap();
+    c.seed_defaults();
+    assert!(hidden(&c).is_empty());
+
+    // An old version stays while a job setup names it, then goes.
+    let tag = openlaser_server::sketch_store::SKETCH_TAG;
+    for id in [&ids[0], &ids[3], &ids[4]] {
+        c.library.update_part(id, |p| p.tags.push(tag.to_owned())).unwrap();
+    }
+    let drafts = c.config.data_dir.join("drafts");
+    std::fs::create_dir_all(&drafts).unwrap();
+    let setup = drafts.join("draft-other.json");
+    std::fs::write(&setup, format!("{{\"parts\":[\"{}\"]}}", ids[3])).unwrap();
+    c.prune_sketch_parts(0);
+    c.prune_sketch_parts(u64::MAX);
+    assert!(c.library.part(&ids[3]).is_ok(), "a setup still cuts it");
+    std::fs::remove_file(&setup).unwrap();
+    c.prune_sketch_parts(0);
+    assert!(c.library.part(&ids[3]).is_ok(), "too new to go");
+    c.prune_sketch_parts(u64::MAX);
+    assert!(c.library.part(&ids[3]).is_err());
+    assert!(ids[..3].iter().chain(&ids[4..]).all(|id| c.library.part(id).is_ok()));
+    drop(c);
     server.close().await;
 }
 

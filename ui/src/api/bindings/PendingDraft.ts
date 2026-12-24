@@ -28,4 +28,8 @@ can_save: boolean,
 /**
  * Missing or invalid source that prevents opening this retained draft.
  */
-problem: string | null, };
+problem: string | null,
+/**
+ * When it was last kept, in seconds since the epoch.
+ */
+updated: number, };

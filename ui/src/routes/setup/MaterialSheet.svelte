@@ -78,7 +78,7 @@
         <div class="mat-row" class:on={pick && materialKey(pick) === m.key} role="button" tabindex="0" onclick={() => choose(m.recipes[0]!)} onkeydown={(e) => { if (e.key === 'Enter') choose(m.recipes[0]!); }}>
           {#if picture}<img class="swatch" src={picture} alt="">{:else}<div class="swatch" style="background:var(--panel-2)"></div>{/if}
           <div><div class="name">{m.recipes.some((r) => r.favourite) ? '★ ' : ''}{materialLabel(m.name)}</div><div
-            class="meta">{laserLabel(m.recipes[0]!.laser)}{#if !engraving} · {thicknessList(m.recipes)} {unitLabel('mm')}{/if} · {gasList(m.recipes)}</div></div>
+            class="meta">{laserLabel(m.recipes[0]!.laser)}{#if !engraving}{' · '}{thicknessList(m.recipes)} {unitLabel('mm')}{/if} · {gasList(m.recipes)}</div></div>
           <span class="tag">{m.recipes.length}</span>
         </div>
       {:else}
@@ -94,7 +94,7 @@
           class="chip" class:on={t === pick.thickness_mm} onclick={() => choose(group.find((r) => r.thickness_mm === t)!)}
         >{quantity(t, 'mm')}</button>{/each}</div></div>{/if}
         <div class="field"><h3>{t("Assist gas")}</h3><div class="chips">{#each gases as r}<button class="chip" class:on={r.id === pick.id} onclick={() => choose(r)}>{t(r.gas)}</button>{/each}</div></div>
-        <MaterialSummary source={pick} />
+        <MaterialSummary source={pick} variant="compact" />
         <button class="btn btn-primary lg block" onclick={use}>{t('Use {0}', engraving ? pick.name : `${pick.name} ${quantity(pick.thickness_mm, 'mm')}`)}</button>
         <button class="link" onclick={() => { onclose(); ui.selectedRecipe = pick!.id; ui.tab = 'materials'; }}>{tl("Edit recipes in the library")}</button>
       {/if}

@@ -8,6 +8,7 @@ import { freedom, solveEdit, solve, solverReady } from './solver';
 
 import { primaryRelations } from './primary-relations';
 import { readDocuments, type SketchDocument, type SketchTarget } from './documents';
+import { t } from '../i18n/index';
 import { getRemote, listRemote, removeRemote, restoreRemote, saveRemote, type RemoteSummary } from './remote';
 const ARCHIVE='ol-sketch-documents';
 const REMOVED='ol-sketch-removed-documents';
@@ -19,8 +20,11 @@ function restored(): { name: string; sketch: Sketch; target: 'new' | 'add' } {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') as { name?: unknown; sketch?: unknown; target?: unknown } | null;
     if (raw && isSketch(raw.sketch)) return { name: typeof raw.name === 'string' ? raw.name : 'Sketch', sketch: raw.sketch, target: raw.target === 'new' ? 'new' : 'add' };
   } catch { /* A fresh sketch needs no storage. */ }
-  return { name: 'Sketch', sketch: emptySketch(), target: 'add' };
+  return { name: t('New sketch'), sketch: emptySketch(), target: 'add' };
 }
+
+const newId = (): string => 'sketch-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+const blank = (s: Sketch): boolean => !s.entities.length && !s.points.length && !s.texts?.length;
 
 export class SketchStore {
   /** The sketch as shown; replaced, never mutated in place, so views follow it. */
@@ -31,7 +35,10 @@ export class SketchStore {
   /** The library folder (project) the open sketch is filed in; null at the top. */
   folder = $state<string | null>(null);
   activeDocument = $state('');
+  /** The part last cut from the open sketch. */
   sourcePart = $state<string | undefined>();
+  /** The part of the parts lists it was opened from or saved as. */
+  savedPart = $state<string | undefined>();
   jobKey = $state<string | undefined>();
   selection = $state.raw<ReadonlySet<Id>>(new Set());
   /** The drawing tool in hand, or null for selecting. */
@@ -65,8 +72,8 @@ export class SketchStore {
     this.sketch = primaryRelations(sketch);
     try {this.documents=readDocuments(localStorage.getItem(ARCHIVE));this.removedDocuments=readDocuments(localStorage.getItem(REMOVED));}catch{}
     const current=this.documents.at(-1);
-    this.activeDocument=current?.id ?? 'sketch-'+Date.now().toString(36);
-    if(current){this.sketch=primaryRelations(current.sketch);this.name=current.name;this.target=current.target;this.sourcePart=current.sourcePart;this.jobKey=current.jobKey;}
+    this.activeDocument=current?.id ?? newId();
+    if(current){this.sketch=primaryRelations(current.sketch);this.name=current.name;this.target=current.target;this.sourcePart=current.sourcePart;this.savedPart=current.savedPart;this.jobKey=current.jobKey;}
     void this.sync();
   }
 
@@ -95,25 +102,51 @@ export class SketchStore {
     if (active?.remote && !this.past.length) await this.load(active.id);
   }
 
+  /** Sketch `id` in full, without opening it. */
+  async full(id: string): Promise<SketchDocument | null> {
+    const doc = this.documents.find((d) => d.id === id);
+    return doc?.remote ? this.load(id) : doc ?? null;
+  }
+
   /** Fetches a sketch only the server has in full. */
   private async load(id: string): Promise<SketchDocument | null> {
     const full = await getRemote(id);
     if (!full) return null;
     this.documents = this.documents.map((d) => (d.id === id ? full : d));
     if (id === this.activeDocument && !this.past.length) {
-      this.name = full.name; this.target = full.target; this.sourcePart = full.sourcePart; this.jobKey = full.jobKey; this.folder = full.folder ?? null;
+      this.name = full.name; this.target = full.target; this.sourcePart = full.sourcePart; this.savedPart = full.savedPart; this.jobKey = full.jobKey; this.folder = full.folder ?? null;
       this.sketch = primaryRelations(full.sketch); this.refreshFreedom();
     }
     return full;
   }
 
-  private save(): void {
-    const document:SketchDocument={id:this.activeDocument,name:this.name,sketch:clone(this.sketch),target:this.target,sourcePart:this.sourcePart,jobKey:this.jobKey,folder:this.folder,updated:Math.floor(Date.now()/1000)};
+  /** Whether the open sketch is in the list: a blank page is not, until something is drawn. */
+  get kept(): boolean { return this.documents.some(d=>d.id===this.activeDocument); }
+
+  /** Keeps the open sketch, over what was kept of it before. With `changed`
+   *  false it was only opened: its time stays and the server has it already. */
+  private save(changed = true): void {
+    const before=this.documents.find(d=>d.id===this.activeDocument);
+    if (!before && !this.sourcePart && blank(this.sketch)) return;
+    const document:SketchDocument={id:this.activeDocument,name:this.name,sketch:clone(this.sketch),target:this.target,sourcePart:this.sourcePart,savedPart:this.savedPart,jobKey:this.jobKey,folder:this.folder,updated:!changed && before?.updated ? before.updated : Math.floor(Date.now()/1000)};
     this.documents=[...this.documents.filter(d=>d.id!==this.activeDocument),document];
+    this.keepHere();
+    if (changed || !before) this.send(document);
+  }
+
+  /** This browser's copy, to open at once next time. */
+  private keepHere(): void {
     try { localStorage.setItem(ARCHIVE,JSON.stringify(this.documents.filter(d=>!d.remote))); localStorage.setItem(KEY, JSON.stringify({ name: this.name, sketch: this.sketch, target: this.target })); } catch { /* storage full or private */ }
-    // A burst of edits goes to the server once, shortly after the last.
+  }
+
+  private waiting: SketchDocument | null = null;
+  /** A burst of edits goes to the server once, shortly after the last. Edits
+   *  of another sketch still waiting go at once, not lost to this one's. */
+  private send(document: SketchDocument): void {
     if (this.pending) clearTimeout(this.pending);
-    this.pending = setTimeout(() => { this.pending = null; void saveRemote(document); }, 600);
+    if (this.waiting && this.waiting.id !== document.id) void saveRemote(this.waiting);
+    this.waiting = document;
+    this.pending = setTimeout(() => { this.pending = null; this.waiting = null; void saveRemote(document); }, 600);
   }
 
   private history(): void {
@@ -192,7 +225,19 @@ export class SketchStore {
   /** Shows a sketch during a drag without making an undo step. */
   preview(next: Sketch): void { this.sketch = next; this.conflicts = new Set(); }
 
-  rename(name: string): void { this.name = name.trim() || 'Sketch'; this.save(); }
+  rename(name: string): void { this.name = name.trim() || t('New sketch'); this.save(); }
+
+  /** `base`, numbered when another sketch already has that name. */
+  freeName(base: string): string {
+    const taken = new Set(this.documents.map((d) => d.name));
+    for (let n = 1; ; n++) { const name = n === 1 ? base : `${base} ${n}`; if (!taken.has(name)) return name; }
+  }
+
+  /** Goes on with a copy of the open sketch; the sketch itself stays as it is. */
+  duplicate(): void {
+    if (blank(this.sketch)) return;
+    this.begin(clone(this.sketch), this.freeName(t('{0} copy', this.name)), 'new', undefined, undefined, this.folder);
+  }
 
   undo(): void {
     const previous = this.past.pop();
@@ -270,7 +315,8 @@ export class SketchStore {
     this.toolRevision++;
   }
 
-  bindPart(id:string): void {this.sourcePart=id;this.save();}
+  /** Notes part `id` as cut from the open sketch, and the part it is saved as. */
+  bindPart(id:string,saved:string|undefined=this.savedPart): void {this.sourcePart=id;this.savedPart=saved;this.save();}
   /** Files the open sketch in a library folder, or at the top level. */
   fileIn(folder:string|null): void {this.folder=folder;this.save();}
   /** Notes that the server filed sketch `id` elsewhere. */
@@ -286,18 +332,19 @@ export class SketchStore {
     if (!removed) return;
     this.removedDocuments = [...this.removedDocuments, structuredClone($state.snapshot(removed))];
     this.documents = this.documents.filter(d=>d.id!==removed.id);
-    if (this.pending) { clearTimeout(this.pending); this.pending = null; }
+    if (this.pending) { clearTimeout(this.pending); this.pending = null; this.waiting = null; }
     void saveRemote(removed).then(() => removeRemote(removed.id));
     const next = this.documents.at(-1);
-    this.activeDocument = next?.id ?? 'sketch-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);
-    this.name=next?.name ?? 'Neue Skizze'; this.target=next?.target ?? 'new'; this.sourcePart=next?.sourcePart; this.jobKey=next?.jobKey;
+    this.activeDocument = next?.id ?? newId();
+    this.name=next?.name ?? t('New sketch'); this.target=next?.target ?? 'new'; this.sourcePart=next?.sourcePart; this.savedPart=next?.savedPart; this.jobKey=next?.jobKey; this.folder=next?.folder ?? null;
     this.sketch=next ? clone(next.sketch) : emptySketch();
     this.use(null);this.past=[];this.future=[];this.history();this.selection=new Set();this.view=null;
     try { localStorage.setItem(REMOVED,JSON.stringify(this.removedDocuments)); } catch {}
     // With the last one removed, the blank page that follows is not kept:
     // it would come back as a "New sketch" after every removal.
-    if (next) this.save();
-    else try { localStorage.setItem(ARCHIVE,JSON.stringify(this.documents.filter(d=>!d.remote))); } catch {}
+    this.keepHere();
+    // One only the server has in full is fetched, never saved over as it stands here.
+    if (next?.remote) void this.load(next.id);
     this.refreshFreedom();
   }
   /** Removes a sketch from the list, open or not; it stays restorable. */
@@ -325,18 +372,27 @@ export class SketchStore {
     // Another screen's sketch comes from the server first.
     if(wanted?.remote){ const full = await this.load(id); if (!full) return false; }
     const doc=this.documents.find(d=>d.id===id); if(!doc)return false;
-    this.save();
-    this.activeDocument=doc.id;this.name=doc.name;this.target=doc.target;this.sourcePart=doc.sourcePart;this.jobKey=doc.jobKey;this.folder=doc.folder ?? null;
-    this.use(null);this.sketch=primaryRelations(doc.sketch);this.past=[];this.future=[];this.history();this.selection=new Set();this.view=null;this.save();this.refreshFreedom();
+    this.activeDocument=doc.id;this.name=doc.name;this.target=doc.target;this.sourcePart=doc.sourcePart;this.savedPart=doc.savedPart;this.jobKey=doc.jobKey;this.folder=doc.folder ?? null;
+    this.use(null);this.sketch=primaryRelations(doc.sketch);this.past=[];this.future=[];this.history();this.selection=new Set();this.view=null;this.save(false);this.refreshFreedom();
     return true;
   }
 
-  begin(sketch: Sketch, name: string, target: SketchTarget, sourcePart?:string, jobKey?:string, folder:string|null=null): void {
-    this.save();
-    this.activeDocument='sketch-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);
+  /** The sketch library part `part` was made from or is edited in. */
+  documentOf(part: string): SketchDocument | undefined {
+    const latest = [...this.documents].reverse();
+    return latest.find(d=>d.sourcePart===part) ?? latest.find(d=>d.savedPart===part);
+  }
+
+  /** Starts on `sketch`: a new one, or one opened from part `sourcePart`,
+   *  which `saved` says is among the parts. */
+  begin(sketch: Sketch, name: string, target: SketchTarget, sourcePart?:string, jobKey?:string, folder:string|null=null, saved=false): void {
     this.folder = folder;
-    this.sourcePart=sourcePart; this.jobKey=jobKey;
-    this.past=[];this.future=[];this.history();
+    // One part has one sketch: opened again, the part is drawn over it, and
+    // Undo brings back what it was.
+    const same = sourcePart ? this.documentOf(sourcePart) : undefined;
+    this.activeDocument=same?.id ?? newId();
+    this.sourcePart=sourcePart; this.savedPart=saved ? sourcePart : undefined; this.jobKey=jobKey;
+    this.past=same && !same.remote ? [primaryRelations(same.sketch)] : [];this.future=[];this.history();
     this.target = target;
     this.name = name;
     this.use(null);
@@ -354,7 +410,7 @@ export class SketchStore {
 
 /** A server sketch in the list until it is opened. */
 function summaryDocument(r: RemoteSummary): SketchDocument {
-  return { id: r.id, name: r.name, sketch: emptySketch(), target: r.target === 'add' || r.target === 'replace' ? r.target : 'new', sourcePart: r.source_part, folder: r.folder ?? null, updated: r.updated, remote: true };
+  return { id: r.id, name: r.name, sketch: emptySketch(), target: r.target === 'add' || r.target === 'replace' ? r.target : 'new', sourcePart: r.source_part, savedPart: r.saved_part, folder: r.folder ?? null, updated: r.updated, remote: true };
 }
 
 export const sketchStore = new SketchStore();

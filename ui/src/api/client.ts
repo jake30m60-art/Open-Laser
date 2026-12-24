@@ -59,7 +59,7 @@ async function request<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?
 const post = <T = { ok: true }>(path: string, body?: unknown) => request<T>('POST', path, body);
 const del = (path: string) => request<{ ok: true }>('DELETE', path);
 
-type DraftReply = { ok: true; draft: DraftView | null; draft_revision: number };
+type DraftReply = { ok: true; draft: DraftView | null; draft_revision: number; edited?: boolean };
 async function draftPost<T = object>(path: string, body?: unknown, revision = server.doc?.draft?.revision): Promise<DraftReply & T> {
   if (revision === undefined) throw new ApiError(409, 'Open a part first.');
   const reply = await post<DraftReply & T>(`${path}?revision=${revision}`, body);
@@ -262,6 +262,8 @@ export const api = {
   bridgedPart: (id: string) => request<{ drawing: import('../sketch/from-drawing').SourceDrawing | null }>('GET', `/api/draft/part/${encodeURIComponent(id)}/bridged`),
   /** The part's curves as its DXF draws them, ellipses and splines kept; null when the part is not that file as imported. */
   partSketchSource: (id: string) => request<{ curves: import('../sketch/from-source').SourceCurve[] | null }>('GET', `/api/parts/${encodeURIComponent(id)}/sketch-source`),
+  /** The part's drawing as a clean DXF text. */
+  partDxf: (id: string) => request<{ name: string; dxf: string }>('GET', `/api/parts/${encodeURIComponent(id)}/dxf`),
   partDrawing: (id: string) => request<{ name: string; drawing: import('../sketch/from-drawing').SourceDrawing; sketch?: import('../sketch/model').Sketch }>('GET', `/api/parts/${encodeURIComponent(id)}/drawing`),
   duplicatePart: (id: string) => post<{ ok: true; id: string }>(`/api/parts/${id}/duplicate`),
   /** What simplifying a part's drawing within `tolerance` mm does; `save` keeps it as a new part. */
@@ -298,7 +300,8 @@ export const api = {
   openParts: (parts: string[]) => openDraft('/api/draft/parts', { parts }),
   /** Adds parts to the open job beside what is on the sheet; one undo step. */
   addParts: (parts: string[]) => draftPost('/api/draft/parts/add', { parts }),
-  openJob: (id: string) => openDraft(`/api/draft/job/${id}`),
+  /** Opens a saved job as it was saved, or with `resume` with the edits not saved yet. */
+  openJob: (id: string, resume = false) => openDraft(`/api/draft/job/${id}${resume ? '' : '?saved=true'}`),
   setRecipe: (id: string) => draftPost(`/api/draft/recipe/${id}`),
   setFeatures: (features: Features, revision?: number) => draftPost('/api/draft/features', features, revision),
   /** Removes one bridge, from 0; the others stay where they are. */
@@ -330,7 +333,8 @@ export const api = {
   /** Puts the part's anchor point at machine coordinates, or where the head is. */
   setOrigin: (origin: [number, number] | 'head', anchor?: Anchor) => draftPost('/api/draft/origin', origin === 'head' ? { anchor } : { origin, anchor }),
   compile: (dryRun: boolean) => draftPost('/api/draft/compile', { dry_run: dryRun }),
-  saveJob: (name: string) => draftPost<{ id: string }>('/api/draft/save', { name }),
+  /** Over the job it was opened from, as a new one (`copy`), or over another (`over`). */
+  saveJob: (name: string, as: { copy?: boolean; over?: string } = {}) => draftPost<{ id: string }>('/api/draft/save', { name, ...as }),
 
   /** The adapter, controller address or computer address the next Connect uses. */
   setRoute: (change: RouteChange) => post('/api/machine/route', change),

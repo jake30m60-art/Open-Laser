@@ -39,5 +39,6 @@
   .laser-switch :global(button) { min-height:38px; min-width:64px; padding:0 12px; border:0; border-radius:9px; background:transparent;
     color:var(--ink-2); font:inherit; font-weight:600; font-size:var(--t-sm); cursor:pointer; white-space:nowrap; }
   .laser-switch :global(button.on) { background:var(--accent); color:var(--accent-ink); opacity:1; cursor:default; }
+  .laser-switch :global(.hold-btn) { row-gap:1px; line-height:1.1; }
   .laser-switch :global(button:disabled:not(.on)) { opacity:.45; cursor:not-allowed; }
 </style>

@@ -121,6 +121,58 @@ async fn several_parts_open_side_by_side_and_save_as_one_job() {
     assert_eq!(c.document().draft.unwrap().name, "Mixed plate");
 }
 
+/// Changing a saved job changes nothing saved until it is saved: over the
+/// job, over another one, or as a copy.
+#[tokio::test]
+async fn a_saved_job_changes_only_when_saved_over() {
+    let (_simulator, shared) = start("save-as").await;
+    let mut c = shared.lock().await;
+    let [a, b, _] = parts(&mut c);
+    c.library
+        .update_part(&a, |p| {
+            p.tags = vec!["steel".into(), openlaser_server::sketch_store::SKETCH_TAG.into()];
+        })
+        .unwrap();
+    c.open_part(&a).unwrap();
+    let recipe = recipe(&mut c);
+    c.set_recipe(&recipe).unwrap();
+    let first = c.save_job("Plate").unwrap().id;
+    assert_eq!(c.library.job(&first).unwrap().tags, ["steel"]);
+    let passes =
+        |c: &openlaser_server::Coordinator, id: &Id| c.library.job(id).unwrap().parts.len();
+
+    // Left without saving, it opens as saved; Undo brings the edits back.
+    assert!(!c.open_saved_job(&first).unwrap());
+    c.add_parts(std::slice::from_ref(&b)).unwrap();
+    assert!(c.open_saved_job(&first).unwrap(), "even while it is open");
+    assert_eq!(ids(&c), std::slice::from_ref(&a));
+    assert!(!c.draft.as_ref().unwrap().dirty());
+    assert!(!c.open_saved_job(&first).unwrap(), "nothing was edited since");
+    c.add_parts(std::slice::from_ref(&b)).unwrap();
+    c.open_part(&b).unwrap();
+    assert!(c.open_saved_job(&first).unwrap());
+    c.undo().unwrap();
+    assert_eq!(ids(&c), [a.clone(), b.clone()]);
+
+    // A copy takes the edits; the job it came from keeps what was saved.
+    c.library.update_job(&first, |j| j.favourite = true).unwrap();
+    let copy = c.save_job_as("Plate copy", None).unwrap().id;
+    assert_ne!(copy, first);
+    assert_eq!((passes(&c, &first), passes(&c, &copy)), (1, 2));
+    assert!(!c.library.job(&copy).unwrap().favourite);
+    assert_eq!(c.draft.as_ref().unwrap().job.as_ref(), Some(&copy));
+    assert!(!c.draft.as_ref().unwrap().dirty());
+    assert!(!c.open_saved_job(&first).unwrap(), "the edits went with the copy");
+
+    // A new setup saved over a job of that name keeps the job's identity.
+    c.open_part(&b).unwrap();
+    c.set_recipe(&recipe).unwrap();
+    assert_eq!(c.save_job_as("Plate", Some(&first)).unwrap().id, first);
+    assert_eq!(c.library.job(&first).unwrap().parts, [b]);
+    assert_eq!(c.library.jobs().count(), 2);
+    assert_eq!(c.draft.as_ref().unwrap().job.as_ref(), Some(&first));
+}
+
 #[tokio::test]
 async fn a_part_with_nothing_left_on_the_sheet_leaves_the_job_until_undone() {
     let (_simulator, shared) = start("parts-pruning").await;

@@ -4,6 +4,7 @@
   import { beginProject } from '../lib/sketch-workflow';
   import { explain } from '../lib/format';
   import { t } from '../i18n/index';
+  import { listed } from '../lib/library-parts';
 
   import SkippedFiles from '../components/SkippedFiles.svelte';
   import { access } from '../lib/access.svelte';
@@ -51,7 +52,7 @@
   const doc = $derived(server.doc!);
   const library = $derived(doc.library);
   const items = $derived([
-    ...library.parts.filter(item => !item.calibration).map(item => ({ item, kind:'parts' as const })),
+    ...library.parts.filter(listed).map(item => ({ item, kind:'parts' as const })),
     ...library.jobs.map(item => ({ item, kind:'jobs' as const })),
   ]
     .filter(entry => (kind === 'all' || entry.kind === kind) && (!favorites || entry.item.favourite))

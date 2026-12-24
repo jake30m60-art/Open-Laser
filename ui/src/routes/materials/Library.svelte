@@ -12,6 +12,7 @@
   import { materialLabel, pictureOf, materialsOf, materialKey, type Material } from '../../lib/materials';
   import { isEngraving } from '../../lib/engraving';
   import { droppedFiles, picked, type Picked } from '../../lib/recipe-import';
+  import Menu from '../../components/Menu.svelte';
   import ImportRecipes from './ImportRecipes.svelte';
   import type { RecipeView } from '../../api';
   import { CALIBRATED, recipeOrigin, type RecipeOrigin } from '../../lib/recipe-source';
@@ -80,6 +81,8 @@
   // it, and everything is reviewed before it is saved.
   let importing = $state<Picked[] | null>(null);
   let dragging = $state(false);
+  let filesInput = $state<HTMLInputElement | null>(null);
+  let folderInput = $state<HTMLInputElement | null>(null);
   function chosen(event: Event): void {
     const input = event.currentTarget as HTMLInputElement;
     const files = picked(input.files ?? []);
@@ -117,10 +120,19 @@
   ondragover={(e) => { if (carriesFiles(e)) { e.preventDefault(); dragging = true; } }}
   ondragleave={(e) => { if (e.currentTarget === e.target) dragging = false; }}
   ondrop={drop}>
-  <div class="library-head"><h2>{tr("Materials")}</h2><button class="btn btn-primary icon-only" onclick={onadd} aria-label={tr("New recipe")}><i class="ic ic-plus"></i></button></div>
-  <div class="process-tabs" role="group" aria-label={tr("Recipe kind")}>
-    <button class="btn" class:btn-primary={process === 'cut'} aria-pressed={process === 'cut'} onclick={() => switchProcess('cut')}>{tr("Cutting")}</button>
-    <button class="btn" class:btn-primary={process === 'engrave'} aria-pressed={process === 'engrave'} onclick={() => switchProcess('engrave')}>{tr("Engraving")}</button>
+  <input bind:this={filesInput} type="file" multiple accept=".xml,.png,.jpg,.jpeg" hidden onchange={chosen}>
+  <input bind:this={folderInput} type="file" multiple webkitdirectory hidden onchange={chosen}>
+  <div class="library-head">
+    <div><h2>{tr("Materials")}</h2><span class="muted">{dragging ? tr("Drop recipe files or folders to review them") : `${plural(materials.length, 'material')} · ${plural(recipes.length, 'recipe')}`}</span></div>
+    <Menu label={tr("Add recipes")} text="" icon="ic-plus" primary items={[
+      { label: tr("New recipe"), icon: 'ic-plus', run: onadd },
+      { label: tr("Import files"), icon: 'ic-layers', run: () => filesInput?.click() },
+      { label: tr("Import folder"), icon: 'ic-folder', run: () => folderInput?.click() },
+    ]} />
+  </div>
+  <div class="seg block" role="group" aria-label={tr("Recipe kind")}>
+    <button class:on={process === 'cut'} aria-pressed={process === 'cut'} onclick={() => switchProcess('cut')}>{tr("Cutting")}</button>
+    <button class:on={process === 'engrave'} aria-pressed={process === 'engrave'} onclick={() => switchProcess('engrave')}>{tr("Engraving")}</button>
   </div>
   <div class="search"><i class="ic ic-search"></i><input placeholder={tr("Find a material…")} bind:value={search}></div>
   <div class="origin-chips" role="group" aria-label={tr("Recipe source")}>
@@ -143,13 +155,6 @@
     {:else}<p class="muted">{search ? tr("No material matches.") : origin === 'favourite' ? tr("No starred engraving recipes yet. Star a recipe to collect it here.") : tr("No engraving recipes yet. Add one with +.")}</p>{/if}
     {/if}
   </div>
-  <div class="library-foot">
-    <div class="import-buttons">
-      <label class="btn btn-ghost">{tr("Import files")}<input type="file" multiple accept=".xml,.png,.jpg,.jpeg" hidden onchange={chosen}></label>
-      <label class="btn btn-ghost">{tr("Import folder")}<input type="file" multiple webkitdirectory hidden onchange={chosen}></label>
-    </div>
-    <span class="muted">{dragging ? tr("Drop recipe files or folders to review them") : tr("{0} · {1} · or drop files here", plural(materials.length, 'material'), plural(recipes.length, 'recipe'))}</span>
-  </div>
 </aside>
 
 {#if importing}
@@ -159,10 +164,8 @@
 <style>
   .library :global(.summary-line .item) { white-space:normal; overflow-wrap:anywhere; }
   .library :global(.summary-line) { min-width:0; max-width:100%; }
-  .library .import-buttons { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
-  .library .import-buttons .btn { white-space:normal; overflow-wrap:anywhere; text-align:center; padding:8px; height:auto; }
-  .process-tabs { display:flex; gap:8px; padding:0 12px 10px; }
   .rec .fav { margin-left:auto; color:var(--warning, #e0a800); flex:none; }
-  .origin-chips { display:flex; flex-wrap:wrap; gap:6px; padding:8px 12px 4px; }
-  .process-tabs button { flex:1; min-width:0; }
+  .origin-chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .origin-chips .chip { min-height:40px; padding:0 12px; font-size:var(--t-sm); }
+  .library-head .muted { font-size:var(--t-sm); }
 </style>

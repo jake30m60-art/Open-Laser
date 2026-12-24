@@ -8,7 +8,7 @@
   import { server } from '../stores/server.svelte';
   import { ui } from '../stores/ui.svelte';
   import { explain } from '../lib/format';
-  import { alarmTitles, groupAlarms } from '../lib/plain';
+  import { alarmName, alarmTitles, groupAlarms } from '../lib/plain';
   import { setupAlarms } from '../lib/setup-alarms';
   import type { AlarmSession, HistoryPage } from '../api';
 
@@ -75,14 +75,14 @@
     <div class="alarm-item">
       <div class="bar" class:warn={!group.alarms.some((alarm) => alarm.blocking)}></div>
       <div class="alarm-text">
-        <strong>{titles[0]}</strong>
-        {#if titles.length > 1}<span class="also">{t("Also: {0}", titles.slice(1).map((title) => t(title)).join(' · '))}</span>{/if}
+        <strong>{alarmName(titles[0]!)}</strong>
+        {#if titles.length > 1}<span class="also">{t("Also: {0}", titles.slice(1).map(alarmName).join(' · '))}</span>{/if}
         <span class="fix">{group.relief.moves_axes ? t('Home the head. Holding the button moves the head up to find its reference.') : t(first.fix)}</span>
         <span class="muted">{group.alarms.some((alarm) => alarm.active) ? t("Active now") : t('Condition cleared · reset to remove')}</span>
       </div>
       {#if group.relief.moves_axes}<HoldButton class="btn btn-move" disabled={resetting || !server.link} onhold={() => relieve(first.id)} title={t("Moves the Z head to establish its reference")}>{t(group.relief.label)}</HoldButton>
       {:else}<button class="btn btn-ghost" disabled={resetting || !server.link} onclick={() => relieve(first.id)} title={t("Resets this alarm")}>{t(group.relief.label)}</button>{/if}
-      <details class="alarm-technical"><summary>{t("Details")}</summary>{#each group.alarms as alarm (keyOf(alarm.source, alarm.id))}<span>{t(alarm.label)} · {alarm.source}{#if alarm.id !== null} · {alarm.id}{/if}</span>{/each}</details>
+      <details class="alarm-technical"><summary>{t("Details")}</summary>{#each group.alarms as alarm (keyOf(alarm.source, alarm.id))}<span>{t(alarm.label)} · {alarm.source}{#if alarm.id !== null}{' · '}{alarm.id}{/if}</span>{/each}</details>
     </div>
   {:else}
     {#if !faulted && !setupAlarms(server.doc).length}<div class="all-clear"><i class="ic ic-check"></i><strong>{t("No current alarms")}</strong></div>{/if}
@@ -107,7 +107,7 @@
             <span>{t("First trip {0} · last trip {1}", date(row.first), date(row.last))}</span>
             <span>{row.recovered ? t('Recovered {0}', date(row.recovered)) : t('Present at the last observation in that session')}</span>
             {#if row.reset}<span>{t("Last reset {0} · {1}", date(row.reset.at), row.reset.ok ? t('completed') : t(row.reset.error ?? 'failed'))}</span>{/if}
-            <span>{row.source}{#if row.id !== null} · {row.id}{/if}</span>
+            <span>{row.source}{#if row.id !== null}{' · '}{row.id}{/if}</span>
           </div>
         </details>
       {:else}<p class="empty-history muted">{t("No past alarms in this session.")}</p>{/each}

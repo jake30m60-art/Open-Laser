@@ -188,7 +188,7 @@ pub fn name(names: &[&str]) -> String {
         few if few.len() <= 3 && few.iter().map(|n| n.chars().count() + 3).sum::<usize>() <= 51 => {
             few.join(" + ")
         }
-        [first, rest @ ..] => format!("{first} + {} more", rest.len()),
+        [first, rest @ ..] => format!("{first} + {}", rest.len()),
     }
 }
 
@@ -336,8 +336,8 @@ mod tests {
         assert_eq!(name(&[]), "job");
         assert_eq!(name(&["Bracket"]), "Bracket");
         assert_eq!(name(&["Bracket", "Plate", "Gusset"]), "Bracket + Plate + Gusset");
-        assert_eq!(name(&["A", "B", "C", "D"]), "A + 3 more");
+        assert_eq!(name(&["A", "B", "C", "D"]), "A + 3");
         let long = "A very long part name for a bracket";
-        assert_eq!(name(&[long, long]), format!("{long} + 1 more"));
+        assert_eq!(name(&[long, long]), format!("{long} + 1"));
     }
 }

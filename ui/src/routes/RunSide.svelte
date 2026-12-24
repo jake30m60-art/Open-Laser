@@ -156,7 +156,7 @@
       onhold={() => call(() => api.machine('home'))}
       disabled={!readiness.home.ok}
       title={plain(readiness.home.reason).text}
-    ><i class="ic ic-home"></i>{t("Home")}</HoldButton>
+    >{t("Home")}</HoldButton>
     <HoldButton
       class="btn btn-move {lit('GoOrigin') ? 'lit' : ''}"
       onhold={() => call(() => api.machine('go-origin', { fast: ui.jogFast }))}

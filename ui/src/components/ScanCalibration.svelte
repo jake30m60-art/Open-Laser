@@ -278,7 +278,7 @@
         </svg>
         <div class="bed-heading"><span>{tr("Front of bed")}</span><span>X →</span></div>
         <p class="progress">
-          {#if origin}{tr("Test corner X {0} · Y {1} mm · {2} × {3} mm", fmt(origin[0], 0), fmt(origin[1], 0), fmt(testSize[0], 0), fmt(testSize[1], 0))}{#if !fits} · <span class="warn-text">{tr("does not fit there")}</span>{/if}{/if}
+          {#if origin}{tr("Test corner X {0} · Y {1} mm · {2} × {3} mm", fmt(origin[0], 0), fmt(origin[1], 0), fmt(testSize[0], 0), fmt(testSize[1], 0))}{#if !fits}{' · '}<span class="warn-text">{tr("does not fit there")}</span>{/if}{/if}
           {tr("· {0} of {1} measurements saved", measured, tests.length)}
         </p>
         <p class="progress">{tl("The blocks sit close together. Laser-off run-ups may overlap; run-up reserve and bed limits are still respected.")}</p>

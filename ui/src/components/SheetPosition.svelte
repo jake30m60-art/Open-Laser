@@ -6,7 +6,7 @@
   import { api } from '../api/client';
   import type { PlacementChange } from '../api';
   import { server } from '../stores/server.svelte';
-  import { osk } from '../lib/osk.svelte';
+  import { saveJob } from '../lib/save-job';
   import { ui } from '../stores/ui.svelte';
   import { access } from '../lib/access.svelte';
   import HoldButton from './HoldButton.svelte';
@@ -66,10 +66,7 @@
 
   function save(): void {
     const job = doc.library.jobs.find(j => j.id === draft?.job);
-    const perform = (name: string): Promise<void> =>
-      withBusy((b) => (busy = b), async () => { await api.saveJob(name); ui.say('Job saved'); });
-    if (job) void perform(job.name);
-    else osk.text('Job name', draft?.name || 'Job', name => { if (name.trim()) void perform(name.trim()); });
+    if (draft) saveJob(draft, job, (action) => void withBusy((b) => (busy = b), action));
   }
 </script>
 
@@ -77,7 +74,7 @@
   <section class="sheet-position" class:compact aria-label={t("Job origin")}>
     {#if collapsed}
       <div class="origin-line">
-        <span><strong>{fixed ? t("Origin set") : t("Floating")}</strong> · {fixed ? t("Absolute") : t("follows the head")}{#if draft.origin_point} · {t("point in the drawing")}{/if} {#if fixed && draft.origin} · X {distance(draft.origin[0])} · Y {distance(draft.origin[1])} {unitLabel('mm')}{/if}</span>
+        <span><strong>{fixed ? t("Origin set") : t("Floating")}</strong> · {fixed ? t("Absolute") : t("follows the head")}{#if draft.origin_point}{' · '}{t("point in the drawing")}{/if} {#if fixed && draft.origin}{' · '}X {distance(draft.origin[0])} · Y {distance(draft.origin[1])} {unitLabel('mm')}{/if}</span>
         {#if !placement.saved && (draft.job || fixed) && !completed}<button class="text-button" disabled={disabled || !draft.recipe} onclick={save}>{t("Save job")}</button>{/if}
         {#if !completed || !fixed}<button class="text-button" disabled={disabled} onclick={() => (changing = true)}>{t("Change")}</button>{/if}
       </div>
@@ -97,7 +94,7 @@
       </div>
       {#if !completed || !fixed}
         <HoldButton class="set-origin" kind="zero" disabled={disabled || !doc.readiness.set_origin.ok} title={t("Set the origin where the head is")} onhold={setOrigin}>
-          {t('Set origin here')}{#if position} · X {distance(position[0])} · Y {distance(position[1])}{/if}
+          {t('Set origin here')}{#if position}{' · '}X {distance(position[0])} · Y {distance(position[1])}{/if}
         </HoldButton>
       {/if}
     {/if}

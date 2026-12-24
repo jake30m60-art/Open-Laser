@@ -195,11 +195,48 @@ pub(crate) fn part(
             "{name} is a Mac's Finder information about a file, not a drawing: import the file without \"._\" in its name."
         )));
     }
-    if std::path::Path::new(name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("svg")) {
-        svg(bytes, fonts, options)
+    let mut import = if std::path::Path::new(name)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+    {
+        svg(bytes, fonts, options)?
     } else {
-        dxf(bytes, options)
+        dxf(bytes, options)?
+    };
+    clean(&mut import);
+    Ok(import)
+}
+
+/// How far a cleaned drawing may leave the file's: well under a kerf.
+pub(crate) const CLEAN_TOLERANCE: f64 = 0.02;
+
+/// `drawing` cleaned as on import; none when there is nothing to clean.
+pub(crate) fn cleaned(drawing: &Drawing) -> Option<openlaser_prep::simplify::Simplified> {
+    openlaser_prep::simplify::simplify(drawing, CLEAN_TOLERANCE)
+        .ok()
+        .filter(openlaser_prep::simplify::Simplified::changed)
+}
+
+/// Cleans the imported drawing as the Simplify tool does at
+/// [`CLEAN_TOLERANCE`]: runs of short lines, as CAD programs and converters
+/// write curves, become the arcs and lines they follow, so the planner sees
+/// a curve rather than a corner at every short line; repeated contours and
+/// specks go. The file's own bytes stay in the library as they were.
+fn clean(import: &mut Import) {
+    let Some(result) = cleaned(&import.drawing) else { return };
+    if result.curves_after < result.curves_before {
+        import.warnings.push(format!(
+            "Cleaned the drawing: {} lines and arcs became {}.",
+            result.curves_before, result.curves_after
+        ));
     }
+    if result.repeats + result.specks > 0 {
+        import.warnings.push(format!(
+            "Left out {} repeated or tiny contours.",
+            result.repeats + result.specks
+        ));
+    }
+    import.drawing = result.drawing;
 }
 
 fn svg(bytes: &[u8], fonts: &openlaser_svg::Fonts, options: &ImportOptions) -> Result<Import> {
@@ -425,6 +462,38 @@ mod tests {
         let declared =
             part("plate.dxf", declared.as_bytes(), &fonts, &defaults).map_err(|e| e.to_string());
         assert_eq!(declared.map(|i| i.warnings), Ok(Vec::new()));
+    }
+
+    /// A hole drawn as 120 short lines comes in as arcs of its radius; a
+    /// square beside it keeps its four lines and sharp corners.
+    #[test]
+    fn a_hole_of_short_lines_is_imported_as_arcs() {
+        use openlaser_core::geometry::{Contour, Curve, Point};
+        let hole: Vec<Point> = (0..=120)
+            .map(|i| Point::direction(std::f64::consts::TAU * f64::from(i % 120) / 120.) * 5.)
+            .collect();
+        let corners = [[20., 0.], [30., 0.], [30., 10.], [20., 10.], [20., 0.]];
+        let square: Vec<Point> = corners.iter().map(|c| Point::new(c[0], c[1])).collect();
+        let contour = |layer: &str, points: &[Point]| Contour {
+            layer: layer.into(),
+            curves: points.windows(2).map(|w| Curve::Line { start: w[0], end: w[1] }).collect(),
+        };
+        let drawing =
+            Drawing { contours: vec![contour("hole", &hole), contour("square", &square)] };
+        let file = openlaser_dxf::write(&drawing);
+        let fonts = openlaser_svg::Fonts::default();
+        let import = part("plate.dxf", file.as_bytes(), &fonts, &ImportOptions::default()).unwrap();
+        let on = |layer: &str| {
+            import.drawing.contours.iter().find(|c| c.layer == layer).unwrap().curves.clone()
+        };
+        assert!(on("hole").len() <= 4, "{} curves", on("hole").len());
+        for curve in on("hole") {
+            let Curve::Arc { radius, .. } = curve else { panic!("a line is left in the hole") };
+            assert!((radius - 5.).abs() <= CLEAN_TOLERANCE, "{radius}");
+        }
+        assert_eq!(on("square").len(), 4);
+        assert!(on("square").iter().all(|c| matches!(c, Curve::Line { .. })));
+        assert!(import.warnings.iter().any(|w| w.starts_with("Cleaned the drawing: 124 ")));
     }
 
     #[test]

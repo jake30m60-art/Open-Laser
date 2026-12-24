@@ -1,10 +1,11 @@
 <script lang="ts">
   import { t as tl } from '../i18n/index';
   import ManualCut from '../components/ManualCut.svelte';
-  import JobOverview from './setup/JobOverview.svelte';
   import { t } from '../i18n/index';
 
   import SheetStrip from '../components/SheetStrip.svelte';
+  import SketchSwitch from '../components/SketchSwitch.svelte';
+  import { beginProject } from '../lib/sketch-workflow';
   import Canvas from './setup/Canvas.svelte';
   import JobPanel from './setup/JobPanel.svelte';
   import FeaturePanel from './setup/FeaturePanel.svelte';
@@ -73,7 +74,6 @@
 
   function runTool(id: string): void {
     keepPendingPicks();
-    ui.jobOverviewOpen = false;
     if (id === 'engrave') {
       const names = new Set(draft?.layers.map(l=>l.name) ?? []);
       let number=1; while(names.has('Gravur '+number)) number++;
@@ -127,7 +127,7 @@
   <ToolBar class="setup-head" variant="names" label="Machining tools" tools={BAR_TOOLS} order={ui.bar} save={(order) => ui.setBar(order)}
     bind:editing={ui.editBar} corner={!compact} />
 
-  {#if draft}<div class="selection-output">
+  {#if draft && (selectedContours.length || draft.features.only_contours)}<div class="selection-output">
     <button class="btn btn-ghost" disabled={featureEdits.busy || !selectedContours.length} onclick={() => scopeOutput(true)}>{t("Work selected contours only")}</button>
     <button class="btn btn-ghost" disabled={featureEdits.busy || !draft.features.only_contours} onclick={() => scopeOutput(false)}>{t("Work all contours")}</button>
     {#if draft.features.only_contours}<strong role="status">{t("Output limited to {0} selected contours. Work all restores the complete job.",draft.features.only_contours.length)}</strong>{/if}
@@ -136,12 +136,13 @@
   <Canvas {engraveMode} bind:engravingAreas bind:this={canvas} bind:selectedContours bind:clipboard bind:pasting {pasteSettings} {simulationProgress} {simulationMode} />
 </section>
 
-<aside class="panel side setup-side" class:spread={ui.setupPanel === null} class:overview-open={ui.jobOverviewOpen} class:compact bind:this={settingsPanel}>
+<aside class="panel side setup-side" class:spread={ui.setupPanel === null} class:compact bind:this={settingsPanel}>
   <div class="setup-settings" class:spread={ui.setupPanel === null}>
   {#if !draft}
+    <SketchSwitch />
     <h2>{tl("No part open")}</h2>
     <p class="muted">{tl("Pick a part or a saved job on the Parts page, or start from text.")}</p>
-    <div class="side-foot"><button class="btn btn-ghost lg block" onclick={() => (texting = true)}>{t("Add text")}</button><button class="btn btn-primary lg block" onclick={() => (ui.tab = 'parts')}>{tl("Go to Parts")}</button></div>
+    <div class="side-foot"><button class="btn btn-ghost lg block" onclick={() => (texting = true)}>{t("Add text")}</button><button class="btn btn-ghost lg block" onclick={() => beginProject('new')}>{t("New sketch")}</button><button class="btn btn-primary lg block" onclick={() => (ui.tab = 'parts')}>{tl("Go to Parts")}</button></div>
   {:else if ui.setupPanel === 'copy'}
     <CopyPanel />
   {:else if ui.setupPanel === 'clipboard'}
@@ -168,10 +169,9 @@
   {:else if ui.setupPanel}
     <FeaturePanel id={ui.setupPanel === 'leadout' ? 'leads' : ui.setupPanel} exit={ui.setupPanel === 'leadout'} {selectedContours} {compact} onfocus={source => canvas?.focusContour(source)} ontoggle={() => toggle(ui.setupPanel === 'leadout' ? 'leads' : ui.setupPanel!)} />
   {:else}
-    <JobPanel onselectpart={(first, count) => canvas?.selectPart(first, count)} />
+    <JobPanel selected={selectedContours} onmanualcut={() => (manualCutOpen = true)} onselectpart={(first, count) => canvas?.selectPart(first, count)} />
   {/if}
   </div>
-  {#if draft}<div class="setup-overview"><JobOverview onmanualcut={()=>manualCutOpen=true} onselectpart={(first,count)=>canvas?.selectPart(first,count)} /></div>{/if}
 </aside>
 {#if manualCutOpen}<ManualCut onclose={()=>manualCutOpen=false} />{/if}
 {#if texting}<CreateText onclose={() => (texting = false)} />{/if}
@@ -181,20 +181,17 @@
 
 <style>
   .panel.setup-side { overflow:hidden; gap:0; }
-  .setup-settings { display:flex; flex-direction:column; gap:12px; flex:1; min-height:0; overflow:auto; padding-bottom:12px; overscroll-behavior:contain; }
+  .setup-settings { display:flex; flex-direction:column; gap:12px; flex:1; min-height:0; overflow:hidden auto; padding-bottom:12px; overscroll-behavior:contain; }
   .setup-settings.spread { justify-content:space-between; }
-  .setup-overview { flex:0 0 auto; min-height:0; overflow:auto; border-top:1px solid var(--line); padding-top:8px; overscroll-behavior:contain; }
-  .overview-open .setup-settings { display:none; }
-  .overview-open .setup-overview { flex:1; max-height:none; border-top:0; padding-top:0; }
   .compact .setup-settings { flex:none; overflow:visible; }
-  .compact .setup-overview { flex:none; max-height:none; overflow:visible; }
   /* The machining bar runs along the top and down the left; the drawing bar spans the foot. */
   .canvas-panel.corner {
-    display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr) auto;
-    grid-template-areas: 'top top' 'side scope' 'side strip' 'side canvas' 'bottom bottom';
+    display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-areas: 'top top' 'side strip' 'side canvas' 'bottom bottom';
   }
   .selection-output { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px; font-size:var(--t-sm); }
-  .canvas-panel.corner > .selection-output { grid-area:scope; }
+  /* Over the drawing, so choosing a contour never shifts it. */
+  .canvas-panel.corner > .selection-output { grid-area:canvas; align-self:start; justify-self:center; z-index:3; margin-top:10px; padding:6px; border:1px solid var(--line); border-radius:14px; background:var(--panel); box-shadow:var(--shadow); }
   .canvas-panel.corner > :global(.sheet-strip) { grid-area: strip; }
   .canvas-panel.corner > :global(.canvas-wrap) { grid-area: canvas; }
   .canvas-panel.corner > :global(.drawing-toolbar) { grid-area: bottom; }
