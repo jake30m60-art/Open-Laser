@@ -428,11 +428,23 @@ impl Job {
                 PassKind::Cut => {
                     let cutting = process(planned.source);
                     retention = Some((cutting.keep_gas_after, cutting.short_gas_keep));
-                    let budget = MAX_SAMPLES.saturating_sub(total);
-                    let mut compiled = Compiled::planned(pass, contour, cutting, budget, prepared)?;
-                    compiled.initial_pierce = !own(planned.source) || repierce;
-                    total += compiled.samples();
-                    passes.push(compiled);
+                    // A closed contour goes round again without stopping;
+                    // an open one is cut again pass by pass, each after the
+                    // first in the kerf it cut, without piercing.
+                    let looped = contour.looped(cutting.cut_passes);
+                    let (contour, repeats) = match &looped {
+                        Some(looped) => (looped, 1),
+                        None => (contour, cutting.cut_passes.max(1)),
+                    };
+                    for repeat in 0..repeats {
+                        let pass = Pass { ordinal: passes.len(), ..pass };
+                        let budget = MAX_SAMPLES.saturating_sub(total);
+                        let mut compiled =
+                            Compiled::planned(pass, contour, cutting, budget, prepared)?;
+                        compiled.initial_pierce = repeat == 0 && (!own(planned.source) || repierce);
+                        total += compiled.samples();
+                        passes.push(compiled);
+                    }
                 }
             }
         }
@@ -2454,6 +2466,61 @@ mod tests {
         s.with_film = false;
         let job = Job::schedule(&s, &contours, None).unwrap();
         assert!(job.passes.iter().filter(|c| c.pass.kind == Cut).all(|c| c.initial_pierce));
+    }
+
+    /// Several passes cut every contour that many times in a row before the
+    /// next contour: the first pierces, the later ones run in its kerf
+    /// without piercing, each its own pass with a contiguous ordinal.
+    #[test]
+    fn several_passes_cut_each_contour_again_without_piercing() {
+        let mut s = piercing();
+        s.cut_passes = 3;
+        let contours = vec![led([0., 0.], [5., 0.]), led([20., 0.], [25., 0.])];
+        let job = Job::schedule(&s, &contours, None).unwrap();
+        let sources: Vec<usize> = job.passes.iter().map(|c| c.pass.source).collect();
+        assert_eq!(sources, [0, 0, 0, 1, 1, 1]);
+        assert!(job.passes.iter().all(|c| c.pass.kind == PassKind::Cut));
+        assert!(job.passes.iter().enumerate().all(|(i, c)| c.pass.ordinal == i));
+        let pierces: Vec<bool> = job.passes.iter().map(Compiled::pierces_on_entry).collect();
+        assert_eq!(pierces, [true, false, false, true, false, false]);
+        assert!(
+            job.passes.iter().all(|c| !c.pieces.is_empty()),
+            "every pass cuts the whole contour"
+        );
+        let once = Job::schedule(&Settings { cut_passes: 1, ..s }, &contours, None).unwrap();
+        assert_eq!(once.passes.len(), 2);
+        let cutting = |j: &Job| j.passes.iter().map(Compiled::seconds).sum::<f64>();
+        assert!((cutting(&job) - 3. * cutting(&once)).abs() < 1e-6);
+    }
+
+    /// A closed contour with several passes is cut in one go: lead-in, the
+    /// closed path that many times round, lead-out; one pierce, no stop.
+    #[test]
+    fn several_passes_go_round_a_closed_contour_without_stopping() {
+        let mut s = piercing();
+        s.cut_passes = 3;
+        let lead = |role| SegmentProcess { lead: Some(role), ..SegmentProcess::default() };
+        let corners = [[0., 0.], [10., 0.], [10., 10.], [0., 10.]];
+        let mut processes = vec![lead(LeadRole::Entry)];
+        let mut segments = vec![Segment::Line { start: [-2., 5.], end: [0., 5.] }];
+        let path = [[0., 5.], corners[0], corners[1], corners[2], corners[3], [0., 5.]];
+        for w in path.windows(2) {
+            processes.push(SegmentProcess::default());
+            segments.push(Segment::Line { start: w[0], end: w[1] });
+        }
+        processes.push(lead(LeadRole::Exit));
+        segments.push(Segment::Line { start: [0., 5.], end: [-2., 6.] });
+        let square =
+            Contour { segments: tagged(processes, segments), overrides: Overrides::default() };
+        let looped = square.looped(3).unwrap();
+        assert_eq!(looped.segments.len(), 1 + 3 * 5 + 1);
+        assert!((looped.length() - (square.length() + 2. * 40.)).abs() < 1e-9);
+        let job = Job::schedule(&s, std::slice::from_ref(&square), None).unwrap();
+        assert_eq!(job.passes.len(), 1, "one pass, the laser stays on");
+        assert!(job.passes[0].pierces_on_entry());
+        let once = Job::schedule(&Settings { cut_passes: 1, ..s }, &[square], None).unwrap();
+        // Two more rounds of 40 mm, without the stops and lifts between passes.
+        assert!(job.passes[0].seconds() > 1.5 * once.passes[0].seconds());
     }
 
     /// A pre-pierce point emits its piercing stage at the prepared start

@@ -112,6 +112,7 @@ pub fn capabilities(
     bundle: &Bundle,
     mode: LaserMode,
     manual_height: bool,
+    names: &[Option<String>; 6],
 ) -> Option<CapabilitiesView> {
     let hardware = openlaser_xml::recipe::hardware(bundle, mode).ok()?;
     let text = |group: &str, tag: &str, key: &str| {
@@ -122,7 +123,7 @@ pub fn capabilities(
         .enumerate()
         .map(|(i, name)| GasRouteView {
             selector: u8::try_from(i).unwrap_or(0),
-            name: (*name).to_owned(),
+            name: names[i].clone().unwrap_or_else(|| (*name).to_owned()),
             valve: hardware.gas_enabled && hardware.gas_ports[i].is_some(),
             pressure: hardware.gas_enabled && i < 3 && hardware.ratio_channels[i].is_some(),
         })

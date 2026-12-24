@@ -18,6 +18,8 @@
   import type { DraftLayer } from '../../api';
   import { TOOLS, isOn } from '../../lib/features';
   import AddParts from '../../components/AddParts.svelte';
+  import { featureEdits } from '../../stores/feature-edits';
+  import { gasLabel } from '../../lib/gas-names';
   import CreateText from '../../components/CreateText.svelte';
   import GasLaserCard from '../../components/GasLaserCard.svelte';
   import CostCard from '../../components/CostCard.svelte';
@@ -67,6 +69,12 @@
   function review(dryRun: boolean): void {
     run(async () => { if (draft.dry_run !== dryRun) await api.compile(dryRun); }, () => { ui.tab = 'run'; });
   }
+  /** How many times every contour is cut, for this job only. */
+  const passes = $derived(featureEdits.value(draft).passes ?? 1);
+  function setPasses(n: number): void {
+    const next = Math.max(1, Math.min(10, n));
+    featureEdits.change((f) => { f.passes = next > 1 ? next : undefined; }).catch((error) => ui.say(explain(error), true));
+  }
 </script>
 
 <div class="job-scroll">
@@ -110,7 +118,7 @@
       {#if art}<img class="swatch" src={art} alt="">{:else}<span class="swatch" style="background:var(--panel-2)"></span>{/if}
       <span class="mat-text">
         <strong>{materialLabel(shown.name)}</strong>
-        <small>{#if draft.layers.length > 1}{shownLayer?.name} · {shownLayer?.recipe ? t("own recipe") : t("from the material")} · {/if}{quantity(shown.thickness_mm, 'mm')} · {tl(shown.gas)} · {laserLabel(shown.laser)}</small>
+        <small>{#if draft.layers.length > 1}{shownLayer?.name} · {shownLayer?.recipe ? t("own recipe") : t("from the material")} · {/if}{quantity(shown.thickness_mm, 'mm')} · {gasLabel(shown.gas)} · {laserLabel(shown.laser)}</small>
       </span>
     {:else}
       <span class="swatch" style="background:var(--warn-soft)"></span>
@@ -122,6 +130,13 @@
   {#if draft.layers.length}
     <button class="btn btn-ghost" onclick={() => ui.layerSheet = selectedLayer}>{tl("Open machining settings")}</button>
   {/if}
+  <!-- Passes: every contour cut this many times, the later ones in the kerf without piercing. -->
+  <div class="passes" role="group" aria-label={tl("Cutting passes")}>
+    <span><strong>{tl("Cutting passes")}</strong><small>{passes > 1 ? tl("Each contour {0}×, pierced once", passes) : tl("Each contour once")}</small></span>
+    <button class="btn btn-ghost" aria-label={tl("Fewer passes")} disabled={passes <= 1} onclick={() => setPasses(passes - 1)}>−</button>
+    <b>{passes}</b>
+    <button class="btn btn-ghost" aria-label={tl("More passes")} disabled={passes >= 10} onclick={() => setPasses(passes + 1)}>+</button>
+  </div>
 </div>
 
 {#if draft.calibration}<p class="correction-status">{tl("Correction off")}</p>{:else if draft.correction}<p class="correction-status">{tl("Matrix correction")}</p>{/if}
@@ -160,6 +175,11 @@
 {#if checklist}<PreflightEditor scope="job" onclose={() => (checklist = false)} />{/if}
 
 <style>
+  .passes { display:flex; align-items:center; gap:8px; }
+  .passes > span { flex:1; display:flex; flex-direction:column; }
+  .passes small { color:var(--ink-3); }
+  .passes b { min-width:2ch; text-align:center; font-size:var(--t-lg); }
+  .passes .btn { min-width:44px; min-height:44px; font-size:var(--t-lg); }
   /* The cards scroll on a short screen; saving and Go to Run stay in reach. */
   .parts-actions { display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end; }
   .job-scroll { flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; display:flex; flex-direction:column; gap:8px; margin:-2px; padding:2px; }

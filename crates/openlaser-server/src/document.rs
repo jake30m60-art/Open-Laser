@@ -667,27 +667,17 @@ impl RecipeSummary {
         }
     }
 
-    /// A library recipe's summary: CO2 always cuts with High Air, whose
-    /// pressure is not set electronically.
+    /// A library recipe's summary. CO2 takes the same gas valves as fiber.
     #[must_use]
     pub fn of_recipe(recipe: &Recipe) -> Self {
-        let mut summary = Self::of(&recipe.attributes, recipe.laser);
-        if recipe.laser == LaserMode::Co2 {
-            summary.gas = Some(openlaser_xml::recipe::CO2_GAS.to_string());
-            summary.pressure = None;
-        }
-        summary
+        Self::of(&recipe.attributes, recipe.laser)
     }
 }
 
 impl RecipeView {
     pub(crate) fn new(recipe: &Recipe) -> Self {
         let summary = RecipeSummary::of_recipe(recipe);
-        let gas = if recipe.laser == LaserMode::Co2 {
-            crate::recipes::GAS[3].to_owned()
-        } else {
-            recipe.gas.clone()
-        };
+        let gas = recipe.gas.clone();
         Self {
             id: recipe.id.clone(),
             name: recipe.name.clone(),

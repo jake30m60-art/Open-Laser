@@ -189,34 +189,42 @@ fn borrowed_recipe_overlay_matches_import_and_rejects_duplicate_defaults() {
 
 /// One process capture's recipe, as the compiler's golden tests build it.
 /// The CO2 bank of the same template: secondary PWM with contour control,
-/// high-air assist, the CO2 laser output, the duty as power, and the head still on.
+/// the fiber's gas valves, the CO2 laser output, the duty as power, and the head still on.
 #[test]
 fn co2_bank_binds_the_co2_hardware() {
     let s = bind(&backup(), LaserMode::Co2).unwrap();
     let h = s.hardware.as_ref().unwrap();
     assert!(h.secondary_pwm && h.co2_contour_control && h.gas_enabled);
-    assert_eq!(h.gas_ports, [None, None, None, Some(3), None, None]);
-    assert!(h.ratio_channels.iter().all(Option::is_none));
+    let fiber = bind(&backup(), LaserMode::Fiber).unwrap().hardware.unwrap();
+    assert_eq!(h.gas_ports, [None, Some(7), None, Some(3), None, Some(2)]);
+    assert_eq!(
+        (h.gas_ports, h.ratio_ports, h.ratio_channels),
+        (fiber.gas_ports, fiber.ratio_ports, fiber.ratio_channels)
+    );
     assert_eq!((h.gate, h.laser, h.peak_channel, h.analog_motion), (None, Some(9), None, None));
     assert!(h.z_enabled);
     assert_eq!((h.crash_height, h.crash_resume_value), (Some(35), 0));
-    assert_eq!((s.power, s.frequency, s.gas, s.pressure, s.peak_current), (5, 5000, 3, 0., 0.));
+    // The bank's own gas, as fiber reads it.
+    assert_eq!((s.power, s.frequency, s.gas, s.pressure, s.peak_current), (5, 5000, 5, 0.85, 0.));
     assert_eq!((s.cut_height, s.retract_height, s.z_up_speed), (0.5, 15., 100.));
 }
 
 #[test]
-fn co2_piercing_and_residue_use_high_air_without_pressure_outputs() {
-    let s = bind(&process_xml(&json!({"kind": 3, "residue": true})), LaserMode::Co2).unwrap();
-    assert_eq!((s.gas, s.pressure), (3, 0.));
-    assert!(!s.pierce.is_empty());
-    assert!(s.pierce.iter().all(|p| (p.gas, p.pressure) == (3, 0.)));
-    let residue = s.residue.unwrap();
-    assert_eq!((residue.gas, residue.pressure), (3, 0.));
+fn co2_cuts_pierces_and_cleans_with_the_fibers_gas_settings() {
+    let process = process_xml(&json!({"kind": 3, "residue": true}));
+    let co2 = bind(&process, LaserMode::Co2).unwrap();
+    let fiber = bind(&process, LaserMode::Fiber).unwrap();
+    assert_eq!((co2.gas, co2.pressure), (fiber.gas, fiber.pressure));
+    assert!(!co2.pierce.is_empty());
+    let gases = |s: &openlaser_compiler::settings::Settings| {
+        s.pierce.iter().map(|p| (p.gas, p.pressure)).collect::<Vec<_>>()
+    };
+    assert_eq!(gases(&co2), gases(&fiber));
+    let (a, b) = (co2.residue.unwrap(), fiber.residue.unwrap());
+    assert_eq!((a.gas, a.pressure), (b.gas, b.pressure));
     let dry = recipe::bind(&bundle(&backup()), request(LaserMode::Co2, true, false)).unwrap();
     assert!(dry.hardware.is_none());
     assert_eq!((dry.gas, dry.pressure), (0, 0.));
-    assert!(matches!(bind(&backup().replace("HighAir='3'", "HighAir='0'"), LaserMode::Co2),
-        Err(Error::Unsupported(message)) if message.contains("HighAir valve")));
 }
 
 /// A dry run keeps the motion settings and drops every process setting.

@@ -91,7 +91,7 @@ export function summaryLine(source: SummarySource, keys: readonly SummaryKey[] =
 export function summaryOf(values: Values, laser: LaserMode): SummarySource {
   const get = (key: string): string | null => values[key] ?? null;
   const [duty, other] = laser === 'co2' ? ['CutDuty', 'CutPower'] : ['CutPower', 'CutDuty'];
-  const gas = laser === 'co2' ? '3' : get('CutGasType');
+  const gas = get('CutGasType');
   const kind = get('OpenLaserNozzleType');
   return {
     laser,

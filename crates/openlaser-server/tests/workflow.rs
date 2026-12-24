@@ -755,3 +755,33 @@ async fn a_point_picked_in_the_drawing_lands_under_the_head() {
     drop(c);
     openlaser_server::shutdown(&shared).await.unwrap();
 }
+
+/// A job with several passes goes round each closed contour that many
+/// times without stopping, piercing once; the next job opened cuts once again.
+#[tokio::test]
+async fn several_passes_go_round_each_contour_and_pierce_once() {
+    let (_simulator, shared) = start("passes").await;
+    set_up(&shared).await;
+    let compiled = async |shared: &Shared| {
+        machine::compile(shared, false).await.unwrap();
+        shared.lock().await.document().draft.unwrap().compiled.clone().unwrap()
+    };
+    let once = compiled(&shared).await;
+    {
+        let mut c = shared.lock().await;
+        let mut features = c.draft.as_ref().unwrap().current.features.clone();
+        features.passes = Some(3);
+        c.set_features(features).unwrap();
+    }
+    let thrice = compiled(&shared).await;
+    assert_eq!(thrice.plan.len(), once.plan.len(), "the laser stays on between the rounds");
+    assert_eq!(thrice.pierces.len(), once.pierces.len(), "the later rounds do not pierce");
+    let cut = |c: &openlaser_server::document::Compiled| {
+        c.moves.iter().filter(|m| m.kind == PathKind::Cut).map(|m| m.points.len()).sum::<usize>()
+    };
+    assert!(cut(&thrice) > 2 * cut(&once), "the cut path runs round three times");
+    assert!(thrice.seconds > 1.5 * once.seconds);
+    let part = shared.lock().await.draft.as_ref().unwrap().current.parts[0].clone();
+    shared.lock().await.open_part(&part).unwrap();
+    assert_eq!(shared.lock().await.draft.as_ref().unwrap().current.features.passes, None);
+}

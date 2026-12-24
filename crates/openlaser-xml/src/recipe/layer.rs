@@ -33,9 +33,9 @@ pub(super) fn read(
     let pierce = if request.dry_run {
         Vec::new()
     } else {
-        super::pierce_stages(a, stages, layer.co2(), smooth_pierce, machine.interpolation_cycle_us)?
+        super::pierce_stages(a, stages, smooth_pierce, machine.interpolation_cycle_us)?
     };
-    let residue = super::residue(a, !request.dry_run && !smooth_pierce && kind != 0, !layer.co2())?;
+    let residue = super::residue(a, !request.dry_run && !smooth_pierce && kind != 0)?;
     require_head(hardware.as_ref(), &pierce, residue.as_ref())?;
     let pre_pierce = layer.pre_pierce(!pierce.is_empty())?;
     let mc = Group::read(bundle, "ManuParam", "MC")?;
@@ -47,6 +47,7 @@ pub(super) fn read(
         a.enabled("LeadLineParam_Enable")?;
     }
     Ok(Settings {
+        cut_passes: 1,
         mode: request.mode,
         layer: request.layer,
         dry_run: request.dry_run,
@@ -123,11 +124,6 @@ impl Layer<'_> {
             return Ok(None);
         }
         let mut hardware = super::hardware(self.bundle, self.request.mode)?;
-        if self.co2() && hardware.gas_ports[usize::from(super::CO2_GAS)].is_none() {
-            return Err(Error::Unsupported(
-                "CO2 air assist needs an assigned HighAir valve".into(),
-            ));
-        }
         if self.request.manual_focus {
             hardware.z_enabled = false;
             hardware.crash_height = None;
@@ -187,9 +183,6 @@ impl Layer<'_> {
     fn gas(&self) -> Result<(u8, f64)> {
         if self.request.dry_run {
             return Ok((0, 0.));
-        }
-        if self.co2() {
-            return Ok((super::CO2_GAS, 0.));
         }
         Ok((self.a.byte("CutGasType", 5)?, self.a.range("CutAirPressure", 0., 100.)?))
     }

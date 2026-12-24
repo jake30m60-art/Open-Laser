@@ -130,7 +130,7 @@ fn recipe(
         name,
         laser,
         thickness_mm,
-        gas: if laser == LaserMode::Co2 { GAS[3].into() } else { gas },
+        gas,
         layer: bank,
         note: attributes.get("Note").map(|note| note.trim().to_owned()).unwrap_or_default(),
         attributes,
@@ -205,6 +205,50 @@ fn clean(text: &str) -> String {
 /// vendor orders them.
 pub const GAS: [&str; 6] = ["Low Air", "Low O₂", "Low N₂", "High Air", "High O₂", "High N₂"];
 
+/// Marks a CO2 recipe already moved by [`co2_on_fiber_valve`].
+pub const CO2_VALVE_MARK: &str = "OpenLaserCo2Valve";
+
+/// CO2 once blew only High Air, so its recipes say High Air whatever the
+/// machine cuts with. CO2 now takes the fiber's gas valves: once, each CO2
+/// recipe still on High Air moves to the selection most fiber recipes cut
+/// with (oxygen aside), so it blows where the fiber does. Returns how many moved.
+pub fn co2_on_fiber_valve(library: &mut openlaser_library::Library) -> usize {
+    let mut counts = [0usize; 6];
+    for recipe in library.recipes().filter(|r| r.laser == LaserMode::Fiber) {
+        if let Some(g) =
+            recipe.attributes.get("CutGasType").and_then(|g| g.trim().parse::<usize>().ok())
+            && g < 6
+            && g != 1
+            && g != 4
+        {
+            counts[g] += 1;
+        }
+    }
+    let target =
+        (0..6).max_by_key(|&g| (counts[g], usize::from(g == 3))).filter(|&g| counts[g] > 0);
+    let pending: Vec<Id> = library
+        .recipes()
+        .filter(|r| r.laser == LaserMode::Co2 && !r.attributes.contains_key(CO2_VALVE_MARK))
+        .map(|r| r.id.clone())
+        .collect();
+    let mut moved = 0;
+    for id in pending {
+        let result = library.update_recipe(&id, |recipe| {
+            let on_high_air = recipe.attributes.get("CutGasType").is_none_or(|g| g.trim() == "3");
+            if let (true, Some(target)) = (on_high_air, target) {
+                recipe.attributes.insert("CutGasType".into(), target.to_string());
+                recipe.gas = GAS[target].into();
+                moved += 1;
+            }
+            recipe.attributes.insert(CO2_VALVE_MARK.into(), "1".into());
+        });
+        if let Err(error) = result {
+            tracing::warn!(%error, %id, "a CO2 recipe could not be moved onto the fiber's gas valve");
+        }
+    }
+    moved
+}
+
 /// The gas selection's name: `selector` 0 to 5.
 #[must_use]
 pub fn gas_name(selector: &str) -> String {
@@ -236,11 +280,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn co2_imports_use_high_air_and_preserve_original_attributes() {
+    fn co2_imports_keep_their_gas_as_fiber_does() {
         let source = br#"<ParameterRoot><PCO2LayerParam1><GP CutSpeed="50" CutGasType="5" /></PCO2LayerParam1></ParameterRoot>"#;
         let imported = from_file("Basswood-3MM_CO2 CUTTING.xml", source).unwrap();
-        assert_eq!(imported.gas, "High Air");
+        assert_eq!(imported.gas, "High N₂");
         assert_eq!(imported.attributes["CutGasType"], "5");
+    }
+
+    #[test]
+    fn co2_recipes_on_high_air_move_once_to_the_fibers_valve() {
+        let dir = std::env::temp_dir().join(format!("openlaser-co2-valve-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut library = openlaser_library::Library::open(&dir).unwrap();
+        let add = |library: &mut openlaser_library::Library, name: &str, laser, gas: &str| {
+            let attributes = Attributes::from([("CutGasType".to_owned(), gas.to_owned())]);
+            library
+                .add_recipe(recipe(
+                    name.into(),
+                    1.,
+                    gas_name(gas),
+                    laser,
+                    1,
+                    attributes,
+                    None,
+                    Vec::new(),
+                ))
+                .unwrap()
+                .id
+        };
+        for (name, gas) in
+            [("Air", "5"), ("N2", "5"), ("O2", "1"), ("O2 thick", "1"), ("O2 more", "1")]
+        {
+            add(&mut library, name, LaserMode::Fiber, gas);
+        }
+        let pump = add(&mut library, "Plywood", LaserMode::Co2, "3");
+        let chosen = add(&mut library, "Acrylic", LaserMode::Co2, "0");
+        assert_eq!(co2_on_fiber_valve(&mut library), 1, "oxygen is not what fiber blows with");
+        assert_eq!(library.recipe(&pump).unwrap().attributes["CutGasType"], "5");
+        assert_eq!(library.recipe(&pump).unwrap().gas, "High N₂");
+        assert_eq!(library.recipe(&chosen).unwrap().attributes["CutGasType"], "0");
+        // Chosen again after the move, High Air stays.
+        library
+            .update_recipe(&pump, |r| {
+                r.attributes.insert("CutGasType".into(), "3".into());
+            })
+            .unwrap();
+        assert_eq!(co2_on_fiber_valve(&mut library), 0);
+        assert_eq!(library.recipe(&pump).unwrap().attributes["CutGasType"], "3");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

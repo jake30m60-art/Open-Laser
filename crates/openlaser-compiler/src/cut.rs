@@ -132,6 +132,38 @@ impl Contour {
         self.segments.iter().map(|s| s.curve.length()).sum()
     }
 
+    /// A closed contour cut `passes` times without stopping: its lead-in,
+    /// the closed path that many times round, then its lead-out, so the
+    /// laser stays on and the head never lifts between the rounds. None
+    /// when the path between the leads does not close on itself (an open
+    /// line, or an overcut past the seam): those are cut pass by pass.
+    #[must_use]
+    pub fn looped(&self, passes: u8) -> Option<Self> {
+        let role = |s: &PreparedSegment<Segment>| s.process.lead;
+        let entry = self.segments.iter().take_while(|s| role(s) == Some(LeadRole::Entry)).count();
+        let exit =
+            self.segments.iter().rev().take_while(|s| role(s) == Some(LeadRole::Exit)).count();
+        let body = self.segments.get(entry..self.segments.len().checked_sub(exit)?)?;
+        if passes < 2 || body.is_empty() || body.iter().any(|s| role(s).is_some()) {
+            return None;
+        }
+        let (start, end) = (body[0].curve.point(0.), body[body.len() - 1].curve.point(1.));
+        if (start[0] - end[0]).hypot(start[1] - end[1]) > 1e-3 {
+            return None;
+        }
+        let mut segments = self.segments[..entry].to_vec();
+        for round in 0..passes {
+            segments.extend(body.iter().map(|s| {
+                let mut s = s.clone();
+                // A repierce belongs to the first round only.
+                s.process.repierce &= round == 0;
+                s
+            }));
+        }
+        segments.extend_from_slice(&self.segments[self.segments.len() - exit..]);
+        Some(Self { segments, overrides: self.overrides.clone() })
+    }
+
     /// The contour moved by `delta`: its geometry, with its processes and
     /// overrides as they are.
     #[must_use]
@@ -695,6 +727,7 @@ pub(crate) mod tests {
 
     pub(crate) fn settings() -> Settings {
         Settings {
+            cut_passes: 1,
             mode: LaserMode::Fiber,
             layer: 1,
             dry_run: false,

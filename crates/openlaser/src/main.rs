@@ -49,9 +49,16 @@ struct MachineFile {
     mode: Option<String>,
     /// Whether the CO2 height controller is bypassed, independently of optical focus.
     co2_manual_focus: Option<bool>,
+    /// What each gas valve really carries, by the controller's name:
+    /// `HighAir = "Membranpumpe"`. Shown instead of the controller's names.
+    gas_names: std::collections::BTreeMap<String, String>,
     /// The development UI directory. Ignored when the UI is embedded.
     ui: Option<PathBuf>,
 }
+
+/// The gas selections as machine.toml's `[gas_names]` names them, in the
+/// controller's order.
+const GAS_KEYS: [&str; 6] = ["LowAir", "LowO2", "LowN2", "HighAir", "HighO2", "HighN2"];
 
 fn read_machine_file(path: &Path, required: bool) -> Result<MachineFile, String> {
     match std::fs::read_to_string(path) {
@@ -114,6 +121,17 @@ async fn configure(arguments: &Arguments) -> Result<(Config, Option<Simulator>),
         Some("co2") => Some(LaserMode::Co2),
         Some(other) => return Err(format!("mode must be fiber or co2, not {other}")),
     };
+    let mut gas_names: [Option<String>; 6] = Default::default();
+    for (key, name) in &file.gas_names {
+        let index = GAS_KEYS
+            .iter()
+            .position(|k| k == key)
+            .ok_or_else(|| format!("gas_names: {key} is not one of {}", GAS_KEYS.join(", ")))?;
+        let name = name.trim();
+        if !name.is_empty() {
+            gas_names[index] = Some(name.to_owned());
+        }
+    }
     let config = Config {
         listen,
         data_dir: arguments
@@ -125,6 +143,7 @@ async fn configure(arguments: &Arguments) -> Result<(Config, Option<Simulator>),
         files: Files { backup: file.backup.as_ref().map(relative) },
         mode,
         co2_manual_focus: file.co2_manual_focus.unwrap_or(true),
+        gas_names,
         ui_dir: file.ui.as_ref().map_or_else(|| beside.join("ui/dist"), relative),
         network: (!arguments.simulate)
             .then(|| Arc::new(openlaser_network::os::Live) as Arc<dyn openlaser_network::os::Os>),
@@ -269,9 +288,16 @@ backup = "backup.xml"
 ui = "public"
 mode = "fiber"
 co2_manual_focus = false
+
+[gas_names]
+HighAir = "Membranpumpe"
+HighN2 = " Extern "
 "#,
         );
         let (config, simulator) = configure(&fixture.arguments).await.unwrap();
+        assert_eq!(config.gas_names[3].as_deref(), Some("Membranpumpe"));
+        assert_eq!(config.gas_names[5].as_deref(), Some("Extern"));
+        assert!(config.gas_names[0].is_none());
         assert!(simulator.is_none() && config.network.is_some());
         assert_eq!(config.machine.endpoint, "192.0.2.7:1502".parse().unwrap());
         assert_eq!(config.machine.host, Ipv4Addr::new(192, 0, 2, 8));

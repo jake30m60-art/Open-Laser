@@ -25,6 +25,7 @@
   import { ui } from '../../stores/ui.svelte';
   import { osk } from '../../lib/osk.svelte';
   import { ago, explain, laserLabel, plural } from '../../lib/format';
+  import { gasLabel } from '../../lib/gas-names';
   import { pictureOf, materialKey } from '../../lib/materials';
   import { available, field, num, numeric, refused, toggled, type Editor, type Values } from '../../lib/recipe';
   import type { RecipeView } from '../../api';
@@ -71,7 +72,7 @@
   const pending = $derived(Object.keys(edits).length + ((film?.id ?? null) === (recipe.film ?? null) ? 0 : 1));
   const a = $derived(available(doc.files.capabilities, recipe.laser));
   /** The summary as the recipe stands with its staged edits. */
-  const summary = $derived.by(() => { const s = summaryOf(values, recipe.laser); return 'CutGasType' in edits ? s : { ...s, gas: recipe.gas }; });
+  const summary = $derived.by(() => { const s = summaryOf(values, recipe.laser); return 'CutGasType' in edits ? s : { ...s, gas: gasLabel(recipe.gas) }; });
 
   /** Opens the control for a key: a flip, the keyboard, or the keypad with the field's limits. */
   function tap(key: string, override?: { value: string; commit: (value: string) => void }): void {

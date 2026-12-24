@@ -8,6 +8,7 @@
   import MaterialSummary from '../../components/MaterialSummary.svelte';
   import { ui } from '../../stores/ui.svelte';
   import { explain, laserLabel, plural } from '../../lib/format';
+  import { gasLabel } from '../../lib/gas-names';
   import { materialLabel, pictureOf, materialsOf, materialKey, type Material } from '../../lib/materials';
   import { isEngraving } from '../../lib/engraving';
   import { droppedFiles, picked, type Picked } from '../../lib/recipe-import';
@@ -100,7 +101,7 @@
     </button>
     {#if opened === m.key}
       {#each gasesOf(m) as gas (gas)}
-        <span class="gas">{tr(gas)}</span>
+        <span class="gas">{gasLabel(gas)}</span>
         {#each m.recipes.filter((r) => r.gas === gas) as r (r.id)}
           <button
             class="rec" class:on={r.id === selected?.id} aria-pressed={r.id === selected?.id} onclick={() => onselect(r)}

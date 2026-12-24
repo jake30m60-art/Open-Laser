@@ -29,7 +29,7 @@ describe('the material summary', () => {
   });
 
   it('marks what the recipe does not say and leaves it off the line', () => {
-    const source = summaryOf({ CutSpeed: '10', CutDuty: '40', EnableSmoothPierce: '1' }, 'co2');
+    const source = summaryOf({ CutSpeed: '10', CutDuty: '40', CutGasType: '3', EnableSmoothPierce: '1' }, 'co2');
     const items = summaryItems(source);
     expect(items.find((i) => i.key === 'power')).toMatchObject({ value: '—', set: false });
     expect(items.find((i) => i.key === 'gas')).toMatchObject({ value: 'High Air', set: true });

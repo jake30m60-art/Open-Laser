@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { gasLabel } from '../../lib/gas-names';
   import { materialLabel } from '../../lib/materials';
   import { t as tl } from '../../i18n/index';
   import { t } from '../../i18n/index';
@@ -170,7 +171,7 @@
       <div class="fields"><Field {ed} key="ContourShiftXDist" /><Field {ed} key="ContourShiftYDist" /></div>
     {/if}
     {#if which !== 'review' && which !== 'inspector'}
-      <p class="muted">{t('Gas selections: {0}. Save to keep edits.', GAS.filter((_, i) => ed.a.gases.includes(i)).map((g) => t(g)).join(', ') || t('none wired'))}</p>
+      <p class="muted">{t('Gas selections: {0}. Save to keep edits.', GAS.filter((_, i) => ed.a.gases.includes(i)).map((g) => gasLabel(g)).join(', ') || t('none wired'))}</p>
     {/if}
   </div>
 </Modal>

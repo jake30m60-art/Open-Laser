@@ -127,6 +127,8 @@ pub struct Run {
     watch: FifoWatch,
     /// How fast the head was seen to move while the program ran.
     speed: SpeedWatch,
+    /// Output and head-command changes while the program ran.
+    trace: OutputTrace,
 }
 
 /// The head's speed as the feedback shows it, between polls: what the
@@ -165,6 +167,52 @@ impl SpeedWatch {
         common.sort_by_key(|c| std::cmp::Reverse(c.1));
         common.truncate(6);
         tracing::info!(fastest, ?common, "head speed seen during the program (mm/s, polls)");
+    }
+}
+
+/// Every change of the outputs or the head's command while a program
+/// runs, with the item, the time and the head height: what the machine
+/// did at each pierce stage, against what the program asked for.
+#[derive(Debug, Default)]
+struct OutputTrace {
+    last: Option<(u16, u32, u32)>,
+    lines: u32,
+}
+
+impl OutputTrace {
+    /// Lines logged at most per run, so long jobs do not flood the log.
+    const LIMIT: u32 = 4000;
+
+    fn observe(&mut self, snapshot: &Snapshot, since: Option<Instant>) {
+        let state = (
+            snapshot.status.outputs(),
+            snapshot.status.extended_outputs(),
+            snapshot.head.command(),
+        );
+        if self.last == Some(state) {
+            return;
+        }
+        self.last = Some(state);
+        self.lines += 1;
+        if self.lines > Self::LIMIT {
+            return;
+        }
+        let ms =
+            since.map_or(0, |since| snapshot.taken.saturating_duration_since(since).as_millis());
+        let item = records::Checkpoint::from_status(&snapshot.status).item;
+        let [x, y, z] = snapshot.position_mm().unwrap_or([f64::NAN; 3]);
+        tracing::info!(
+            ms,
+            item,
+            outputs = format!("{:#06x}", state.0),
+            extended = format!("{:#x}", state.1),
+            head_command = state.2,
+            head_height_mm = f64::from(snapshot.head.height()) / 1000.,
+            x = format!("{x:.1}"),
+            y = format!("{y:.1}"),
+            z = format!("{z:.2}"),
+            "run trace"
+        );
     }
 }
 
@@ -257,6 +305,7 @@ impl Run {
             raise: None,
             watch: FifoWatch::default(),
             speed: SpeedWatch::default(),
+            trace: OutputTrace::default(),
         })
     }
 
@@ -540,6 +589,9 @@ impl Operation for Run {
             && let Ok(position) = snapshot.position_mm()
         {
             self.speed.observe([position[0], position[1]], now);
+        }
+        if matches!(self.phase, Phase::Uploading | Phase::Finishing) {
+            self.trace.observe(snapshot, self.started);
         }
         match self.phase {
             Phase::Start => self.start(snapshot, blocked, now),

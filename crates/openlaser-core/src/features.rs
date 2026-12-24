@@ -61,6 +61,12 @@ pub struct Features {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "typescript", ts(as = "Option<Vec<ContourMachining>>", optional))]
     pub contour_machining: Vec<ContourMachining>,
+    /// How many times every contour is cut, 1 to 10: the later passes run
+    /// in the kerf without piercing. Chosen per job and not carried over to
+    /// the next; left out of the file when it cuts once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub passes: Option<u8>,
     /// Work only these placed contours; None works every active contour.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
@@ -275,6 +281,7 @@ impl Features {
         let mut features = self.renumbered_locations(|_| None);
         features.common = None;
         features.only_contours = None;
+        features.passes = None;
         if matches!(features.start.position, StartPosition::Manual(_)) {
             features.start.position = StartPosition::default();
         }
@@ -1004,6 +1011,7 @@ mod tests {
                 machining: Machining::default(),
             }],
             only_contours: Some(vec![2]),
+            passes: Some(3),
             rasters: Vec::new(),
             layers: vec![Layer {
                 name: "Etch".into(),
@@ -1074,5 +1082,6 @@ mod tests {
         assert!(features.reusable().fill_regions.is_empty());
         assert_eq!(renumbered.only_contours, Some(vec![0, 1]));
         assert!(features.reusable().only_contours.is_none());
+        assert!(Features { passes: Some(3), ..features.clone() }.reusable().passes.is_none());
     }
 }

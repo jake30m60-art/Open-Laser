@@ -6,6 +6,7 @@ use crate::document::Gate;
 use crate::{Error, Result};
 use openlaser_controller::State;
 use openlaser_controller::session::Quality;
+use openlaser_core::LaserMode;
 use serde::Serialize;
 
 /// How far the W table may sit from where it was during calibration before
@@ -122,8 +123,10 @@ impl Coordinator {
 
     /// Start needs the head calibrated for this material at this W table
     /// position, when the machine has a height-sensing head. Framing does not.
+    /// CO2 with manual focus cuts at a fixed height and is not calibrated.
     pub(crate) fn calibration_gate(&self, state: &State) -> Gate {
-        if !self.bound.as_ref().is_some_and(|b| b.head_enabled) {
+        let Some(bound) = self.bound.as_ref() else { return Gate::open() };
+        if !bound.head_enabled || (bound.mode == LaserMode::Co2 && self.config.co2_manual_focus) {
             return Gate::open();
         }
         let view = self.calibration_view(state);

@@ -24,6 +24,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         files: Files { backup: Some(path(2)?) },
         mode: Some(LaserMode::Co2),
         co2_manual_focus: true,
+        gas_names: Default::default(),
         ui_dir: path(3)?,
         network: None,
     })?;

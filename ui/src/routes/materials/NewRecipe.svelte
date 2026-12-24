@@ -14,6 +14,7 @@
   import { osk } from '../../lib/osk.svelte';
   import { explain, plural } from '../../lib/format';
   import { gasName } from '../../lib/recipe';
+  import { gasLabel } from '../../lib/gas-names';
   import { summaryLine } from '../../lib/summary';
   import { CARDS, materialLabel, cardUrl, type MaterialCard } from '../../lib/materials';
   import type { LaserMode, Values } from '../../api';
@@ -72,7 +73,7 @@
       .sort((a, b) => a.thickness_mm - b.thickness_mm);
     const list: Source[] = own.map((r) => ({
       values: { recipe: r.id },
-      label: `${materialLabel(r.name)} · ${mm(r.thickness_mm)} · ${t(r.gas)}`,
+      label: `${materialLabel(r.name)} · ${mm(r.thickness_mm)} · ${gasLabel(r.gas)}`,
       meta: summaryLine(r),
       gas: r.attributes['CutGasType'] ?? null,
     }));

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { gasLabel } from '../lib/gas-names';
   import { t } from '../i18n/index';
 
   import { diagnosticText } from '../lib/units.svelte';
@@ -154,7 +155,7 @@
       </div>
     {/each}
     {#if preflight?.confirm_gas}
-      <div class="preflight-check" class:checked={gasReady}><label><input type="checkbox" bind:checked={gasReady} disabled={submitting || busy || loading}><span>{t("Gas supply is ready")}<small>{preflight.gases.join(' · ')}</small></span></label></div>
+      <div class="preflight-check" class:checked={gasReady}><label><input type="checkbox" bind:checked={gasReady} disabled={submitting || busy || loading}><span>{t("Gas supply is ready")}<small>{preflight.gases.map(gasLabel).join(' · ')}</small></span></label></div>
     {/if}
   </div>
   {#if error}<p class="warn-text" role="alert">{error}</p>{:else if !readiness.ok && !submitting && readiness.reason !== 'a manual output is active'}<p class="muted">{diagnosticText(readiness.reason ?? '')}</p>{/if}

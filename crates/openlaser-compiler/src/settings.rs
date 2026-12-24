@@ -249,6 +249,9 @@ pub struct Settings {
     pub layer: u8,
     /// A dry run moves without firing and skips every process step.
     pub dry_run: bool,
+    /// How many times each contour is cut, at least once: the later passes
+    /// follow the first in its kerf and do not pierce.
+    pub cut_passes: u8,
     /// Encoder counts per millimetre on each axis.
     pub counts_per_mm: [f64; 2],
     /// Cutting acceleration.

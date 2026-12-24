@@ -5,7 +5,7 @@
   // keypad, a flag that flips, or the gas selections as chips. A pressure
   // whose gas has no proportional output is set at the regulator, and a
   // gas selection the machine has no valve for is shown as unwired.
-  import { GAS, bare, field, isOn, pairedGas, type Editor } from '../../lib/recipe';
+  import { bare, field, gasName, isOn, pairedGas, type Editor } from '../../lib/recipe';
 
   let { ed, key, label, big = false, row = false, plain = false, note, value, oncommit }: {
     ed: Editor;
@@ -37,9 +37,9 @@
 
 {#snippet chips()}
   {#if ed.a.fixedGas !== null}
-    <div class="box static"><b>{t(GAS[ed.a.fixedGas])}</b>{#if !wired(ed.a.fixedGas)}<span class="unit">{t("valve not assigned")}</span>{/if}</div>
+    <div class="box static"><b>{gasName(ed.a.fixedGas)}</b>{#if !wired(ed.a.fixedGas)}<span class="unit">{t("valve not assigned")}</span>{/if}</div>
   {:else}
-  <div class="chips">{#each choices as s (s)}<button class="chip" class:on={v === String(s)} class:warn={!wired(s)} onclick={() => ed.set(key, String(s))}>{wired(s) ? t(GAS[s] ?? t("Selection {0}", s)) : t("Unwired {0}", s)}</button>{/each}</div>
+  <div class="chips">{#each choices as s (s)}<button class="chip" class:on={v === String(s)} class:warn={!wired(s)} onclick={() => ed.set(key, String(s))}>{wired(s) ? gasName(s) : t("Unwired {0}", s)}</button>{/each}</div>
   {/if}
 {/snippet}
 

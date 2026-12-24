@@ -1805,6 +1805,9 @@ pub fn outline(drawing: &Drawing, arc_steps: usize) -> Vec<Vec<[f64; 2]>> {
 
 // Compilation -----------------------------------------------------------------
 
+/// The most passes a job cuts each contour with.
+pub const MAX_CUT_PASSES: u8 = 10;
+
 /// How a recipe binds.
 #[derive(Clone, Copy, Debug)]
 pub struct Binder {
@@ -1818,6 +1821,8 @@ pub struct Binder {
     pub film: bool,
     /// The controller's scale.
     pub scale: i32,
+    /// How many times each contour is cut, the job's choice.
+    pub cut_passes: u8,
 }
 
 /// The recipe bound into settings: the machine files with the recipe's
@@ -1837,6 +1842,7 @@ pub fn settings(bundle: &Bundle, recipe: &Recipe, binder: Binder) -> Result<Sett
     };
     let mut settings = openlaser_xml::recipe::bind_overlay(bundle, request, &recipe.attributes)?;
     settings.bind_speed_cap(binder.scale)?;
+    settings.cut_passes = binder.cut_passes.clamp(1, MAX_CUT_PASSES);
     (settings.acceleration, settings.acceleration_time) =
         engraving_motion(recipe, settings.acceleration, settings.acceleration_time);
     if is_engraving(recipe) {
@@ -2680,6 +2686,7 @@ mod tests {
             film: false,
             scale: 1000,
             timeouts: Timeouts::default(),
+            cut_passes: 1,
         };
         for mode in [None, Some("fixed"), Some("follow")] {
             if let Some(mode) = mode {
@@ -2715,6 +2722,7 @@ mod tests {
             film: false,
             scale: 1000,
             timeouts: Timeouts::default(),
+            cut_passes: 1,
         };
         let cutting = settings(&bundle, &cut, binder).unwrap();
         let filming = settings(&bundle, &film, Binder { film: true, ..binder }).unwrap();

@@ -34,6 +34,7 @@ pub fn config(name: &str, machine: openlaser_controller::Config) -> Config {
         files: Files { backup: Some(fixture("xml/harness-backup.xml")) },
         mode: Some(LaserMode::Fiber),
         co2_manual_focus: true,
+        gas_names: Default::default(),
         ui_dir: PathBuf::from("ui/dist"),
         network: None,
     }

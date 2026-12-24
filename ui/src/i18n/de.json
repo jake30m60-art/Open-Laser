@@ -4224,5 +4224,10 @@
   "A web is narrower than set: the hooks come too near other cuts.": "Ein Steg ist schmaler als eingestellt: die Haken kommen anderen Schnitten zu nahe.",
   "Apply bend reliefs": "Biegeschlitze übernehmen",
   "Remove last line": "Letzte Linie entfernen",
-  "Tap more lines on the same part to add them.": "Weitere Linien am selben Teil antippen, um sie dazuzunehmen."
+  "Tap more lines on the same part to add them.": "Weitere Linien am selben Teil antippen, um sie dazuzunehmen.",
+  "Cutting passes": "Durchgänge",
+  "Each contour {0}×, pierced once": "Jede Kontur {0}×, nur einmal eingestochen",
+  "Each contour once": "Jede Kontur einmal",
+  "Fewer passes": "Weniger Durchgänge",
+  "More passes": "Mehr Durchgänge"
 }

@@ -10,7 +10,7 @@ use openlaser_compiler::motion::Analog;
 use openlaser_compiler::settings::{GasCalibration, Hardware};
 use openlaser_core::LaserMode;
 
-/// The gas hardware. CO2 uses only the high-air valve, without proportional outputs.
+/// The gas hardware, the same valves and pressure outputs for fiber and CO2.
 #[derive(Default)]
 struct Gas {
     ports: [Option<u8>; 6],
@@ -22,15 +22,9 @@ struct Gas {
 }
 
 impl Gas {
-    fn read(bundle: &Bundle, mode: LaserMode) -> Result<Self> {
+    fn read(bundle: &Bundle) -> Result<Self> {
         let settings = Group::read(bundle, "GasParam", "MGP")?;
-        let mut gas = if mode == LaserMode::Co2 {
-            let mut gas = Self::default();
-            gas.ports[usize::from(super::CO2_GAS)] = settings.port("HighAir", 26)?;
-            gas
-        } else {
-            gas_hardware(bundle, settings)?
-        };
+        let mut gas = gas_hardware(bundle, settings)?;
         let gc = Group::read(bundle, "ManuParam", "GC")?;
         gas.delays = [
             gc.uint("GasDelay", 600_000)?,
@@ -160,7 +154,7 @@ fn crash_height(mp: Group<'_>, enabled: bool) -> Result<Option<u32>> {
 
 pub(super) fn read(bundle: &Bundle, mode: LaserMode) -> Result<Hardware> {
     let mp = Group::read(bundle, "ManuParam", "MP")?;
-    let gas = Gas::read(bundle, mode)?;
+    let gas = Gas::read(bundle)?;
     let laser = LaserConfig::read(bundle, mode)?;
     if !matches!(mp.text("CO2PWMOutputSync").unwrap_or("1"), "0" | "1") {
         return Err(mp.invalid("CO2PWMOutputSync", "must be 0 or 1"));

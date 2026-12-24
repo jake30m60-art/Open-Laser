@@ -20,6 +20,7 @@
   import { ui } from '../stores/ui.svelte';
   import { osk } from '../lib/osk.svelte';
   import { explain, laserLabel } from '../lib/format';
+  import { gasLabel } from '../lib/gas-names';
   import { isEngraving } from '../lib/engraving';
 
   /** As the server lays the test out: speeds per row, lines per block, blocks per speed. */
@@ -309,7 +310,7 @@
             <span>{tr("Recipe for power and frequency")}</span>
             <select bind:value={recipeId} disabled={busy || !recipes.length}>
               {#if !recipes.length}<option value={null}>{tl("No engraving recipe yet")}</option>{/if}
-              {#each recipes as r (r.id)}<option value={r.id}>{materialLabel(r.name)} · {tr(r.gas)}</option>{/each}
+              {#each recipes as r (r.id)}<option value={r.id}>{materialLabel(r.name)} · {gasLabel(r.gas)}</option>{/each}
             </select>
             {#if !recipe}<small>{tl("Create an engraving recipe for this laser in the material library first.")}</small><button class="btn btn-ghost" onclick={() => ui.tab = 'materials'}>{tl("To the material library")}</button>{/if}
           </label>

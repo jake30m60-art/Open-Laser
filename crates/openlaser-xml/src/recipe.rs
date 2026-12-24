@@ -194,22 +194,21 @@ fn machining_kind(a: Group<'_>) -> Result<(u8, u8)> {
 fn pierce_stages(
     a: Group<'_>,
     stages: u8,
-    co2: bool,
     smooth: bool,
     cycle_us: u32,
 ) -> Result<Vec<PierceStage>> {
     if smooth {
-        return Ok(vec![smooth_stage(a, co2)?]);
+        return Ok(vec![smooth_stage(a)?]);
     }
-    (0..stages).rev().map(|i| pierce_stage(a, i, co2, cycle_us)).collect()
+    (0..stages).rev().map(|i| pierce_stage(a, i, cycle_us)).collect()
 }
 
 /// Ordinary stage `i`, with its bolt-drill bank when that is switched on.
-fn pierce_stage(a: Group<'_>, i: u8, co2: bool, cycle_us: u32) -> Result<PierceStage> {
+fn pierce_stage(a: Group<'_>, i: u8, cycle_us: u32) -> Result<PierceStage> {
     let key = |s: &str| format!("{s}{i}");
     let bolt = bolt_drill(a, i, cycle_us)?;
     let duration_ms = gradual_duration(a, i)?;
-    let (gas, pressure) = gas_settings(a, !co2, &key("DrillGasType"), &key("DrillGasPressure"))?;
+    let (gas, pressure) = gas_settings(a, &key("DrillGasType"), &key("DrillGasPressure"))?;
     Ok(PierceStage {
         index: i,
         height: a.range(&key("DrillHeight"), 0., 1000.)?,
@@ -227,13 +226,12 @@ fn pierce_stage(a: Group<'_>, i: u8, co2: bool, cycle_us: u32) -> Result<PierceS
     })
 }
 
-/// CO2 air assist uses the high-air valve, with pressure set at the regulator.
+/// The gas a CO2 recipe gets when nothing chose another: High Air, the
+/// only one Mlaser's CO2 process uses. OpenLaser's CO2 takes the same gas
+/// valves and pressures as fiber.
 pub const CO2_GAS: u8 = 3;
 
-fn gas_settings(a: Group<'_>, fiber: bool, selector: &str, pressure: &str) -> Result<(u8, f64)> {
-    if !fiber {
-        return Ok((CO2_GAS, 0.));
-    }
+fn gas_settings(a: Group<'_>, selector: &str, pressure: &str) -> Result<(u8, f64)> {
     Ok((a.byte(selector, 5)?, a.range(pressure, 0., 100.)?))
 }
 
@@ -254,8 +252,8 @@ fn bolt_drill(a: Group<'_>, i: u8, cycle_us: u32) -> Result<Option<(u8, u16)>> {
 
 /// The smooth-pierce stage, MainApp `0x0045_DD00`'s early return: it hands
 /// straight into cutting, so its stored time is never consumed.
-fn smooth_stage(a: Group<'_>, co2: bool) -> Result<PierceStage> {
-    let (gas, pressure) = gas_settings(a, !co2, "CutGasType", "CutAirPressure")?;
+fn smooth_stage(a: Group<'_>) -> Result<PierceStage> {
+    let (gas, pressure) = gas_settings(a, "CutGasType", "CutAirPressure")?;
     Ok(PierceStage {
         index: 14,
         height: a.range("SmoothPierceDrillHeight", 0., 1000.)?,
@@ -336,12 +334,12 @@ fn gradual_duration(a: Group<'_>, stage: u8) -> Result<u32> {
 }
 
 /// The residue-cleaning bank, when the pass is active and enabled.
-fn residue(a: Group<'_>, active: bool, gas_enabled: bool) -> Result<Option<Residue>> {
+fn residue(a: Group<'_>, active: bool) -> Result<Option<Residue>> {
     if !active || !a.enabled("CleanResidue_Enable")? {
         return Ok(None);
     }
     let key = |s: &str| format!("CleanResidue_{s}");
-    let (gas, pressure) = gas_settings(a, gas_enabled, &key("GasType"), &key("GasP"))?;
+    let (gas, pressure) = gas_settings(a, &key("GasType"), &key("GasP"))?;
     Ok(Some(Residue {
         height: a.range(&key("WorkH"), 0., 1000.)?,
         speed: a.range(&key("WorkV"), 0.01, 100_000.)?,

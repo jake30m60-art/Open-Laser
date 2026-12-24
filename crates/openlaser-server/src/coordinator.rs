@@ -57,6 +57,10 @@ pub struct Config {
     /// Bypass the CO2 height controller and its crash protection. This is
     /// independent of manually setting optical focus; fiber Z remains enabled.
     pub co2_manual_focus: bool,
+    /// What this machine blows through each gas selection (low air, oxygen,
+    /// nitrogen, then high), when machine.toml names it; shown instead of
+    /// the controller's names.
+    pub gas_names: [Option<String>; 6],
     /// Where development builds read the UI; embedded builds ignore this path.
     pub ui_dir: PathBuf,
     /// The computer's network, for the connect workflow; none when the
@@ -273,7 +277,11 @@ impl Coordinator {
         reason = "one constructor keeps the coordinator's owned state and startup tasks together"
     )]
     pub fn start(config: Config) -> std::result::Result<Shared, String> {
-        let library = Library::open(&config.data_dir).map_err(|e| e.to_string())?;
+        let mut library = Library::open(&config.data_dir).map_err(|e| e.to_string())?;
+        let moved = crate::recipes::co2_on_fiber_valve(&mut library);
+        if moved > 0 {
+            tracing::info!(moved, "CO2 recipes moved onto the gas valve fiber cuts with");
+        }
         for skipped in library.skipped() {
             tracing::warn!(file = %skipped.file, reason = %skipped.reason, "library file left out");
         }
@@ -890,7 +898,12 @@ impl Coordinator {
             capabilities: [LaserMode::Fiber, LaserMode::Co2]
                 .into_iter()
                 .filter_map(|mode| {
-                    bindings::capabilities(&loaded.bundle, mode, mode == LaserMode::Co2 && manual)
+                    bindings::capabilities(
+                        &loaded.bundle,
+                        mode,
+                        mode == LaserMode::Co2 && manual,
+                        &self.config.gas_names,
+                    )
                 })
                 .collect(),
             extent: vendor::extent(&loaded.bundle).ok(),
@@ -1176,9 +1189,7 @@ impl Coordinator {
                 copy
             }
         };
-        if let Some(gas) =
-            if new.laser == LaserMode::Co2 { Some(openlaser_xml::recipe::CO2_GAS) } else { new.gas }
-        {
+        if let Some(gas) = new.gas {
             if gas > crate::gas::MAX_GAS_SELECTOR {
                 return Err(Error::Request("the gas selection is 0 to 5".into()));
             }
@@ -2062,8 +2073,14 @@ impl Coordinator {
                 .map_err(Error::from)
         })?;
         let manual_focus = recipe.laser == LaserMode::Co2 && self.config.co2_manual_focus;
-        let binder =
-            Binder { dry_run, manual_focus, film: false, scale, timeouts: self.soft.timeouts };
+        let binder = Binder {
+            dry_run,
+            manual_focus,
+            film: false,
+            scale,
+            timeouts: self.soft.timeouts,
+            cut_passes: draft.current.features.passes.unwrap_or(1),
+        };
         let settings = draft::settings(bundle, recipe, binder)?;
         if let Some(profile) = &draft.current.correction {
             let bed = crate::correction::bed(self)?;

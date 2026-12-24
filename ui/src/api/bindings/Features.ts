@@ -85,6 +85,12 @@ fill_regions?: Array<FillRegion>,
  */
 contour_machining?: Array<ContourMachining>,
 /**
+ * How many times every contour is cut, 1 to 10: the later passes run
+ * in the kerf without piercing. Chosen per job and not carried over to
+ * the next; left out of the file when it cuts once.
+ */
+passes?: number,
+/**
  * Work only these placed contours; None works every active contour.
  */
 only_contours?: Array<number>, };

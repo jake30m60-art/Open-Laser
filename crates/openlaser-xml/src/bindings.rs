@@ -1089,7 +1089,8 @@ mod tests {
         assert_eq!(up.lease_ms, 300);
     }
 
-    /// CO2 bindings skip the fiber warnings for the CO2 ones, and a machine
+    /// CO2 bindings skip the fiber warnings for the CO2 ones, use the same
+    /// gas valves as fiber, and a machine
     /// with a persistent CO2 enable output or an unsupported control type is
     /// refused before anything is sent.
     #[test]
@@ -1097,7 +1098,12 @@ mod tests {
         let b = bind(&backup(), LaserMode::Co2, 1000).unwrap();
         assert_eq!(b.rules.iter().map(|r| r.id).collect::<Vec<_>>(), [1000, 151]);
         assert!(b.outputs.pointer().is_err());
-        assert!(b.outputs.gas(1, 5.).is_err(), "CO2 uses only the High Air valve");
+        let fiber = bind(&backup(), LaserMode::Fiber, 1000).unwrap();
+        assert_eq!(
+            b.outputs.gas(1, 5.).unwrap(),
+            fiber.outputs.gas(1, 5.).unwrap(),
+            "CO2 takes the fiber's gas valves and pressures"
+        );
         let air = b.outputs.gas(3, 0.).unwrap();
         assert_eq!(air.on, vec![Step::Write(requests::digital_output(3, true).unwrap())]);
         assert_eq!(words(&air.off), [vec![9999, 2, 4, 0]]);

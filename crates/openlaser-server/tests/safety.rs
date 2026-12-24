@@ -773,7 +773,7 @@ async fn gas_tests_resolve_from_the_compiled_job_and_legacy_preferences_migrate(
 }
 
 #[tokio::test]
-async fn co2_preflight_tests_high_air_and_closes_the_valve() {
+async fn co2_preflight_tests_its_chosen_gas_and_closes_the_valve() {
     let (simulator, shared) = start("co2-high-air").await;
     setup(&shared).await;
     {
@@ -784,7 +784,7 @@ async fn co2_preflight_tests_high_air_and_closes_the_valve() {
                 laser: LaserMode::Co2,
                 thickness_mm: 3.,
                 values: Values::Bank(1),
-                gas: None,
+                gas: Some(3),
             })
             .unwrap();
         assert_eq!(recipe.gas, "High Air");
@@ -801,7 +801,8 @@ async fn co2_preflight_tests_high_air_and_closes_the_valve() {
     let step = review.steps.iter().position(Check::checks_gas).unwrap();
     assert!(matches!(
         review.steps[step].action,
-        Some(CheckAction::GasTest { selector: 3, pressure: 0., .. })
+        // High Air has no pressure output: the recipe's value moves nothing.
+        Some(CheckAction::GasTest { selector: 3, .. })
     ));
     let control = simulator.control();
     control.time_scale(1.);
@@ -812,6 +813,10 @@ async fn co2_preflight_tests_high_air_and_closes_the_valve() {
     until(&shared, 5, |d| d.machine.operation.is_none() && control.view().outputs == 0).await;
     assert!(control.view().pwm.iter().all(|p| p[1] == 0));
     assert_eq!(preflight::review(&shared, PreflightIntent::Run).await.unwrap().token, review.token);
+    // CO2 with manual focus cuts at a fixed height: Start never waits for a Z calibration.
+    let document = shared.lock().await.document();
+    assert!(document.machine.session.calibration.is_none());
+    assert_ne!(document.readiness.run.reason.as_deref(), Some("calibrate Z first"));
     common::run(&shared).await.unwrap();
     until(&shared, 10, |_| control.view().pwm[1][1] > 0).await;
     assert_ne!(control.view().outputs & (1 << 2), 0, "High Air stays on during the CO2 cut");

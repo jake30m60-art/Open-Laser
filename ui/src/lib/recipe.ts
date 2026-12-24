@@ -10,6 +10,7 @@ import type { CapabilitiesView, LaserMode } from '../api';
 import policy from '../api/bindings/recipe-policy.json';
 import { displayNumber, unitLabel } from './units.svelte';
 import { plural } from './format';
+import { gasName } from './gas-names';
 
 /** The recipe under edit, as the pages and sheets take it. */
 export interface Editor {
@@ -42,10 +43,7 @@ export interface Field {
   explain?: string;
 }
 
-/** The controller's six gas selections, as the machine files number them. */
-export const GAS = ['Low Air', 'Low O₂', 'Low N₂', 'High Air', 'High O₂', 'High N₂'];
-/** A gas selector's name, or its number when the card has more. */
-export const gasName = (selector: number | string): string => t(GAS[Number(selector)] ?? 'Selection {0}', selector);
+export { GAS, gasName } from './gas-names';
 /** The `ManuType` for each piercing stage count under a following head. */
 export const LEVELS = [0, 2, 3, 4, 6, 7];
 /** The piercing stages each `ManuType` runs. */
@@ -291,7 +289,7 @@ export function cutStartEdits(v: Values, change: { enabled?: boolean; length?: s
 
 /** What the recipe editor may offer, Machine backup. */
 export interface Available {
-  /** A wired assist-gas valve. CO2 always uses High Air. */
+  /** A wired assist-gas valve. CO2 takes the same valves as fiber. */
   gas: boolean;
   /** Whether a selection sets its pressure electronically. */
   pressure: (selector: number) => boolean;
@@ -309,14 +307,13 @@ export interface Available {
 /** Availability for `laser`; without machine files everything is offered. */
 export function available(caps: CapabilitiesView[] | undefined, laser: LaserMode): Available {
   const c = caps?.find((x) => x.laser === laser) ?? null;
-  const fiber = laser === 'fiber';
   return {
-    gas: c ? c.gases.some((g) => g.valve && (fiber || g.selector === 3)) : true,
-    pressure: (selector) => fiber && (c ? (c.gases.find((g) => g.selector === selector)?.pressure ?? false) : true),
+    gas: c ? c.gases.some((g) => g.valve) : true,
+    pressure: (selector) => (c ? (c.gases.find((g) => g.selector === selector)?.pressure ?? false) : true),
     peak: c ? c.peak_output : true,
     height: c ? c.height_control : true,
-    gases: c ? c.gases.filter((g) => g.valve && (fiber || g.selector === 3)).map((g) => g.selector) : fiber ? [0, 1, 2, 3, 4, 5] : [3],
-    fixedGas: fiber ? null : 3,
+    gases: c ? c.gases.filter((g) => g.valve).map((g) => g.selector) : [0, 1, 2, 3, 4, 5],
+    fixedGas: null,
     caps: c,
   };
 }
