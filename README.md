@@ -13,7 +13,7 @@
     <img src="assets/readme/video-poster.jpg" alt="Watch the OpenLaser product video" width="720">
   </a>
   <br>
-  <sub>▶ Watch the product video (91 seconds, with sound) ·
+  <sub>▶ Watch the product video (93 seconds, with sound) ·
   <a href="https://www.youtube.com/watch?v=mE4t7rmcuec">Original project overview on YouTube</a></sub>
 </p>
 
