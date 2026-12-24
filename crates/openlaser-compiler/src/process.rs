@@ -427,6 +427,18 @@ mod tests {
         assert_eq!(slow.evaluate(0.981).unwrap(), 100);
     }
 
+    /// The UI's constant-energy curve (minimum 25 %): half the speed, half
+    /// the duty; below a quarter of the speed, the minimum.
+    #[test]
+    fn a_constant_energy_curve_scales_the_duty_with_the_speed() {
+        let curve = Curve::new(70., 80, Some(&[(0., 25.), (25., 25.), (100., 100.)])).unwrap();
+        assert_eq!(curve.evaluate(70.).unwrap(), 80);
+        assert_eq!(curve.evaluate(35.).unwrap(), 40);
+        assert_eq!(curve.evaluate(17.5).unwrap(), 20);
+        assert_eq!(curve.evaluate(7.).unwrap(), 20);
+        assert_eq!(curve.evaluate(0.).unwrap(), 20);
+    }
+
     /// A frequency curve interpolates its 16-bit base, a disabled curve is
     /// constant, and malformed nodes are refused.
     #[test]

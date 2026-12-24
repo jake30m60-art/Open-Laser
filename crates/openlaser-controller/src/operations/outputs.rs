@@ -26,6 +26,9 @@ const LIMIT_RECOVERY_SPEED_TENTHS: u32 = 20;
 const LIMIT_RECOVERY_TRAVEL: i32 = 5000;
 /// How long a limit-recovery head jog may run before it is ended.
 const LIMIT_RECOVERY_TIME: Duration = Duration::from_secs(4);
+/// Head alarm bits 1 and 3: the head on its bottom limit switch or past its
+/// bottom travel limit. Moving up leaves them.
+const HEAD_BOTTOM_LIMITS: u32 = 0b1010;
 
 /// A manual output plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +64,10 @@ pub struct Outputs {
     holding_since: Option<Instant>,
     allowed: (u16, u32),
     recovery_deadline: Option<Instant>,
+    /// A referenced head lifted off its bottom limit: an ordinary held
+    /// jog at its own speed, up to the upper soft limit, that the bottom
+    /// limit may accompany.
+    escaping_bottom: bool,
     /// Where a head jogged down onto the plate rises to.
     raise: Option<sequences::Raise>,
     /// The rise after the head touched the plate.
@@ -81,6 +88,7 @@ impl Outputs {
             holding_since: None,
             allowed: (0, 0),
             recovery_deadline: None,
+            escaping_bottom: false,
             raise: None,
             touched: None,
         }
@@ -173,7 +181,12 @@ impl Outputs {
         if self.phase == Phase::Admitting {
             if let Some(up) = self.head_jog() {
                 admit_head_jog(snapshot, blocked, up)?;
-                if snapshot.head_limit_alarms() != 0 {
+                let limits = snapshot.head_limit_alarms();
+                if up && snapshot.head.referenced() && limits & !HEAD_BOTTOM_LIMITS == 0 {
+                    // Up from the bottom is the way out: at jog speed, as
+                    // in Mlaser, not a crawl of a few millimetres a press.
+                    self.escaping_bottom = limits != 0;
+                } else if limits != 0 {
                     // Bound the actual wire command at fresh admission, so a
                     // stale UI or a Fast press cannot enlarge recovery travel.
                     let Some(sequences::Step::Write(mut write)) = self.queue.pop_front() else {
@@ -196,7 +209,10 @@ impl Outputs {
             // A limit appearing during an ordinary jog must stop it; only a
             // move bounded at admission has permission to recover a limit.
             snapshot.head_jog_alarms_clear(up)
-                && (snapshot.head_limit_alarms() == 0 || self.recovery_deadline.is_some())
+                && (snapshot.head_limit_alarms() == 0
+                    || self.recovery_deadline.is_some()
+                    || (self.escaping_bottom
+                        && snapshot.head_limit_alarms() & !HEAD_BOTTOM_LIMITS == 0))
         } else {
             snapshot.alarms_clear()
         };

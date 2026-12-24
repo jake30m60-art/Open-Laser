@@ -51,8 +51,8 @@ pub fn locate(job: &Job, item: u32, position: [f64; 2]) -> Result<Checkpoint> {
     }
     let p = Point::from(position);
     let mut total = 0.;
-    let mut best: Option<(f64, f64)> = None;
-    let mut ambiguous = false;
+    // Every place on the path within the match limit: (error, distance).
+    let mut matches: Vec<(f64, f64)> = Vec::new();
     for pair in compiled.pieces.iter().flat_map(|piece| piece.plan.points.windows(2)) {
         let a = Point::from(pair[0]);
         let b = Point::from(pair[1]);
@@ -63,38 +63,31 @@ pub fn locate(job: &Job, item: u32, position: [f64; 2]) -> Result<Checkpoint> {
         }
         let t = ((p - a).dot(delta) / (length * length)).clamp(0., 1.);
         let error = p.distance(a.lerp(b, t));
-        let distance = total + t * length;
         if error < RESTART_MATCH_MM {
-            match best {
-                None => {
-                    best = Some((error, distance));
-                    ambiguous = false;
-                }
-                Some((prior, _)) if error < prior - 1e-9 => {
-                    best = Some((error, distance));
-                    ambiguous = false;
-                }
-                Some((prior, prior_distance))
-                    if (error - prior).abs() <= 1e-9
-                        && (distance - prior_distance).abs() > 1e-7 =>
-                {
-                    ambiguous = true;
-                }
-                _ => {}
-            }
+            matches.push((error, total + t * length));
         }
         total += length;
     }
-    let (_, distance) = best.ok_or_else(|| {
-        Error::Refused(format!(
+    let best = matches.iter().map(|m| m.0).fold(f64::INFINITY, f64::min);
+    if !best.is_finite() {
+        return Err(Error::Refused(format!(
             "the stopped position is not within {RESTART_MATCH_MM} mm of the execution path"
-        ))
-    })?;
-    if ambiguous {
+        )));
+    }
+    let closest: Vec<f64> = matches.iter().filter(|m| m.0 <= best + 1e-6).map(|m| m.1).collect();
+    let first = closest.iter().copied().fold(f64::INFINITY, f64::min);
+    let last = closest.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    // A closed contour starts and ends at its pierce point: stopped there,
+    // as while piercing, it goes on from the start, cutting it whole,
+    // never from the end, which would skip it. Any other place the path
+    // passes twice, as a crossing, stays ambiguous.
+    let distance = if first <= 1e-7 || last - first <= 1e-7 {
+        first
+    } else {
         return Err(Error::Refused(
             "the stopped position matches more than one place on the execution path".into(),
         ));
-    }
+    };
     if total <= 0. {
         return Err(Error::Refused("the pass has no motion to resume".into()));
     }

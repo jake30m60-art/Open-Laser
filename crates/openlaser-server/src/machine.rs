@@ -628,8 +628,11 @@ fn table_travel(
 ) -> Result<(i32, [i32; 2])> {
     let delta = if positive { extent[1] - current } else { extent[0] - current };
     let travel = openlaser_xml::bindings::coordinate(delta, scale)?;
-    let minimum = openlaser_xml::bindings::coordinate(extent[0], scale)?;
-    let maximum = openlaser_xml::bindings::coordinate(extent[1], scale)?;
+    // The travel is truncated towards the current position, the limits
+    // outwards: a float range like 93.18 - 1000 mm must not leave the
+    // move's own target one unit outside its limits.
+    let minimum = openlaser_xml::bindings::coordinate(extent[0], scale)?.saturating_sub(1);
+    let maximum = openlaser_xml::bindings::coordinate(extent[1], scale)?.saturating_add(1);
     let [distance, pulses] = [bank[9], bank[10]];
     let full_pulse = distance != 0
         && pulses != 0
@@ -2069,4 +2072,35 @@ async fn build_revision(
     c.check_compile(stamp)?;
     let outcome = c.compiled(stamp, result);
     if automatic { Ok(()) } else { outcome }
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::table_travel;
+
+    /// Every table move's target lies within its own limits, wherever the
+    /// table counter stands, in both directions and both travel layouts.
+    #[test]
+    fn a_table_move_target_lies_within_its_limits() {
+        let scale = 1000;
+        let bank = [0_u32, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1];
+        for step in 0..20_000 {
+            let current = f64::from(step) * 0.01 - 100.;
+            let position = openlaser_xml::bindings::coordinate(current, scale).unwrap();
+            for extent in [[current - 1000., current + 1000.], [-1000., 1000.]] {
+                for positive in [true, false] {
+                    let Ok((travel, [low, high])) =
+                        table_travel(positive, current, extent, &bank, scale)
+                    else {
+                        continue;
+                    };
+                    let target = position + travel;
+                    assert!(
+                        (low..=high).contains(&target),
+                        "{current} {extent:?} {positive}: {target} outside {low}..={high}"
+                    );
+                }
+            }
+        }
+    }
 }

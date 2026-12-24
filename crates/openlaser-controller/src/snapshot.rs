@@ -123,7 +123,7 @@ impl Snapshot {
     /// Whether both controller alarm aggregates are clear.
     #[must_use]
     pub const fn alarms_clear(&self) -> bool {
-        self.status.alarm_group_1() == 0 && self.status.alarm_group_2() == 0
+        self.alarm_group_1() == 0 && self.status.alarm_group_2() == 0
     }
 
     /// Missing head reference may accompany homing and manual positioning.
@@ -131,7 +131,7 @@ impl Snapshot {
     #[must_use]
     pub const fn positioning_alarms_clear(&self) -> bool {
         self.head.alarm_word() & HEAD_ALARMS_BUT_HOMING == 0
-            && self.status.alarm_group_1()
+            && self.alarm_group_1()
                 & if !self.head.referenced() || self.head.alarm_word() & HEAD_NEEDS_HOMING != 0 {
                     !GROUP1_HEAD_SUMMARY
                 } else {
@@ -153,6 +153,28 @@ impl Snapshot {
     #[must_use]
     pub const fn table_limit_alarms(&self) -> bool {
         self.table_status() & LIMIT_BITS != 0
+    }
+
+    /// Whether the table stands on one of its limits and reports nothing
+    /// else: as in Mlaser, a table at its end may stay there while the
+    /// machine cuts; only a move further into that limit is refused.
+    #[must_use]
+    pub const fn table_resting_on_limit(&self) -> bool {
+        let faults = self.table_status() & AXIS_FAULT_BITS;
+        faults != 0
+            && faults & !LIMIT_BITS == 0
+            && !(faults & AXIS_POSITIVE_LIMITS != 0 && faults & AXIS_NEGATIVE_LIMITS != 0)
+    }
+
+    /// Controller alarm group 1 without the table's summary bit while the
+    /// table merely rests on a limit.
+    #[must_use]
+    pub const fn alarm_group_1(&self) -> u32 {
+        if self.table_resting_on_limit() {
+            self.status.alarm_group_1() & !GROUP1_TABLE_SUMMARY
+        } else {
+            self.status.alarm_group_1()
+        }
     }
 
     /// A held table move: as positioning, and while the table (axis record
@@ -190,9 +212,7 @@ impl Snapshot {
         let limits = if up { HEAD_ALARMS_BUT_HOMING & !HEAD_TOP_LIMITS } else { HEAD_TOP_LIMITS };
         let accompanied = !self.head.referenced() || head & (HEAD_NEEDS_HOMING | limits) != 0;
         head & !(HEAD_NEEDS_HOMING | limits) == 0
-            && self.status.alarm_group_1()
-                & if accompanied { !GROUP1_HEAD_SUMMARY } else { u32::MAX }
-                == 0
+            && self.alarm_group_1() & if accompanied { !GROUP1_HEAD_SUMMARY } else { u32::MAX } == 0
             && self.status.alarm_group_2() == 0
     }
 
@@ -218,7 +238,10 @@ impl Snapshot {
         }
         if !self.xy_limit_alarms() {
             return self.positioning_alarms_clear()
-                && self.axes.all().iter().all(|record| record.status.trailing_zeros() >= 6);
+                && self.axes.all().iter().enumerate().all(|(index, record)| {
+                    record.status.trailing_zeros() >= 6
+                        || (index == 4 && self.table_resting_on_limit())
+                });
         }
         let head_summary =
             if !self.head.referenced() || self.head.alarm_word() & HEAD_NEEDS_HOMING != 0 {
@@ -227,16 +250,16 @@ impl Snapshot {
                 0
             };
         if self.head.alarm_word() & HEAD_ALARMS_BUT_HOMING != 0
-            || self.status.alarm_group_1() & !(GROUP1_XY_SUMMARY | head_summary) != 0
+            || self.alarm_group_1() & !(GROUP1_XY_SUMMARY | head_summary) != 0
             || self.status.alarm_group_2() != 0
         {
             return false;
         }
         for index in 0..5 {
             let faults = self.axes.axis(index).status & AXIS_FAULT_BITS;
-            let summary = self.status.alarm_group_1() & (1 << index) != 0;
+            let summary = self.alarm_group_1() & (1 << index) != 0;
             if index > 1 {
-                if faults != 0 {
+                if faults != 0 && !(index == 4 && self.table_resting_on_limit()) {
                     return false;
                 }
                 continue;

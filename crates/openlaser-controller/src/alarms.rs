@@ -237,6 +237,14 @@ impl Monitor {
                 since: now,
             });
         }
+        // A table resting on a limit only refuses moves further into it,
+        // which the table move checks itself; it does not stop the machine.
+        let resting = snapshot.table_resting_on_limit();
+        for (key, row) in &mut self.rows {
+            if matches!(key, Key::Group1(4) | Key::Axis(4, 0..=3)) {
+                row.blocking = !resting;
+            }
+        }
         let group_1 = status.alarm_group_1();
         self.rows.retain(|key, _| match key {
             // A detail row stays while its axis summary is still set.
@@ -615,5 +623,29 @@ mod tests {
         let row = monitor.rows().next().unwrap();
         assert_eq!(row.source, "input 5");
         assert!(row.active, "the currently active cause reasserts under its new binding");
+    }
+
+    /// A table standing on its upper limit blocks nothing but a table move
+    /// further up; any other table fault still blocks everything.
+    #[test]
+    fn a_table_resting_on_a_limit_blocks_only_moving_into_it() {
+        let details = DetailCache::default();
+        let mut monitor = Monitor::new(Vec::new(), true);
+        let referenced = (2, 0x8000_0001);
+        let resting = snapshot_with(&[(6, 1 << 4)], &[(40, 1)], &[referenced]);
+        assert!(resting.table_resting_on_limit());
+        monitor.observe(&resting, &details);
+        assert!(monitor.blocked().is_none());
+        assert!(resting.alarms_clear() && resting.positioning_alarms_clear());
+        assert!(resting.xy_jog_alarms_clear(0, true, false));
+        assert!(resting.head_jog_alarms_clear(true));
+        assert!(!resting.table_jog_alarms_clear(true), "further up stays refused");
+        assert!(resting.table_jog_alarms_clear(false));
+
+        let faulted = snapshot_with(&[(6, 1 << 4)], &[(40, 1 << 4)], &[referenced]);
+        assert!(!faulted.table_resting_on_limit());
+        monitor.observe(&faulted, &details);
+        assert!(monitor.blocked().is_some());
+        assert!(!faulted.alarms_clear());
     }
 }

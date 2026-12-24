@@ -88,7 +88,7 @@
         {/each}
         {#if frameOf(doc).head}<button class="btn btn-ghost" onclick={atHead}>{t("Current head position as start")}</button>{/if}
         <label>{t("Cutting recipe")}<select bind:value={recipeId}><option value="">{t("Choose a recipe…")}</option>{#each recipes as r (r.id)}<option value={r.id}>{materialLabel(r.name)} · {r.thickness_mm} mm · {gasLabel(r.gas)}</option>{/each}</select></label>
-        {#if recipe}<p>{recipe.summary.speed ?? '—'} mm/s · {t('Power')} {recipe.summary.duty ?? '—'} % · {t('Gas')} {gasLabel(recipe.gas)}</p>{/if}
+        {#if recipe}<p>{recipe.summary.speed ?? '—'} mm/s · {t('Duty cycle')} {recipe.summary.duty ?? '—'} % · {t('Gas')} {gasLabel(recipe.gas)}</p>{/if}
         {#if !fits}<p class="warn-text">{t("Both points must lie within the travel and at least 0.01 mm apart.")}</p>{/if}
         {#if error}<p class="warn-text" role="alert">{error}</p>{/if}
         <button class="btn btn-primary lg" disabled={!recipe || !fits || busy} onclick={load}>{busy ? t('Preparing…') : t('Load separating cut into Setup')}</button>

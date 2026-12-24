@@ -114,7 +114,7 @@ const FIELDS: Record<string, Field> = {
   BoltDrill_Enable: flag('Bolt Drill'), BoltDrill_Power: percent('Laser Power Duty [End]'), BoltDrill_Freq: hertz('Laser frequency [End]'),
   BeforeLaserOffDelay: ms('Before Laser Off Delay'), AfterLaserOffDelay: ms('After Laser Off Delay'),
   EnableSmoothPierce: flag('Smooth pierce'),
-  SmoothPierceDrillHeight: n('Height', 'mm', 0, 1000), SmoothPierceDrillPower: says(percent('Duty cycle'), PWM), SmoothPierceDrillFreq: hertz('Frequency'), SmoothPierceDrillPeakCurrent: says(percent('Power'), PEAK),
+  SmoothPierceDrillHeight: n('Height', 'mm', 0, 1000), SmoothPierceDrillPower: says(percent('Duty cycle'), PWM), SmoothPierceDrillFreq: hertz('Frequency'), SmoothPierceDrillPeakCurrent: says(percent('Peak Current'), PEAK),
   SmoothPierceDrillTime_ms: ms('Time'),
   PreDrill: says(flag('PreDrill'), 'Pierce every contour first, then cut.'), AfterPreDrillMustDrillBeforeCut: flag('Enable Before Cut Drill'), PreDrillIsNotUp: flag('Enable PreDrill No Up'),
   WithFilm: says(flag('With Film'), 'Remove protective film before each cut.'),
@@ -203,6 +203,24 @@ export const curvePoints = (nodes: string): Array<[number, number]> => {
   for (let i = 0; i + 1 < v.length; i += 2) if (Number.isFinite(v[i]) && Number.isFinite(v[i + 1])) points.push([v[i]!, v[i + 1]!]);
   return points;
 };
+
+/**
+ * The duty curve for constant energy per millimetre: the duty falls in
+ * proportion to the speed, so every millimetre gets the same energy, but
+ * never below `minimum` percent, where the cut would no longer open.
+ */
+export function energyCurve(minimum: number): string {
+  const floor = Math.round(Math.min(100, Math.max(0, minimum)));
+  if (floor === 0) return '0,0,100,100';
+  if (floor === 100) return '0,100,100,100';
+  return `0,${floor},${floor},${floor},100,100`;
+}
+
+/** The minimum duty of a constant-energy curve, or null for any other curve. */
+export function energyFloor(nodes: string): number | null {
+  for (let floor = 0; floor <= 100; floor++) if (nodes.replace(/\s/g, '') === energyCurve(floor)) return floor;
+  return null;
+}
 
 /** The gas selection a pressure field sets the pressure of. */
 export function pairedGas(key: string): string | null {

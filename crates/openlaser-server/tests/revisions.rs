@@ -151,6 +151,18 @@ async fn stopped_position_projection_is_strict_and_refuses_ambiguous_crossings()
             .to_string()
             .contains("more than one place")
     );
+    // Paused while piercing a closed contour: its start and end coincide,
+    // and it goes on from the start.
+    let square = Job::compile(
+        &settings,
+        &[contour(&[[0., 0.], [10., 0.], [10., 10.], [0., 10.], [0., 0.]])],
+    )
+    .unwrap();
+    let start = square.passes[0].pieces[0].plan.points[0];
+    assert_eq!(
+        resume::locate(&square, 0, start).unwrap(),
+        resume::Checkpoint { pass: 0, fraction: 0. }
+    );
     let mut point = job;
     point.passes[0].pass.kind = openlaser_compiler::pass::PassKind::PrePierce;
     point.passes[0].pieces.clear();

@@ -12,7 +12,8 @@
   import Modal from '../../components/Modal.svelte';
   import Field from './Field.svelte';
   import Inspector from './Inspector.svelte';
-  import { GAS, bankOf, shown, curvePoints, cutStart, cutStartEdits, field, headMode, isOn, manuType, mode, modeEdits, stageCount, stageKey, stageOf, type Editor, type HeadMode, type Mode } from '../../lib/recipe';
+  import { osk } from '../../lib/osk.svelte';
+  import { GAS, bankOf, shown, curvePoints, energyCurve, energyFloor, cutStart, cutStartEdits, field, headMode, isOn, manuType, mode, modeEdits, stageCount, stageKey, stageOf, type Editor, type HeadMode, type Mode } from '../../lib/recipe';
   import type { RecipeView } from '../../api';
 
   let { ed, which, recipe, visible, recipes, film, onfilm, onclose }: {
@@ -53,6 +54,12 @@
   const filmChanged = $derived((film?.id ?? null) !== (recipe.film ?? null));
   /** The two speed curves: the switch, the nodes and the smoothing of each. */
   const CURVES: Array<[string, string, string]> = [['PowerAdjustWithSpeed', 'PWMCurveNodes', 'PowerCurveSmoothType'], ['FreqAdjustWithSpeed', 'FreqCurveNodes', 'FreqCurveSmoothType']];
+  /** The duty floor of a constant-energy power curve, when the curve is one. */
+  const energy = $derived(isOn(v['PowerAdjustWithSpeed']) ? energyFloor(v['PWMCurveNodes'] ?? '') : null);
+  /** Sets the power curve to constant energy per millimetre above `minimum` % duty. */
+  const chooseEnergy = () => osk.number(t('Minimum duty cycle'), energy ?? 25, '%', (minimum) => {
+    if (Number.isFinite(minimum) && minimum >= 0 && minimum <= 100) ed.setMany({ PowerAdjustWithSpeed: '1', PWMCurveNodes: energyCurve(minimum) });
+  });
 </script>
 
 <Modal {title} wide={which === 'inspector' || which === 'curves'} {onclose}>
@@ -125,6 +132,13 @@
         {#each CURVES as [flagKey, nodesKey, smoothKey] (flagKey)}
           <div class="curve">
             <Field {ed} key={flagKey} row />
+            {#if flagKey === 'PowerAdjustWithSpeed'}
+              <div class="energy">
+                <div><strong>{tl("Constant energy per mm")}</strong>
+                  <span class="muted">{energy === null ? tl("The duty falls with the speed, down to a minimum: every millimetre gets the same energy.") : tl("On: the duty falls with the speed, never below {0} %.", energy)}</span></div>
+                <button onclick={chooseEnergy}>{energy === null ? tl("Set up") : tl("Minimum {0} %", energy)}</button>
+              </div>
+            {/if}
             {#if v[nodesKey]}
               <svg class="chart" viewBox="-14 -6 124 118" aria-hidden="true">
                 <rect x="0" y="0" width="100" height="100"/>

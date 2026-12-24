@@ -1195,6 +1195,12 @@ impl CutStart<'_> {
         let h = self.hardware.ok_or(Error::Invalid("piercing needs process hardware"))?;
         outputs.following = false;
         let mut cmds = vec![];
+        if first && let Some(height) = h.crash_height {
+            // The travel's crash protection lifts the head once it comes
+            // within its minimum height of the sheet: off before the head
+            // goes down to pierce, or a low pierce height sends it up.
+            cmds.push(Record::CrashProtect { value: 0, height });
+        }
         gas_on(h, stage.gas, stage.pressure, outputs, &mut cmds)?;
         peak(h, stage.peak_current, s.timeouts.analog_minimum, &mut outputs.last_peak, &mut cmds)?;
         if self.z {
@@ -1978,6 +1984,33 @@ mod tests {
 
     fn bound() -> Binding {
         Binding { current: [0., 0.], z_units_per_mm: Some(1000) }
+    }
+
+    /// The travel arms the crash protection with its minimum height; it is
+    /// off again before every pierce goes down, not only at the cut start.
+    #[test]
+    fn the_crash_protection_is_off_before_each_pierce() {
+        let mut s = piercing();
+        let mut h = hardware();
+        h.crash_height = Some(35);
+        h.crash_resume_value = 5;
+        s.hardware = Some(h);
+        s.pierce[0].height = 2.;
+        let contours = [led([0., 0.], [10., 0.]), led([20., 0.], [30., 0.])];
+        let program = Job::schedule(&s, &contours, None).unwrap().program(bound()).unwrap();
+        let mut armed = false;
+        let mut pierces = 0;
+        for record in &program.records {
+            match record {
+                Record::CrashProtect { value, .. } => armed = *value != 0,
+                Record::PierceHeight { .. } => {
+                    assert!(!armed, "the head goes down to pierce with crash protection on");
+                    pierces += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(pierces, 2);
     }
 
     /// A flying line from OpenLaser's preparation: it opens in a laser-off
