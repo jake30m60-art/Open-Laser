@@ -74,7 +74,7 @@
   <p class="muted">{t('The picture is engraved on the layer Image, line by line: dark parts with more power, light parts with less. Set the size it has on the sheet.')}</p>
   <div class="image-preview">{#if bitmap}<canvas bind:this={preview}></canvas>{:else if !error}<span class="muted">{t('Opening…')}</span>{/if}</div>
   {#if bitmap}
-    <Stepper label={t('Width')} value={widthMm} unit="mm" step={5} apply={(v) => (widthMm = Math.min(2000, Math.max(1, v)))} />
+    <Stepper label={t('Width')} min={1} max={2000} value={widthMm} unit="mm" step={5} apply={(v) => (widthMm = Math.min(2000, Math.max(1, v)))} />
     <p class="facts">{t('Height')}: {heightMm.toFixed(1)} mm · {t('Pixels kept')}: {kept?.width} × {kept?.height} {#if kept && kept.width < bitmap.width}<small>({t('from {0} × {1}', bitmap.width, bitmap.height)})</small>{/if}</p>
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}

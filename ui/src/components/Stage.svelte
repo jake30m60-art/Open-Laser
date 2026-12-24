@@ -8,6 +8,7 @@
   // and pinch the view, a middle or right button drags it, and the wheel
   // zooms about the cursor. Children draw in drawing millimetres, Y up.
   import { untrack, type Snippet } from 'svelte';
+  import { wheelZoom } from '../lib/touch';
   import type { Viewport } from '../lib/viewport.svelte';
   import type { Box } from '../lib/svg';
 
@@ -16,6 +17,8 @@
     view,
     bed = null,
     head = null,
+    height = 0,
+    simulated = false,
     origin = null,
     grab = () => null,
     ondrag,
@@ -26,6 +29,7 @@
     children,
     lift = null,
     lifted,
+    moving,
     overlay,
     variant = '',
   }: {
@@ -34,6 +38,10 @@
     bed?: Box | null;
     /** The head, in machine coordinates. */
     head?: Point | null;
+    /** How high it stands: 0 at cutting height, 1 well above the sheet. */
+    height?: number;
+    /** It is the simulation's head, not the machine's. */
+    simulated?: boolean;
     /** The job origin, in machine coordinates. */
     origin?: Point | null;
     /** What a selecting pointer takes hold of at `target`, or nothing. */
@@ -50,6 +58,8 @@
     lift?: Point | null;
     /** Shapes drawn once on a layer of their own that `lift` slides. */
     lifted?: Snippet;
+    /** What moves with the head many times a second, such as what it has just cut. */
+    moving?: Snippet;
     /** HTML over the drawing, given a function from drawing points to pixel offsets inside the canvas. */
     overlay?: Snippet<[(p: Point) => Point]>;
     variant?: string;
@@ -252,8 +262,7 @@
 
   function wheel(e: WheelEvent): void {
     e.preventDefault();
-    // A trackpad pinch arrives as a wheel with the control key and small deltas.
-    pendingWheels.push({ factor: Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), x: e.clientX, y: e.clientY });
+    pendingWheels.push({ factor: wheelZoom(e), x: e.clientX, y: e.clientY });
     schedule();
   }
 
@@ -285,21 +294,11 @@
       {#if bed}<rect class="bed" x={bed.minX} y={bed.minY} width={bed.maxX - bed.minX} height={bed.maxY - bed.minY} vector-effect="non-scaling-stroke"/>{/if}
 
       {@render children?.()}
-      {#if head}
-        <g class="crosshair">
-          <line x1={head[0]} y1={-shown.y - shown.h} x2={head[0]} y2={-shown.y} vector-effect="non-scaling-stroke"/>
-          <line x1={shown.x} y1={head[1]} x2={shown.x + shown.w} y2={head[1]} vector-effect="non-scaling-stroke"/>
-          <circle cx={head[0]} cy={head[1]} r={unit} vector-effect="non-scaling-stroke"/>
-        </g>
-      {/if}
       {#if origin}
         <g class="zero" transform="translate({origin[0]} {origin[1]}) scale({view.shownMmPerPixel} {-view.shownMmPerPixel})" pointer-events="none">
           <title>{t("Origin")}</title>
-          <circle class="zero-halo" r="12" />
-          <circle class="zero-ring" r="9" />
-          <path class="zero-cross" d="M-16 0H16M0 -16V16" />
-          <circle class="zero-dot" r="3" />
-          <text x="18" y="-17">{t("Origin")}</text>
+          <circle class="zero-dot" r="5" />
+          <text x="11" y="-10">{t("Origin")}</text>
         </g>
       {/if}
       {#if marquee}<rect class="marquee" x={marquee.minX} y={marquee.minY} width={marquee.maxX - marquee.minX} height={marquee.maxY - marquee.minY} vector-effect="non-scaling-stroke"/>{/if}
@@ -308,6 +307,25 @@
   {#if lift && lifted}
     <svg class="lift" viewBox={view.viewBox} style:transform={liftTransform} preserveAspectRatio="xMidYMid meet" aria-hidden="true">
       <g transform="scale(1 -1)">{@render lifted()}</g>
+    </svg>
+  {/if}
+  {#if head || moving}
+    <!-- On a layer of its own, so the drawing below is not painted again with every step of the head. -->
+    <svg class="moving" viewBox={view.viewBox} style:transform={lag} preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+      <g transform="scale(1 -1)">
+        {@render moving?.()}
+        {#if head}
+          <g class="crosshair" class:simulated>
+            <line x1={head[0]} y1={-shown.y - shown.h} x2={head[0]} y2={-shown.y} vector-effect="non-scaling-stroke"/>
+            <line x1={shown.x} y1={head[1]} x2={shown.x + shown.w} y2={head[1]} vector-effect="non-scaling-stroke"/>
+            <!-- Small where it cuts, larger the higher the head is. -->
+            <g transform="translate({head[0]} {head[1]})">
+              <circle class="ring" r={unit * 0.8} style:transform="scale({1 + 2.4 * height})" vector-effect="non-scaling-stroke"/>
+              <circle class="point" r={unit * 0.3}/>
+            </g>
+          </g>
+        {/if}
+      </g>
     </svg>
   {/if}
   {@render overlay?.(project)}

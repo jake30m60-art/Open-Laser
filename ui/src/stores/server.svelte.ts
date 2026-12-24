@@ -1,6 +1,7 @@
 // The server's document, merged from the event stream. Sections the
 // stream leaves out are unchanged since the last event.
 import type { Document, DraftView } from '../api';
+import { headHeight } from '../lib/head-height.svelte';
 
 export class Server {
   // Sections are replaced by server replies; geometry is never edited here.
@@ -37,6 +38,7 @@ export class Server {
       && previous.key === next.key && previous.job === next.job;
     this.canvasDraft = preparing && sameOpening && previous.preview ? previous : next;
     this.doc = doc;
+    headHeight.see(doc.machine?.feedback?.head);
   }
 
   setLink = (up: boolean) => {

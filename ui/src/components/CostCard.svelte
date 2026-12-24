@@ -5,6 +5,7 @@
   // of the last sheet credited), gas, machine time, handling, setup and
   // markup, with the project total and the price per part. Raw material
   // prices live in the recipe, shop rates under Settings → Gas costs.
+  import { untrack } from 'svelte';
   import { api } from '../api/client';
   import { server } from '../stores/server.svelte';
   import { ui } from '../stores/ui.svelte';
@@ -15,6 +16,8 @@
   import { duration, money } from '../lib/gas';
   import { PRICE_PER_KG, PRICE_PER_M2, density, estimate, materialPrice, pricePerM2 } from '../lib/costing';
 
+  /** Unfolded from the start, where the costs are what one came for. */
+  let { expanded = false }: { expanded?: boolean } = $props();
   const doc = $derived(server.doc!);
   const draft = $derived(doc.draft!);
   const costs = $derived(doc.gas.costs);
@@ -23,7 +26,7 @@
   // where the job keeps an older copy of its recipe.
   const recipe = $derived(draft.recipe ? (doc.library.recipes.find((r) => r.id === draft.recipe!.id) ?? draft.recipe) : null);
   const price = $derived(recipe ? materialPrice(recipe.name, recipe.attributes) : null);
-  let open = $state(false);
+  let open = $state(untrack(() => expanded));
 
   // Without a sheet the parts' bounding rectangle stands in for one.
   const bounds = $derived(draft.preview?.bounds ?? null);
@@ -46,7 +49,7 @@
     sheets: (n, m2) => t('{0} × {1} m² sheet', n, m2.toFixed(2)) + (price && recipe ? ` · ${money(pricePerM2(price, recipe.thickness_mm), currency)}/m²` : ''),
     remnant: (m2) => t('{0} m² back to stock', m2.toFixed(2)),
     hours: (s, rate) => `${duration(s)} × ${money(rate, currency)}/h`,
-    handling: (n, min) => t('{0} sheets × {1} min', n, min),
+    handling: (n, min) => (n === 1 ? t('1 sheet × {0} min', min) : t('{0} sheets × {1} min', n, min)),
     setup: () => t('Once per job'),
     gas: () => (doc.gas.estimate?.cost === null ? t('No gas price yet') : t('From gas costs')),
   }) : null);

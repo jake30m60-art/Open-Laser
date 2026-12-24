@@ -10,7 +10,10 @@
   import Recovery from '../components/Recovery.svelte';
   import RunSide from './RunSide.svelte';
   import RunControls from '../components/RunControls.svelte';
+  import SimulationPlayer from '../components/SimulationPlayer.svelte';
+  import SimulationSide from '../components/SimulationSide.svelte';
   import RunChip from '../components/RunChip.svelte';
+  import Menu from '../components/Menu.svelte';
   import type { NamedGate } from '../lib/plain';
   import { access } from '../lib/access.svelte';
   import MaterialSummary from '../components/MaterialSummary.svelte';
@@ -24,11 +27,17 @@
   import { frameOf } from '../lib/frame';
   import { sheetOnBed } from '../lib/sheet';
   import { LAYERS } from '../lib/layers';
-  import { explain, laserLabel, recipeLabel, seconds } from '../lib/format';
+  import { explain, laserLabel, plural, recipeLabel, seconds } from '../lib/format';
   import { boxOf, boxOfBounds, pathOf } from '../lib/svg';
   import { restartAt } from '../lib/recovery';
   import { beginRun } from '../lib/run-actions';
   import { cutHistory } from '../lib/cut-history';
+  import { orderRows } from '../lib/order-tree';
+  import { excludedSources } from '../lib/geometry-issues';
+  import { headHeight, sizeOf } from '../lib/head-height.svelte';
+  import { simulation } from '../lib/simulation.svelte';
+  import { momentAt, previewProgram, timelineOf, timeNear, works } from '../lib/timeline';
+  import { reached, trailOf } from '../lib/cut-trail';
   import { contourPath } from '../lib/viewer-geometry';
   import { screenHatch } from '../lib/engraving';
 
@@ -37,7 +46,15 @@
   const draft = $derived(doc.draft);
   const machine = $derived(doc.machine);
   const program = $derived(machine.program);
-  const execution = $derived(doc.execution);
+  // The simulation shows the open job as this page shows a run: it only takes
+  // the place of the execution and says how far that has come. The machine
+  // comes first: once it moves, its controls are back.
+  const simulating = $derived(simulation.open && simulation.possible);
+  $effect(() => { if (simulation.open && !simulating) simulation.close(); });
+  $effect(() => () => simulation.close());
+  // Another sheet is played from its own start.
+  $effect(() => { void draft?.sheets?.active; untrack(() => (simulation.time = 0)); });
+  const execution = $derived(simulating ? null : doc.execution);
   // Its own value, so what is built from it (the cut history, the path
   // classes) is rebuilt when the recovery changes, not on every update of
   // the document, which comes many times a second while a job runs.
@@ -45,14 +62,14 @@
   const paused = $derived(program?.state === 'held');
   const canRecover = $derived(!!recovery && ['held', 'stopped', 'failed'].includes(recovery.state));
   let showRecovery = $state(false);
-  const recovering = $derived(canRecover && (showRecovery || recoveryEditor));
+  const recovering = $derived(!simulating && canRecover && (showRecovery || recoveryEditor));
   $effect(() => { if (!canRecover) showRecovery = false; });
   const restartPosition = $derived(recovering ? recovery?.position : paused ? recovery?.pause_position : null);
   let original = $state<ExecutionView | null>(null);
   $effect(() => {
     const id = recovery?.id;
     if (id && original?.id !== id) { untrack(() => {
-      if (execution?.id === id) original = execution;
+      if (doc.execution?.id === id) original = doc.execution;
       else api.recoveryProgram()
         .then(reply => { if (server.doc?.recovery?.id === reply.execution.id) original = reply.execution; })
         .catch(error => ui.say(explain(error), true));
@@ -72,14 +89,26 @@
   // revision shown. A run's own program carries them.
   let fetched = $state.raw<{ revision: number; moves: Move[] } | null>(null);
   $effect(() => {
-    const revision = !shown && !recovering && draft?.compiled ? draft.revision : null;
+    const revision = !shown && !recovering && draft?.compiled ? doc.draft_revision : null;
     if (revision === null || fetched?.revision === revision) return;
     api.draftMoves(revision)
-      .then(reply => { if (server.doc?.draft?.revision === revision) fetched = { revision, moves: reply.moves }; })
+      .then(reply => { if (server.doc?.draft_revision === revision) fetched = { revision, moves: reply.moves }; })
       // A newer draft has arrived and fetches its own.
       .catch(error => { if (!(error instanceof ApiError && error.status === 409)) ui.say(explain(error), true); });
   });
-  const moves = $derived(shown?.compiled.moves ?? (compiled && fetched && fetched.revision === draft?.revision ? fetched.moves : []));
+  const moves = $derived(shown?.compiled.moves ?? (compiled && fetched && fetched.revision === doc.draft_revision ? fetched.moves : []));
+  /** What the simulation plays: the compiled program, or what the preview
+   *  knows of a job that does not compile. */
+  const played = $derived.by(() => {
+    if (!simulating || !draft || draft.error === 'preparing geometry') return null;
+    if (draft.compiled) return moves.length ? { moves, plan: draft.compiled.plan, seconds: draft.compiled.seconds } : null;
+    const speed = (name: string) => Number((draft.layers.find((l) => l.name === name)?.recipe ?? draft.recipe)?.attributes['CutSpeed']) || 100;
+    const left = excludedSources(draft.error, draft.features.only_contours, draft.preview?.contours.flatMap((c) => c.sources) ?? []);
+    return { ...previewProgram(draft.preview, speed, left), seconds: 0 };
+  });
+  const timeline = $derived(played && timelineOf(played.moves, played.plan, played.seconds));
+  /** The moment the simulation shows. */
+  const now = $derived(timeline && momentAt(timeline, simulation.time));
   const history = $derived(retained && recovery ? cutHistory(retained.compiled.moves, recovery.steps) : []);
   const resumed = $derived(!!retained && !!execution && retained.id !== execution.id && !recovering);
   const material = $derived(displayed ? displayed.material : draft?.recipe);
@@ -93,8 +122,6 @@
   // finished one gives way to the next run: floating, it follows the head.
   // A finished job keeps its recovery record for a restart; only an open
   // recovery, not the record alone, holds the view where it was cut.
-  /** A rectangular sheet where it lies on the bed, apart from the job origin. */
-  const sheetBed = $derived(sheetOnBed(draft, frameOf(doc).bed, true));
   const live = $derived(['running', 'finishing', 'held'].includes(program?.state ?? '') || recovering);
   const frame = $derived.by(() => {
     const frame = frameOf(doc);
@@ -102,6 +129,8 @@
     if (displayed && (live || !floating)) return { ...frame, zero: displayed.zero, origin: displayed.origin };
     return frame;
   });
+  /** A rectangular sheet where it lies on the bed. */
+  const sheetBed = $derived(sheetOnBed(draft, frame.zero, true));
 
   const camera = $derived(runView(`${draft?.job ?? draft?.key ?? 'empty'}/${draft?.sheets?.active ?? 0}`));
   const view = $derived(camera.view);
@@ -125,9 +154,10 @@
 
   const running = $derived(program?.state === 'running' || program?.state === 'finishing');
   /** Item tags name the remainder; map them back to the full retained job. */
-  const contours = $derived(compiled?.plan.length ?? 0);
-  const done = $derived(ghost ? 0 : retained ? recovery?.steps.filter(s => s.status === 'completed').length ?? 0 : execution ? doc.progress?.completed ?? 0 : 0);
+  const contours = $derived(compiled?.plan.length ?? timeline?.passes ?? 0);
+  const done = $derived(now ? now.done : ghost ? 0 : retained ? recovery?.steps.filter(s => s.status === 'completed').length ?? 0 : execution ? doc.progress?.completed ?? 0 : 0);
   const current = $derived.by(() => {
+    if (now) return now.pass;
     if (recovering) return recovery?.selected?.pass ?? null;
     const index = doc.progress?.pass;
     if (!execution || index == null) return null;
@@ -137,9 +167,10 @@
     return root < 0 ? null : root;
   });
   const pass = $derived(current === null ? null : compiled?.plan[current] ?? null);
-  const cutting = $derived(running && !doc.progress?.approaching && pass?.kind !== 'pre_pierce' ? current : null);
-  const pct = $derived(contours > 0 ? (done / contours) * 100 : 0);
+  const cutting = $derived(now ? (now.approaching ? null : now.pass) : running && !doc.progress?.approaching && pass?.kind !== 'pre_pierce' ? current : null);
+  const pct = $derived(now ? (simulation.time / timeline!.seconds) * 100 : contours > 0 ? (done / contours) * 100 : 0);
   const eta = $derived.by(() => {
+    if (now) return seconds(Math.max(0, timeline!.seconds - simulation.time));
     if (recovering) return t('Original program');
     if (execution) {
       // After the job the next run is the one shown, with all of it to go.
@@ -158,7 +189,17 @@
   /** The resumed program's travel moves the travel mode shows. */
   const shownResumeTravels = $derived(ui.travelMode === 'all' ? resumeTravels : resumeTravels.slice(0, 1));
 
+  /** What the head does now, in the run or the simulation. */
+  const work = $derived.by(() => {
+    const phase = (now ? now.approaching : doc.progress?.approaching) ? t('Travel')
+      : pass?.kind === 'pre_pierce' ? t('Pre-piercing')
+      : pass?.kind === 'film' ? t('Film removal')
+      : t('Cutting process');
+    const number = pass?.ordinal ?? now?.pass;
+    return number == null ? phase : `${phase} · ${t('pass {0}', number + 1)}`;
+  });
   const message = $derived.by(() => {
+    if (now) return now.pass === null ? t('Finished') : work;
     if (recovering) return doc.can_resume ? t('Resume starts at the selected recovery point.') : t('Choose and prepare the restart point.');
     if (paused) {
       if (machine.operation?.kind === 'program') return t('Pausing · waiting for the head to stop.');
@@ -168,11 +209,7 @@
       if (execution.frame) return t('Framing · laser off.');
       if (compiled?.dry_run) return t('Dry run · laser off.');
       if (!program?.started) return t('Preparing to run · keep clear of the bed.');
-      const phase = doc.progress?.approaching ? t('Travel')
-        : pass?.kind === 'pre_pierce' ? t('Pre-piercing')
-        : pass?.kind === 'film' ? t('Film removal')
-        : t('Cutting process');
-      return t('{0} · keep clear of the bed.', `${t(phase)}${pass ? ` · ${t('pass {0}', pass.ordinal + 1)}` : ''}`);
+      return t('{0} · keep clear of the bed.', work);
     }
     if (execution && program?.state === 'completed') {
       if (execution.frame) return t('Frame finished.');
@@ -193,9 +230,16 @@
   });
 
   let remnant = $state<string | null>(null);
-  let showLayers = $state(false);
-  let layersOpen = $state(false);
+  /** The material's values in the page's head. */
   let valuesOpen = $state(false);
+  /** What the picture holds, to switch on and off: the line of each kind is its key. */
+  const kinds = $derived.by(() => {
+    const drawn = new Set<string>(['cut', 'done']);
+    if (compiled || played) for (const move of compiled ? moves : played!.moves) drawn.add(move.kind);
+    else for (const contour of preview?.contours ?? []) for (const path of contour.paths) drawn.add(path.kind);
+    if (compiled?.pierces.length) drawn.add('pierce');
+    return LAYERS.filter(([layer]) => drawn.has(layer));
+  });
   let preflight = $state<PreflightReview | null>(null);
   let reviewing = $state(false);
   let choosingRun = $state(false);
@@ -207,6 +251,7 @@
     finally { choosingRun = false; }
   }
   async function act(action: 'run' | 'resume' | 'hold' | 'stop'): Promise<void> {
+    simulation.close();
     try {
       if (action === 'run' || action === 'resume') {
         if (reviewing) return;
@@ -223,6 +268,36 @@
     void act(doc.can_resume || doc.machine.program?.state === 'held' || doc.recovery?.state === 'held' ? 'resume' : 'run');
   });
   const mark = $derived(Math.min(view.shown.w, view.shown.h) / 120);
+  /** The contour being cut, and how much of it is, in mm: played, or told from where the head is. */
+  const cutPaths = $derived(cutting === null || execution?.frame ? [] : (played?.moves ?? moves).filter((move) => move.pass === cutting && works(move)));
+  let followed = $state(0);
+  $effect(() => { void cutPaths; untrack(() => (followed = 0)); });
+  $effect(() => {
+    const { head, zero } = frame;
+    if (head && !simulating && cutPaths.length) untrack(() => (followed = reached(cutPaths, followed, [head[0] - zero[0], head[1] - zero[1]])));
+  });
+  /** The engraving passes, drawn as a hatch until they are done. */
+  const engravings = $derived.by(() => {
+    const paths = new Map<number, string>();
+    if (engravingPasses.size) for (const { kind, pass, points } of moves) {
+      if (kind === 'cut' && pass !== null && engravingPasses.has(pass)) paths.set(pass, (paths.get(pass) ?? '') + pathOf(points, false));
+    }
+    return [...paths];
+  });
+  /** Whether a pass is finished in what is shown. */
+  const finished = (pass: number | null): boolean => !ghost && pass !== null
+    && (retained ? recovery?.steps[pass]?.status === 'completed' : pass < done);
+  const simulated = $derived<[number, number] | null>(now && [now.point[0] + frame.zero[0], now.point[1] + frame.zero[1]]);
+  // The simulation shows the whole job; the view before it comes back after.
+  $effect(() => {
+    if (!simulating) return;
+    return untrack(() => { const back = view.note(); fit(); return back; });
+  });
+  function tapped(point: [number, number]): void {
+    if (!timeline) { void pickRestart(point); return; }
+    const time = timeNear(timeline, [point[0] - frame.zero[0], point[1] - frame.zero[1]], 24 * view.mmPerPixel);
+    if (time !== null) simulation.time = time;
+  }
   let pickingRestart = false;
   async function pickRestart(point: [number, number]): Promise<void> {
     if (!recovering || !compiled || !recovery || machine.operation || pickingRestart) return;
@@ -239,9 +314,8 @@
   <div class="panel-head compact">
     <div class="crumb">
       <strong>{jobName}</strong>
-      {#if !displayed && !recovering && draft?.features.only_contours}<span class="run-msg" role="status">{t("Output limited to {0} selected contours",draft.features.only_contours.length)}</span>{/if}
+      {#if !displayed && !recovering && draft?.features.only_contours}<span class="run-msg" role="status">{t('Only {0} cut', plural(orderRows(draft.preview).length || draft.features.only_contours.length, 'contour'))}</span>{/if}
       <span class="run-msg run-material">{material ? `${recipeLabel(material)} · ${laserLabel(material.laser)}` : t("No material")}</span>
-      {#if material}<button class="values-toggle" aria-expanded={valuesOpen} onclick={() => (valuesOpen = !valuesOpen)}>{valuesOpen ? t('Hide values') : t('Values')}</button>{/if}
       {#if draft?.calibration}
         <span class="run-msg run-correction">{t("Correction off")}</span>
       {:else if !displayed && draft?.placement.correction_pending}
@@ -256,7 +330,8 @@
   {/if}
 
   {#if !recovering && !running && !paused}<SheetStrip />{/if}
-  <Stage {view} variant="run-canvas" bed={frame.bed} head={frame.head} origin={frame.origin} ontap={pickRestart}>
+  <Stage {view} variant={simulating ? 'run-canvas simulating' : 'run-canvas'} bed={frame.bed} origin={frame.origin} ontap={tapped}
+    head={simulating ? simulated : frame.head} height={simulating ? sizeOf(now?.height ?? 0) : sizeOf(headHeight.lift)} simulated={simulating}>
     {#if sheetBed}
       <path class="stock-reference" d={pathOf(sheetBed, false) + 'Z'} vector-effect="non-scaling-stroke" />
     {:else if draft?.stock_outline.length && (!displayed || !live)}
@@ -265,7 +340,7 @@
         {#each draft.stock_cutouts as cutout}<path class="stock-cutout" d={pathOf(cutout, false) + 'Z'} vector-effect="non-scaling-stroke" />{/each}
       </g>
     {/if}
-    {#if !live}
+    {#if !live && !simulating}
       <!-- Everything cut on this sheet so far, grey where it was cut. -->
       {#each doc.sheet_cuts ?? [] as points}<path class="path done" d={pathOf(points, false)} vector-effect="non-scaling-stroke"/>{/each}
     {/if}
@@ -276,13 +351,16 @@
     {#each screenHatch(engravingPaths, view.shownMmPerPixel) as path}
       <path class="engraving-hatch" d={pathOf(path.points, false)} vector-effect="non-scaling-stroke" />
     {/each}
-    {#if compiled}
-      {#each moves as move, i}
-        {@const finished = !ghost && move.pass !== null && (retained ? recovery?.steps[move.pass]?.status === 'completed' : move.pass < done)}
-        {#if !(move.pass !== null && engravingPasses.has(move.pass)) && ui.layerShown(finished ? 'done' : move.kind) && (move.kind !== 'travel' || !resumed && (ui.travelMode === 'all' || i === nextTravel))}
+    {#if ui.layerShown('done')}
+      {#each engravings as [pass, d] (pass)}{#if finished(pass)}<path class="path done" {d} vector-effect="non-scaling-stroke" />{/if}{/each}
+    {/if}
+    {#if compiled || played}
+      {#each compiled ? moves : played!.moves as move, i}
+        {@const over = finished(move.pass)}
+        {#if !(move.pass !== null && engravingPasses.has(move.pass)) && ui.layerShown(over ? 'done' : move.kind) && (move.kind !== 'travel' || !resumed && (ui.travelMode === 'all' || i === nextTravel))}
           <path
             class="path {move.kind}"
-            class:done={finished}
+            class:done={over}
             class:restart-selected={recovering && move.pass !== null && move.pass === current && move.kind !== 'travel'}
             class:skipped={recovering && move.pass !== null && recovery?.steps[move.pass]?.status === 'skipped'}
             class:active={move.pass !== null && move.pass === cutting}
@@ -299,7 +377,7 @@
         {#each history as points}<path class="path done" d={pathOf(points, false)} vector-effect="non-scaling-stroke" />{/each}
       {/if}
       {#if ui.layerShown('pierce')}
-        {#each compiled.pierces as [x, y]}<circle class="mark pierce" cx={x} cy={y} r={mark * 0.6}/>{/each}
+        {#each compiled?.pierces ?? [] as [x, y]}<circle class="mark pierce" cx={x} cy={y} r={mark * 0.6}/>{/each}
       {/if}
     {:else if preview}
       {#each preview.contours as contour}
@@ -326,9 +404,17 @@
           vector-effect="non-scaling-stroke" />
       </g>
     {/if}
+    {#snippet moving()}
+      {#if cutPaths.length}
+        <path class="path done active" transform="translate({frame.zero[0]} {frame.zero[1]})" d={trailOf(cutPaths, now ? now.cut : followed)} vector-effect="non-scaling-stroke" />
+      {/if}
+    {/snippet}
     {#snippet overlay()}
       <div class="run-float">
-        {#if draft && !recovering && !running && !paused}
+        {#if simulating}
+          <button class="sim-toggle on" onclick={() => simulation.close()}><i class="ic ic-x"></i>{t("End the simulation")}</button>
+        {:else if draft && !recovering && !running && !paused}
+          <button class="sim-toggle" disabled={!simulation.possible} onclick={() => simulation.show()}><i class="ic ic-play"></i>{t("Simulation")}</button>
           <div class="seg">
             <button class:on={!draft.dry_run} disabled={choosingRun || !doc.readiness.compile.ok || !!machine.operation} onclick={() => chooseRun(false)}>{t("Cut")}</button>
             <button class:on={draft.dry_run} disabled={choosingRun || !doc.readiness.compile.ok || !!machine.operation} onclick={() => chooseRun(true)}>{t("Dry run")}</button>
@@ -340,67 +426,77 @@
           {#if !execution?.frame}<span>{execution && !recovering && !ghost && program?.state === 'completed' ? t("Done") : eta}</span>{/if}
         </div>
         <span class="float-spacer"></span>
-        <RunChip message={choosingRun ? t('Preparing…') : message} gates={statusGates} tone={statusTone} />
+        {#if simulating}<div class="sim-chip">{message}</div>
+        {:else}<RunChip message={choosingRun ? t('Preparing…') : message} gates={statusGates} tone={statusTone} />{/if}
       </div>
       <div class="run-layers">
-        {#if canRecover && !recoveryEditor}
+        {#if canRecover && !recoveryEditor && !simulating}
           <button class="legend-chip recovery-toggle" onclick={() => showRecovery = !showRecovery}>
             {recovering ? t("Back to controls") : t("Adjust restart…")}
           </button>
         {/if}
-        {#if recovering && !showLayers}
+        {#if recovering}
           <span class="recovery-key"><i></i>{t("Selected restart")}</span>
           <span class="recovery-key finished-key"><i></i>{t("Completed")}</span>
-          <button class="legend-chip" onclick={() => showLayers = true}>{t("Display layers…")}</button>
-        {:else if layersOpen || recovering}
-          {#each LAYERS as [layer, label]}
-            <button class="legend-chip" class:off={!ui.layerShown(layer)} onclick={() => ui.toggleLayer(layer)}>
-              <svg class="sample" viewBox="0 0 36 12" aria-hidden="true">
-                {#if layer === 'pierce'}<circle class="mark pierce" cx="18" cy="6" r="3"/>{:else}<path class="path {layer}" d="M2 6H34"/>{/if}
-              </svg>
-              {t(label)}
-            </button>
-          {/each}
-          {#if recovering}<button class="legend-chip" onclick={() => showLayers = false}>{t("Done")}</button>
-          {:else}<button class="legend-chip" onclick={() => (layersOpen = false)}>{t("Hide layers")}</button>{/if}
-        {:else}
-          <button class="legend-chip" onclick={() => (layersOpen = true)}>{t("Layers…")}</button>
         {/if}
-        <span class="spacer"></span>
-        {#if !recovering || showLayers}
-          <div class="seg small">
-            <button class:on={ui.travelMode === 'next'} onclick={() => ui.setTravelMode('next')}>{t("Next move")}</button>
-            <button class:on={ui.travelMode === 'all'} onclick={() => ui.setTravelMode('all')}>{t("All moves")}</button>
+        <Menu label={t("Display")} icon="ic-eye" up left>
+          <div class="kinds">
+            {#each kinds as [layer, label] (layer)}
+              {@const on = ui.layerShown(layer)}
+              <button role="menuitemcheckbox" aria-checked={on} onclick={() => ui.toggleLayer(layer)}>
+                <i class="ic ic-check" class:blank={!on}></i>
+                <svg class="sample" viewBox="0 0 36 12" aria-hidden="true">
+                  {#if layer === 'pierce'}<circle class="mark pierce" cx="18" cy="6" r="3"/>{:else}<path class="path {layer}" d="M2 6H34"/>{/if}
+                </svg>
+                {t(label)}
+              </button>
+            {/each}
           </div>
-        {/if}
+          <button class="line" role="menuitemcheckbox" aria-checked={ui.travelMode === 'all'} onclick={() => ui.setTravelMode(ui.travelMode === 'all' ? 'next' : 'all')}>
+            <i class="ic ic-check" class:blank={ui.travelMode !== 'all'}></i>{t("Every move at once")}
+          </button>
+          {#if material}
+            <button role="menuitemcheckbox" aria-checked={valuesOpen} onclick={() => (valuesOpen = !valuesOpen)}>
+              <i class="ic ic-check" class:blank={!valuesOpen}></i>{t("Material values")}
+            </button>
+          {/if}
+        </Menu>
       </div>
       <div class="canvas-zoom">
         <button onclick={fit} title={t("Fit job")}><i class="ic ic-fit"></i></button>
-        <button onclick={() => view.zoom(1.25)} title={t("Zoom in")}><i class="ic ic-plus"></i></button>
-        <button onclick={() => view.zoom(0.8)} title={t("Zoom out")}><i class="ic ic-minus"></i></button>
-        <span class="zoom-percent">{view.percent}%</span>
       </div>
     {/snippet}
   </Stage>
 
-  {#if doc.completed_sheet && !running && !recovering}
+  {#if doc.completed_sheet && !running && !recovering && !simulating}
     <div class="sheet-complete">
       <span><strong>{t("Sheet complete")}</strong><small>{t("Inspect the parts and remaining material.")}</small></span>
       <button class="btn btn-ghost" onclick={() => remnant = doc.completed_sheet}>{t("Save remaining sheet")}</button>
     </div>
   {/if}
-  {#if !recovering}
-  <RunControls onaction={act} busy={reviewing} showStop={!compact} explain={false} />
-  {/if}
+  {#if simulating}<SimulationPlayer {timeline} />
+  {:else if !recovering}<RunControls onaction={act} busy={reviewing} showStop={!compact} explain={false} />{/if}
 </section>
 
-{#if !compact || recovering}
-  {#if recovering}<Recovery onresume={() => act('resume')} {reviewing} />{:else}<RunSide />{/if}
+{#if simulating}<SimulationSide {timeline} />{/if}
+{#if recovering}<Recovery onresume={() => act('resume')} {reviewing} />
+{:else if !compact}
+  <!-- Out of sight during the simulation, but not gone: a measurement begun there goes on. -->
+  <div class="machine-side" class:away={simulating}><RunSide /></div>
 {/if}
 {#if remnant}<RemnantInspector id={remnant} onclose={() => remnant = null} />{/if}
 {#if preflight}<FlightChecklist initial={preflight} onclose={() => (preflight = null)} />{/if}
 
 <style>
+.machine-side { display:contents; }
+.machine-side.away { display:none; }
+/* The simulation has a colour of its own: its button, its head, its player and the edge of the drawing. */
+.sim-toggle { display:inline-flex; align-items:center; gap:8px; min-height:52px; padding:0 16px; border:2px solid var(--sim); border-radius:12px; background:var(--panel); color:var(--sim); font:inherit; font-weight:700; cursor:pointer; }
+.sim-toggle .ic { width:20px; height:20px; }
+.sim-toggle.on { background:var(--sim); color:var(--sim-ink); }
+.sim-toggle:disabled { opacity:.42; cursor:not-allowed; }
+.sim-chip { display:flex; align-items:center; min-height:52px; max-width:420px; padding:0 16px; border-radius:12px; background:var(--sim-soft); color:var(--ink); font-weight:600; }
+.run-panel :global(.canvas.simulating)::after { content:''; position:absolute; inset:0; border:4px solid var(--sim); pointer-events:none; }
 .recovery-toggle { min-height:44px; }
 .panel-head.compact { display:grid; grid-template-columns:auto minmax(0,1fr); gap:5px 14px; min-height:66px; padding:9px 12px; }
 .crumb { grid-column:1 / -1; min-width:0; }
@@ -420,12 +516,11 @@
 .recovery-key i { width:22px; height:3px; background:var(--hold); }
 .finished-key i { background:var(--ink-3); opacity:.45; }
 .run-layers { position:absolute; left:14px; bottom:14px; display:flex; flex-wrap:wrap; gap:6px; align-items:center; max-width:calc(100% - 260px); }
-.run-layers .seg, .run-layers .legend-chip { background:var(--panel); }
-.run-layers .spacer { display:none; }
+.run-layers .legend-chip, .run-layers :global(.menu > .btn) { background:var(--panel); }
+.kinds { display:grid; grid-template-columns:1fr 1fr; }
+.kinds .sample { width:36px; height:12px; flex:none; overflow:visible; }
 .run-float .run-meta { min-height:52px; padding:0 12px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
 .float-spacer { flex:1; }
 .run-float { position:absolute; left:14px; right:14px; top:14px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 .run-float .seg { background:var(--panel); }
-.zoom-percent { display:inline-flex; align-items:center; padding:0 8px; font-size:var(--t-sm); color:var(--ink-3); font-variant-numeric:tabular-nums; }
-.values-toggle { flex:none; min-height:44px; min-width:44px; padding:0 10px; border:0; background:transparent; color:var(--accent); font:inherit; font-size:var(--t-sm); cursor:pointer; }
 </style>

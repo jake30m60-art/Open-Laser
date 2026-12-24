@@ -54,7 +54,6 @@ const PATTERNS: Array<[RegExp, (match: RegExpMatchArray) => string]> = [
   [/^([^:;]+) is active$/, (m) => t('Please wait: {0} is in progress.', t(m[1]!.toLowerCase()))],
   [/machine files have no \S+/, () => t('Alarm: machine backup is missing a setting. Tap for details.')],
   [/missing setting \S+/, () => t('The machine files are missing a setting. Re-import the machine backup in Settings.')],
-  [/^setting \S+: /, () => t('A machine setting is not valid. Check the machine backup in Settings.')],
   [/no reply to \S+ of register/, () => t('The controller did not answer. Check its power and network cable.')],
   [/^socket: /, () => t('Could not open a network connection to the controller.')],
   [/the controller refused/, () => t('The controller refused a command, even when it was sent again. Check the machine before continuing.')],
@@ -78,26 +77,69 @@ function templateList(): Array<[RegExp, string]> {
   return templates;
 }
 
-/**
- * A server text in the operator's language: as the catalog has it, as one
- * of its texts with placeholders (the values themselves translated where
- * the catalog knows them), as "Prefix: rest", or clause by clause. Unknown
- * words stay as they are.
- */
-export function serverText(raw: string, depth = 0): string {
+/** Where one sentence ends and the next begins. */
+const NEXT_SENTENCE = /[.!?] [A-Z]/;
+
+/** Whether a placeholder of `key` took in a sentence that is not its own:
+ *  only a value that ends the text, or stands in quotes, may hold several. */
+const overran = (key: string, values: Record<string, string>): boolean =>
+  Object.entries(values).some(([name, value]) => {
+    const place = `{${name.slice(1)}}`;
+    return NEXT_SENTENCE.test(value) && !key.endsWith(place) && !key.includes(`“${place}”`);
+  });
+
+/** A text the catalog has as it is, or with placeholders: the values
+ *  themselves are translated where the catalog knows them. */
+function listedText(raw: string, depth: number): string | null {
   const whole = t(raw);
-  if (whole !== raw || depth > 4) return whole;
+  if (whole !== raw) return whole;
   for (const [pattern, key] of templateList()) {
     const match = raw.match(pattern);
-    if (!match?.groups) continue;
+    if (!match?.groups || overran(key, match.groups)) continue;
     const values = Object.keys(match.groups).sort().map((name) => serverText(match.groups![name]!, depth + 1));
     return t(key, ...values);
   }
+  return null;
+}
+
+/** Sentence by sentence, or two together where the catalog has them so. */
+function sentencesText(sentences: string[], depth: number): string {
+  const said: string[] = [];
+  for (let at = 0; at < sentences.length; at++) {
+    const pair = at + 1 < sentences.length ? listedText(`${sentences[at]} ${sentences[at + 1]}`, depth) : null;
+    said.push(pair ?? serverText(sentences[at]!, depth));
+    if (pair) at++;
+  }
+  return said.join(' ');
+}
+
+/**
+ * A server text in the operator's language: as the catalog has it, sentence
+ * by sentence, as "Prefix: rest", or clause by clause. Unknown words stay as
+ * they are.
+ */
+export function serverText(raw: string, depth = 0): string {
+  if (depth > 4) return t(raw);
+  const listed = listedText(raw, depth);
+  if (listed !== null) return listed;
+  const sentences = raw.split(/(?<=[.!?]) (?=[A-Z])/);
+  if (sentences.length > 1) return sentencesText(sentences, depth + 1);
   const prefixed = raw.match(/^([A-Za-z][\w /-]{0,40}): (.+)$/s);
   if (prefixed) return `${t(prefixed[1]!)}: ${serverText(prefixed[2]!, depth + 1)}`;
   if (raw.includes('; ')) return raw.split('; ').map((part) => serverText(part, depth + 1)).join('; ');
   return raw;
 }
+
+/** Contours are counted from 0 in the server and from 1 on the screen. */
+const numbered = (raw: string): string => raw
+  .replace(/\bcontours (\d+) and (\d+)\b/g, (_, a: string, b: string) => `contours ${+a + 1} and ${+b + 1}`)
+  .replace(/\bcontour (\d+)\b/g, (_, a: string) => `contour ${+a + 1}`);
+
+/** What the machine files or a material call a setting, and what is wrong. */
+const BAD_SETTING = /^setting (\S+): (.+)$/s;
+const NOT_CALCULATED = /^the cutting path could not be calculated: (.+)$/s;
+/** Words of the wire protocol: nothing an operator can act on by themselves. */
+const PROTOCOL = /^(frame is \d|declared length|checksum |unit byte|function byte|word count|response \S+ is|record at word|block of \d+ words|\S+ block has|value bytes|carried words|interpolation cycle|coordinate divisor|The interpolation data)/;
 
 /** A vendor parameter path such as `ManuParam.FC.ShortNoUpMaxLength`. */
 const PARAMETER = /\b[A-Z]\w*Param\.[\w.]+/g;
@@ -112,7 +154,7 @@ const HOME_HEAD = /^Home the head\b/;
  * caused by alarms that one action clears names that action instead.
  */
 export function plain(reason: string | null | undefined, alarms: AlarmView[] = []): Plain {
-  const raw = (reason ?? '').trim();
+  const raw = numbered((reason ?? '').trim());
   if (!raw) return { text: '', detail: null };
   const blocking = alarms.filter((alarm) => alarm.blocking);
   if (raw.startsWith('alarms are active') && blocking.length > 0 && blocking.every((alarm) => HOME_HEAD.test(alarm.fix))) {
@@ -123,6 +165,22 @@ export function plain(reason: string | null | undefined, alarms: AlarmView[] = [
   // The catalog's own German for this very text comes before any rewording.
   const listed = t(raw);
   if (listed !== raw) return { text: sentence(listed), detail: null };
+  const path = raw.match(NOT_CALCULATED);
+  if (path) {
+    const inner = plain(path[1]);
+    if (inner.text !== sentence(path[1]!)) return { text: inner.text, detail: raw };
+    return { text: t('The cutting path could not be calculated. Repair the drawing, or check speed, power and pressure of the material.'), detail: raw };
+  }
+  const setting = raw.match(BAD_SETTING);
+  if (setting) {
+    const name = setting[1]!.split('.').pop();
+    const why = serverText(setting[2]!);
+    const wrong = why === setting[2] ? t('Setting {0} is not valid.', name) : t('Setting {0} is not valid: {1}.', name, why);
+    return { text: `${wrong} ${t('Check it in the material or in the machine backup.')}`, detail: raw };
+  }
+  if (/^Failed to (deserialize|parse) the (JSON|request) body/.test(raw)) return { text: t('A value entered here is not possible. Check the numbers and try again.'), detail: raw };
+  if (PROTOCOL.test(raw)) return { text: t('The controller sent or refused something unexpected. Reconnect; if it returns, switch the controller off and on.'), detail: raw };
+  if (/\btask \d+ panicked|^task \d+ was cancelled/.test(raw)) return { text: t('Something went wrong inside OpenLaser. Try again; if it returns, restart OpenLaser.'), detail: raw };
   for (const [pattern, word] of PATTERNS) {
     const match = raw.match(pattern);
     if (match) {

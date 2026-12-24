@@ -62,7 +62,7 @@ describe('import review', () => {
     const review = clean();
     review.repairs.gaps.push({ at: { x: 0, y: 0 }, size: 0.01, layer: '0' }, { at: { x: 0, y: 0 }, size: 0.04, layer: '0' });
     review.repairs.mirrored.push({ at: { x: 0, y: 0 }, size: 0, layer: '0' });
-    expect(repairLines(review.repairs)).toEqual(['2 gaps closed, the widest 0.040 mm', '1 upside-down entity mirrored into place']);
+    expect(repairLines(review.repairs)).toEqual(['2 gaps closed (up to 0.040 mm)', '1 element drawn upside down turned over']);
     review.open = [1];
     review.crossing = [0];
     expect(contourKinds(review)).toEqual(['crossing', 'open']);

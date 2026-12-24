@@ -49,6 +49,49 @@ const FIT_SHARE: f64 = 0.7;
 /// The most samples one curve may need before approximation gives up.
 const MAX_SAMPLES: usize = 1_000_000;
 
+/// Where the lines or circles two curves lie on cross, nearest to `near`.
+#[must_use]
+pub fn corner(first: &Curve, second: &Curve, near: Point) -> Option<Point> {
+    let along = |start: Point, end: Point| (end - start) * (1. / start.distance(end).max(SAME));
+    let found = match (*first, *second) {
+        (Curve::Line { start, end }, Curve::Line { start: other, end: far }) => {
+            let (way, across) = (along(start, end), along(other, far));
+            let slant = way.cross(across);
+            if slant.abs() < 1e-3 {
+                Vec::new()
+            } else {
+                vec![start + way * ((other - start).cross(across) / slant)]
+            }
+        }
+        (Curve::Line { start, end }, Curve::Arc { center, radius, .. })
+        | (Curve::Arc { center, radius, .. }, Curve::Line { start, end }) => {
+            on_circle(start, along(start, end), center, radius)
+        }
+        (Curve::Arc { center, radius, .. }, Curve::Arc { center: other, radius: wide, .. }) => {
+            let apart = center.distance(other);
+            if apart < SAME {
+                Vec::new()
+            } else {
+                // Both crossings lie on one line across the line of centres.
+                let way = along(center, other);
+                let foot = (apart * apart + radius * radius - wide * wide) / (2. * apart);
+                on_circle(center + way * foot, way.perpendicular(), center, radius)
+            }
+        }
+    };
+    found.into_iter().min_by(|p, q| p.distance(near).total_cmp(&q.distance(near)))
+}
+
+/// Where the line through `on` along the unit vector `along` crosses a circle.
+fn on_circle(on: Point, along: Point, center: Point, radius: f64) -> Vec<Point> {
+    let foot = on + along * (center - on).dot(along);
+    let square = radius * radius - foot.distance(center).powi(2);
+    if square < 0. {
+        return Vec::new();
+    }
+    vec![foot + along * square.sqrt(), foot - along * square.sqrt()]
+}
+
 /// Appends the fewest lines and arcs found greedily through `points`, each
 /// the longest that keeps every point and every chord's middle within
 /// `tolerance`. Repeated points are ignored; fewer than two distinct points
@@ -290,6 +333,26 @@ pub fn deviation(
 mod tests {
     use super::*;
     use crate::geometry::Contour;
+
+    #[test]
+    fn curves_make_their_corner_where_they_would_meet() {
+        let line = |a: [f64; 2], b: [f64; 2]| Curve::Line {
+            start: Point::new(a[0], a[1]),
+            end: Point::new(b[0], b[1]),
+        };
+        let near = Point::new(5., 1.);
+        let at = |a: &Curve, b: &Curve| corner(a, b, near);
+        let (flat, steep) = (line([0., 0.], [1., 0.]), line([5., 9.], [5., 8.]));
+        assert!(at(&flat, &steep).is_some_and(|p| p.distance(Point::new(5., 0.)) < 1e-9));
+        assert!(at(&flat, &line([0., 1.], [9., 1.])).is_none());
+        let circle = Curve::circle(Point::new(2., 0.), 3.);
+        assert!(at(&flat, &circle).is_some_and(|p| p.distance(Point::new(5., 0.)) < 1e-9));
+        assert!(at(&circle, &line([0., 4.], [1., 4.])).is_none());
+        let other = Curve::circle(Point::new(6., 0.), 3.);
+        let high = Point::new(4., 5_f64.sqrt());
+        assert!(at(&circle, &other).is_some_and(|p| p.distance(high) < 1e-9));
+        assert!(at(&circle, &Curve::circle(Point::new(20., 0.), 3.)).is_none());
+    }
 
     /// The distance both ways between the fit and a dense sampling of the
     /// curve it replaces.

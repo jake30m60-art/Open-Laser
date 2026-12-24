@@ -3,8 +3,11 @@
 //! Bounded Sparrow searches over conservative polygons. Output is only rigid
 //! transforms of the original curves. No I/O, compiler or controller access.
 
+mod kinds;
+mod outline;
 mod polygon;
 mod remnant;
+mod rows;
 mod search;
 mod tile;
 
@@ -22,6 +25,9 @@ pub use search::LIVE_INTERVAL;
 pub struct Item {
     /// Current geometry in drawing coordinates.
     pub contours: Vec<Contour>,
+    /// Paths cut outside the outline, such as its leads, each kept clear of
+    /// other parts where it lies. They turn and move with the part.
+    pub leads: Vec<Contour>,
     /// Required copies, including the original.
     pub quantity: usize,
 }
@@ -49,7 +55,7 @@ pub struct Request {
     pub items: Vec<Item>,
     /// Operator distances and rotations.
     pub settings: NestSettings,
-    /// Additional outward reach of leads, kerf and seam treatments.
+    /// Additional reach all round every part, such as half the kerf.
     pub machining_clearance: f64,
     /// What one sheet may hold.
     pub sheet_limit: SheetLimit,
@@ -146,13 +152,14 @@ pub struct SheetSolution {
     pub layout: Solution,
 }
 
-/// Place all requested copies across `sheets`. Many copies of one part
-/// first fill whole plain rectangular sheets in rows and columns, flush at
-/// zero spacing; the rest is searched, largest parts first: each
-/// copy goes on the first open sheet with room, else on a new sheet of the
-/// first kind that still has one left and can hold it, so earlier kinds (a
-/// remnant, say) fill before later ones. The last sheet is then compressed
-/// with the remaining time when it is a plain rectangle. The request's own
+/// Place all requested copies across `sheets`. Copies of one part lie in
+/// straight rows on plain rectangular sheets, flush at zero spacing, unless
+/// a search finds clearly better. Different parts are searched together,
+/// largest first: each copy goes on the first open sheet with room, else on
+/// a new sheet of the first kind that still has one left and can hold it,
+/// so earlier kinds (a remnant, say) fill before later ones. The last sheet
+/// is then compressed with the remaining time when it is a plain rectangle.
+/// Free rotation lines parts up by their long edges. The request's own
 /// stock fields are ignored; its items, settings and limits apply to every
 /// sheet. The result lists sheets in the order of their kinds.
 ///
@@ -173,9 +180,13 @@ pub fn nest_sheets(
         .build()
         .map_err(|e| Error::new(format!("could not start nesting workers: {e}")))?;
     pool.install(|| {
-        let mut live = search::Live::new(&live);
-        let mut solutions = search::run_sheets(request, sheets, cancel, &progress, &mut live)?;
+        // The same part laid out more than once is one part here.
+        let kinds = kinds::Kinds::new(&request.items, request.settings.rotation);
+        let request = Request { items: kinds.items.clone(), ..request.clone() };
+        let show = |found: &[SheetSolution], changed: usize| live(&kinds.split(found), changed);
+        let mut live = search::Live::new(&show);
+        let mut solutions = search::run_sheets(&request, sheets, cancel, &progress, &mut live)?;
         solutions.sort_by_key(|s| s.sheet);
-        Ok(solutions)
+        Ok(kinds.split(&solutions))
     })
 }

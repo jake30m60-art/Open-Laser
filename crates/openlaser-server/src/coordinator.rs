@@ -63,6 +63,8 @@ pub struct Config {
     pub gas_names: [Option<String>; 6],
     /// Where development builds read the UI; embedded builds ignore this path.
     pub ui_dir: PathBuf,
+    /// The parametric sketcher's web build; the page does without when absent.
+    pub cad_dir: PathBuf,
     /// The computer's network, for the connect workflow; none when the
     /// controller is the simulator on loopback.
     pub network: Option<Arc<dyn openlaser_network::os::Os>>,
@@ -388,6 +390,7 @@ impl Coordinator {
                 .as_millis(),
         )
         .unwrap_or_default();
+        coordinator.revisions.edited = coordinator.revisions.draft;
         coordinator.draft_generation = coordinator.revisions.draft;
         if let Err(error) = coordinator.restore_active() {
             coordinator.persistence_error = Some(error.to_string());
@@ -816,14 +819,27 @@ impl Coordinator {
         });
     }
 
+    /// Another draft is open, or this one was edited.
     pub(crate) fn draft_changed(&mut self) {
-        self.queue_draft();
         self.revisions.draft += 1;
+        self.revisions.edited = self.revisions.draft;
+        self.show_draft();
+    }
+
+    /// The paths or the program of the draft were worked out. What it is did
+    /// not change, so an edit made meanwhile still fits it.
+    pub(crate) fn draft_worked_out(&mut self) {
+        self.revisions.draft += 1;
+        self.show_draft();
+    }
+
+    fn show_draft(&mut self) {
+        self.queue_draft();
         self.draft_view = self.draft.as_ref().map(|draft| {
             let mut view = draft.view();
             view.sheets = self.sheet_navigation(draft);
             view.name = self.draft_name(draft);
-            view.revision = self.revisions.draft;
+            view.revision = self.revisions.edited;
             view.generation = self.draft_generation;
             Arc::new(view)
         });
@@ -864,12 +880,15 @@ impl Coordinator {
         self.publish();
     }
 
-    /// Refuses a geometry request made against another draft revision.
+    /// Refuses a request made for the draft before its last edit.
     pub fn check_draft(&self, revision: u64) -> Result<()> {
-        if self.draft.is_none() || self.revisions.draft != revision {
-            return Err(Error::Refused("the draft changed; refresh the edit or pick".into()));
-        }
-        Ok(())
+        let since = self.revisions.edited..=self.revisions.draft;
+        if self.draft.is_some() && since.contains(&revision) { Ok(()) } else { Err(changed()) }
+    }
+
+    /// The draft revision of the last edit.
+    pub(crate) fn edited(&self) -> u64 {
+        self.revisions.edited
     }
 
     // Machine files -------------------------------------------------------------
@@ -1039,77 +1058,20 @@ impl Coordinator {
         Ok(PartView::new(&copy))
     }
 
-    /// What simplifying a part's drawing did; with `save`, the result is
-    /// kept as a new part beside it, and the part itself stays as it is for
-    /// the jobs that use it.
-    pub fn simplified_part(
-        &mut self,
-        id: &Id,
-        result: openlaser_prep::simplify::Simplified,
-        save: bool,
-    ) -> Result<crate::document::SimplifyView> {
-        let part = self.library.part(id)?;
-        let base = format!("{} simplified", part.name.chars().take(100).collect::<String>());
-        // Another simplification of the same part is numbered, not a namesake.
-        let name = (1..=999)
-            .map(|n| if n == 1 { base.clone() } else { format!("{base} {n}") })
-            .find(|name| !self.library.parts().any(|p| &p.name == name))
-            .unwrap_or(base);
-        let mut view = crate::document::SimplifyView {
-            curves_before: result.curves_before,
-            curves_after: result.curves_after,
-            contours_before: part.drawing.contours.len(),
-            contours_after: result.drawing.contours.len(),
-            repeats: result.repeats,
-            specks: result.specks,
-            part: None,
-        };
-        if save {
-            if !result.changed() {
-                return Err(Error::Refused(
-                    "the drawing is already as simple as this tolerance allows".into(),
-                ));
-            }
-            view.part = Some(self.library.add_derived_part(id, &name, result.drawing)?.id);
-            self.library_changed();
-        }
-        Ok(view)
-    }
-
-    /// What repairing a part's contours did; with `save`, the result is kept
-    /// as a new part beside it, and the part itself stays as it is for the
-    /// jobs that use it.
+    /// Keeps a repaired part as a new one called `name`. The part itself stays
+    /// as it is for the jobs that use it.
     pub fn repaired_part(
         &mut self,
         id: &Id,
-        result: openlaser_prep::heal::Healed,
-        save: bool,
+        result: openlaser_prep::mend::Mended,
+        name: &str,
     ) -> Result<crate::document::RepairView> {
-        let part = self.library.part(id)?;
-        let base = format!("{} repaired", part.name.chars().take(100).collect::<String>());
-        let name = (1..=999)
-            .map(|n| if n == 1 { base.clone() } else { format!("{base} {n}") })
-            .find(|name| !self.library.parts().any(|p| &p.name == name))
-            .unwrap_or(base);
-        let mut view = crate::document::RepairView {
-            contours_before: part.drawing.contours.len(),
-            contours_after: result.drawing.contours.len(),
-            gaps: result.gaps,
-            duplicates: result.duplicates,
-            split: result.split,
-            specks: result.specks,
-            unresolved: result.unresolved.clone(),
-            faulty: openlaser_prep::heal::faulty(&part.drawing),
-            part: None,
-        };
-        if save {
-            if !result.changed {
-                return Err(Error::Refused("there is nothing to repair at this tolerance".into()));
-            }
-            view.part = Some(self.library.add_derived_part(id, &name, result.drawing)?.id);
-            self.library_changed();
+        if result.removed.is_empty() && result.added.is_empty() {
+            return Err(Error::Refused("there is nothing to repair".into()));
         }
-        Ok(view)
+        let part = self.library.add_derived_part(id, name, result.drawing.clone())?.id;
+        self.library_changed();
+        Ok(crate::document::RepairView { part: Some(part), ..result.into() })
     }
 
     /// Renames, moves or stars a part.
@@ -1309,8 +1271,9 @@ impl Coordinator {
     }
 
     /// Changes a recipe. The film process it refers to must be another
-    /// recipe for the same laser.
-    pub fn update_recipe(&mut self, id: &Id, change: RecipeChange) -> Result<()> {
+    /// recipe for the same laser. Returns whether the open job cuts with it
+    /// from now on.
+    pub fn update_recipe(&mut self, id: &Id, change: RecipeChange) -> Result<bool> {
         let saved = self.library.recipe(id)?;
         if let Some(expected) = &change.expected_attributes {
             for (key, value) in &change.attributes {
@@ -1358,20 +1321,21 @@ impl Coordinator {
             }
             recipe.attributes = attributes;
         })?;
-        self.refresh_draft_recipe(id);
+        let taken = self.refresh_draft_recipe(id);
         self.library_changed();
-        Ok(())
+        Ok(taken)
     }
 
     /// The open job cuts with copies of its recipes: an edit saved in the
     /// library reaches them at once, its material, film and layer recipes
     /// alike. A running or paused job keeps what it was started with.
-    fn refresh_draft_recipe(&mut self, id: &Id) {
+    /// Returns whether it took anything new.
+    fn refresh_draft_recipe(&mut self, id: &Id) -> bool {
         if self.idle().is_err() || self.held.is_some() {
-            return;
+            return false;
         }
-        let Ok(fresh) = self.library.recipe(id).cloned() else { return };
-        let Some(draft) = self.draft.as_mut() else { return };
+        let Ok(fresh) = self.library.recipe(id).cloned() else { return false };
+        let Some(draft) = self.draft.as_mut() else { return false };
         let mut changed = false;
         let mut take = |slot: &mut Option<openlaser_library::Recipe>| {
             if let Some(recipe) = slot
@@ -1390,6 +1354,7 @@ impl Coordinator {
         if changed {
             self.reprepare();
         }
+        changed
     }
 
     /// Recipes that showed a bare selector before the selections had
@@ -1870,7 +1835,8 @@ impl Coordinator {
         grouping.validate(contours.len()).map_err(Error::Request)?;
         let mut claimed = std::collections::BTreeSet::new();
         for selection in machining {
-            if selection.contours.is_empty() || selection.own.is_empty() {
+            let sets = !selection.own.is_empty() || selection.inner.is_some();
+            if selection.contours.is_empty() || !sets {
                 return Err(Error::Request("a copied selection sets nothing".into()));
             }
             if selection.contours.iter().any(|&c| c >= contours.len() || !claimed.insert(c)) {
@@ -2148,9 +2114,11 @@ impl Coordinator {
     }
 
     pub(crate) fn prepared(&mut self, work: Preparation) -> Result<()> {
-        self.check_draft(work.revision)?;
+        if self.draft.is_none() || self.revisions.draft != work.revision {
+            return Err(changed());
+        }
         self.draft = Some(work.draft);
-        self.draft_changed();
+        self.draft_worked_out();
         Ok(())
     }
 
@@ -2185,23 +2153,7 @@ impl Coordinator {
                 "the recipe is for the other laser; switch mode first".into(),
             ));
         }
-        let bundle =
-            self.bundle.as_ref().ok_or_else(|| Error::Refused("no machine files".into()))?;
-        let scale = self.scale().or_else(|_| {
-            // Offline, plan against the files' own geometry; the run rebinds.
-            openlaser_xml::recipe::machine(bundle)
-                .and_then(|m| vendor::coordinate(m.counts_per_mm[0].round(), 1))
-                .map_err(Error::from)
-        })?;
-        let manual_focus = recipe.laser == LaserMode::Co2 && self.config.co2_manual_focus;
-        let binder = Binder {
-            dry_run,
-            manual_focus,
-            film: false,
-            scale,
-            timeouts: self.soft.timeouts,
-            cut_passes: draft.current.features.passes.unwrap_or(1),
-        };
+        let (bundle, binder) = self.binder(draft, recipe.laser, dry_run)?;
         let settings = draft::settings(bundle, recipe, binder)?;
         if let Some(profile) = &draft.current.correction {
             let bed = crate::correction::bed(self)?;
@@ -2236,8 +2188,34 @@ impl Coordinator {
             settings,
             film,
             layered,
-            scale,
+            scale: binder.scale,
         })
+    }
+
+    /// The machine files, and what else binding a draft's recipes takes.
+    pub(crate) fn binder(
+        &self,
+        draft: &Draft,
+        laser: LaserMode,
+        dry_run: bool,
+    ) -> Result<(&Bundle, Binder)> {
+        let bundle =
+            self.bundle.as_ref().ok_or_else(|| Error::Refused("no machine files".into()))?;
+        let scale = self.scale().or_else(|_| {
+            // Offline, plan against the files' own geometry; the run rebinds.
+            openlaser_xml::recipe::machine(bundle)
+                .and_then(|m| vendor::coordinate(m.counts_per_mm[0].round(), 1))
+                .map_err(Error::from)
+        })?;
+        let binder = Binder {
+            dry_run,
+            manual_focus: laser == LaserMode::Co2 && self.config.co2_manual_focus,
+            film: false,
+            scale,
+            timeouts: self.soft.timeouts,
+            cut_passes: draft.current.features.passes.unwrap_or(1),
+        };
+        Ok((bundle, binder))
     }
 
     pub(crate) fn preflight_stamp(&self) -> String {
@@ -2283,7 +2261,7 @@ impl Coordinator {
         if let Some(draft) = &mut self.draft {
             install_compiled(draft, result);
         }
-        self.draft_changed();
+        self.draft_worked_out();
         if self.operation.is_none() && self.held.is_none() {
             self.execution_changed(None);
         }
@@ -2402,6 +2380,11 @@ impl Coordinator {
         self.publish();
         Ok(self.operation_serial)
     }
+}
+
+/// The refusal of a request or a result for an older draft.
+fn changed() -> Error {
+    Error::Refused("the draft changed; refresh the edit or pick".into())
 }
 
 /// Refuses a compiled job of a nested draft whose cutting moves leave the

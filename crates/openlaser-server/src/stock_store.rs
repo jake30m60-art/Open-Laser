@@ -572,18 +572,18 @@ fn trace_area(curve: &Curve) -> Contour {
 }
 
 fn footprints(contours: &[Contour], group: &[usize]) -> Vec<Contour> {
-    let outer = group
+    // An outline drawn in pieces leaves the hole of the shape it makes.
+    let shapes =
+        openlaser_prep::assembled(group.iter().filter_map(|i| contours.get(*i)).cloned().collect());
+    let outer = shapes
         .iter()
-        .filter_map(|i| contours.get(*i))
         .filter(|c| c.is_closed())
         .max_by(|a, b| a.signed_area().abs().total_cmp(&b.signed_area().abs()));
     outer.map_or_else(
         || {
-            group
+            shapes
                 .iter()
-                .flat_map(|i| {
-                    contours[*i].curves.iter().filter(|curve| curve.length() > 0.).map(trace_area)
-                })
+                .flat_map(|c| c.curves.iter().filter(|curve| curve.length() > 0.).map(trace_area))
                 .collect()
         },
         |outer| vec![outer.clone()],
@@ -751,24 +751,32 @@ impl Coordinator {
     }
 
     /// Adds what the ending job cut to the sheet's cuts: every cutting path
-    /// of a completed job, the passes done of a stopped one, in machine
-    /// millimetres. A dry run or a frame cuts nothing.
+    /// of a completed job, what is confirmed of a stopped one, in machine
+    /// millimetres. After a pause the execution is only the remainder, so
+    /// the retained original job tells what was cut. A dry run or a frame
+    /// cuts nothing.
     pub(crate) fn record_sheet_cuts(&mut self, completed: bool) {
         let Some(execution) = self.execution.clone().filter(|e| !e.frame) else { return };
         if self.held.as_ref().is_some_and(|h| h.dry_run) {
             return;
         }
-        let done = if completed {
-            usize::MAX
-        } else {
-            execution.progress(&self.machine.state()).map_or(0, |p| p.completed)
-        };
-        let zero = execution.sheet_offset;
+        let state = self.machine.state();
         let mut cuts = (*self.sheet_cuts).clone();
-        for m in &execution.compiled.moves {
-            let cut = !matches!(m.kind, crate::document::PathKind::Travel);
-            if cut && m.pass.is_some_and(|p| p < done) && m.points.len() > 1 {
-                cuts.push(m.points.iter().map(|p| [p[0] + zero[0], p[1] + zero[1]]).collect());
+        if let Some(recovery) = self.recovery.as_mut().filter(|r| r.follows(&execution)) {
+            recovery.observe(&state, Some(&execution));
+            cuts.extend(recovery.cut_paths());
+        } else {
+            let done = if completed {
+                usize::MAX
+            } else {
+                execution.progress(&state).map_or(0, |p| p.completed)
+            };
+            let zero = execution.sheet_offset;
+            for m in &execution.compiled.moves {
+                let cut = !matches!(m.kind, crate::document::PathKind::Travel);
+                if cut && m.pass.is_some_and(|p| p < done) && m.points.len() > 1 {
+                    cuts.push(m.points.iter().map(|p| [p[0] + zero[0], p[1] + zero[1]]).collect());
+                }
             }
         }
         // Bounded: a sheet engraved many times keeps its newest marks.

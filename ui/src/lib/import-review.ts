@@ -2,6 +2,8 @@
 // kept: a choice to make (layers, an ambiguous scale), something repaired,
 // or something to check (size, open or self-crossing shapes).
 import type { ImportLayer, ImportReview, Repairs, SvgScale } from '../api';
+import { t } from '../i18n/index';
+import { quantity } from './units.svelte';
 
 /** The scales a pixel-sized SVG can be read at. */
 export const SCALES: readonly (readonly [SvgScale, string])[] = [
@@ -33,17 +35,16 @@ export function toggleLayer(layers: readonly ImportLayer[], name: string, on: bo
   return layers.filter((layer) => (layer.name === name ? on : layer.imported)).map((layer) => layer.name);
 }
 
-const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
-
 /** One line for each kind of repair made. */
 export function repairLines(repairs: Repairs): string[] {
   const lines: string[] = [];
   if (repairs.gaps.length) {
     const widest = Math.max(...repairs.gaps.map((gap) => gap.size));
-    lines.push(`${plural(repairs.gaps.length, 'gap', 'gaps')} closed, the widest ${widest.toFixed(3)} mm`);
+    const wide = quantity(widest, 'mm', 3);
+    lines.push(repairs.gaps.length === 1 ? t('1 gap closed ({0})', wide) : t('{0} gaps closed (up to {1})', repairs.gaps.length, wide));
   }
-  if (repairs.duplicates.length) lines.push(`${plural(repairs.duplicates.length, 'repeated line or arc', 'repeated lines and arcs')} removed`);
-  if (repairs.mirrored.length) lines.push(`${plural(repairs.mirrored.length, 'upside-down entity', 'upside-down entities')} mirrored into place`);
+  if (repairs.duplicates.length) lines.push(repairs.duplicates.length === 1 ? t('1 line drawn twice removed') : t('{0} lines drawn twice removed', repairs.duplicates.length));
+  if (repairs.mirrored.length) lines.push(repairs.mirrored.length === 1 ? t('1 element drawn upside down turned over') : t('{0} elements drawn upside down turned over', repairs.mirrored.length));
   return lines;
 }
 

@@ -61,7 +61,7 @@ async fn disk(directory: &Path, relative: &Path) -> Response {
 
 /// The request path as a relative file path, refusing anything that could
 /// leave the directory.
-fn safe_relative(path: &str) -> Option<PathBuf> {
+pub(crate) fn safe_relative(path: &str) -> Option<PathBuf> {
     let trimmed = path.trim_start_matches('/');
     if trimmed.is_empty() {
         return Some(PathBuf::from("index.html"));
@@ -70,7 +70,7 @@ fn safe_relative(path: &str) -> Option<PathBuf> {
     relative.components().all(|c| matches!(c, Component::Normal(_))).then(|| relative.to_path_buf())
 }
 
-fn content_type(path: &Path) -> &'static str {
+pub(crate) fn content_type(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()) {
         Some("html") => "text/html; charset=utf-8",
         Some("js") => "text/javascript; charset=utf-8",

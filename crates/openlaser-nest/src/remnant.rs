@@ -5,7 +5,7 @@
 //! such as a strip cut off, is taken away from the sheet's own outline.
 
 use crate::Error;
-use crate::polygon::{CHECK_REACH, contains, polygon};
+use crate::polygon::{CHECK_REACH, contains, distance, polygon};
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay::{IntOverlayOptions, Overlay};
 use i_overlay::core::overlay_rule::OverlayRule;
@@ -89,23 +89,6 @@ fn contour(layer: &str, ring: &[IntPoint<i64>]) -> Contour {
             .map(|(&start, &end)| Curve::Line { start, end })
             .collect(),
     }
-}
-
-fn distance(boundary: &[Point], p: Point) -> f64 {
-    boundary
-        .iter()
-        .zip(boundary.iter().cycle().skip(1))
-        .map(|(&a, &b)| {
-            let d = b - a;
-            let length = d.x * d.x + d.y * d.y;
-            let t = if length > 0. {
-                (((p.x - a.x) * d.x + (p.y - a.y) * d.y) / length).clamp(0., 1.)
-            } else {
-                0.
-            };
-            p.distance(a.lerp(b, t))
-        })
-        .fold(f64::INFINITY, f64::min)
 }
 
 #[cfg(test)]

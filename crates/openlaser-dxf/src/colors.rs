@@ -95,6 +95,31 @@ pub(crate) fn name(rgb: [u8; 3]) -> String {
     }
 }
 
+/// Whether a layer is one import made for a colour, as `0 Red` or
+/// `#FF0000`: in such a file the colour says what is done with a shape.
+#[must_use]
+pub fn is_color_layer(layer: &str) -> bool {
+    const NAMES: [&str; 10] = [
+        "Red",
+        "Yellow",
+        "Green",
+        "Cyan",
+        "Blue",
+        "Magenta",
+        "White",
+        "Black",
+        "Grey",
+        "Light grey",
+    ];
+    let hex = |word: &str| {
+        word.strip_prefix('#').is_some_and(|digits| {
+            digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit())
+        })
+    };
+    layer.rsplit(' ').next().is_some_and(hex)
+        || NAMES.iter().any(|name| layer.strip_suffix(name).is_some_and(|rest| rest.ends_with(' ')))
+}
+
 /// A colour from group 62 (an index; negative when the layer is off) or
 /// 420 (a true colour), the true colour first.
 pub(crate) fn from_groups(index: Option<f64>, true_color: Option<f64>) -> Color {

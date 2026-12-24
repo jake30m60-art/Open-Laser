@@ -33,6 +33,47 @@ async fn setup(shared: &Shared) {
     machine::prepare(shared).await.unwrap();
 }
 
+/// The paths and the program of a draft follow from it. An operator who
+/// moves a part while they are worked out still moves the part they see.
+#[tokio::test]
+async fn an_edit_fits_the_draft_until_its_next_edit() {
+    let (_simulator, shared) = start("revision-edits").await;
+    setup(&shared).await;
+    let before = shared.lock().await.document().draft.unwrap().revision;
+    shared.lock().await.set_features(Features::default()).unwrap();
+    let seen = shared.lock().await.document();
+    machine::prepare(&shared).await.unwrap();
+    machine::compile(&shared, false).await.unwrap();
+    let mut c = shared.lock().await;
+    let ready = c.document();
+    assert!(ready.draft_revision > seen.draft_revision, "the page hears of the program");
+    let (seen, ready) = (seen.draft.unwrap(), ready.draft.unwrap());
+    assert!(ready.compiled.is_some() && seen.compiled.is_none());
+    assert_eq!(ready.revision, seen.revision);
+    c.check_draft(seen.revision).unwrap();
+    assert!(c.check_draft(before).is_err());
+    c.set_features(Features::default()).unwrap();
+    assert!(c.check_draft(seen.revision).is_err());
+}
+
+#[tokio::test]
+async fn an_edit_overtaken_by_the_next_one_is_no_failure() {
+    use openlaser_server::placement::{PlacementChange, change};
+    let (_simulator, shared) = start("revision-overtaken").await;
+    setup(&shared).await;
+    machine::compile(&shared, false).await.unwrap();
+    let place = async |x: f64| {
+        let revision = shared.lock().await.document().draft.unwrap().revision;
+        change(&shared, PlacementChange::Fixed { origin: [x, 20.] }, revision).await
+    };
+    let (first, second) = tokio::join!(place(10.), place(30.));
+    first.unwrap();
+    second.unwrap();
+    let draft = shared.lock().await.document().draft.unwrap();
+    assert!(draft.compiled.is_some(), "{:?}", draft.error);
+    assert!((draft.origin.unwrap()[0] - 30.).abs() < 1e-9);
+}
+
 fn compile(input: &CompileInputs) -> draft::CompiledJob {
     draft::compile(
         &input.prepared,
@@ -163,6 +204,22 @@ async fn stopped_position_projection_is_strict_and_refuses_ambiguous_crossings()
         resume::locate(&square, 0, start).unwrap(),
         resume::Checkpoint { pass: 0, fraction: 0. }
     );
+    // The controller says where it stands to the micrometre. Beside a corner
+    // that is as near to one step of the path as to the next: one place.
+    let steps: Vec<_> =
+        square.passes[0].pieces.iter().flat_map(|p| p.plan.points.windows(2)).collect();
+    let length = |step: &[[f64; 2]]| (step[1][0] - step[0][0]).hypot(step[1][1] - step[0][1]);
+    let total: f64 = steps.iter().map(|step| length(step)).sum();
+    let mut along = 0.;
+    for step in &steps {
+        // Its start and end are one place, seen above.
+        if (0.05..0.95).contains(&(along / total)) {
+            let seen = step[0].map(|v| (v * 1000.).round() / 1000.);
+            let found = resume::locate(&square, 0, seen).unwrap();
+            assert!((found.fraction * total - along).abs() < 0.05, "{seen:?} {along} {found:?}");
+        }
+        along += length(step);
+    }
     let mut point = job;
     point.passes[0].pass.kind = openlaser_compiler::pass::PassKind::PrePierce;
     point.passes[0].pieces.clear();
@@ -247,8 +304,9 @@ async fn http_edits_are_revision_qualified_and_the_live_stream_clears_and_closes
     let path = format!("/api/draft/features?revision={}", initial.revision);
     let (status, reply) = request(address, "POST", &path, json!(initial.features)).await;
     assert_eq!(status, 200);
-    assert!(reply["draft_revision"].as_u64().unwrap() > initial.revision);
-    assert_eq!(reply["draft"]["revision"], reply["draft_revision"]);
+    let edited = reply["draft"]["revision"].as_u64().unwrap();
+    assert!(edited > initial.revision);
+    assert!(reply["draft_revision"].as_u64().unwrap() > edited, "worked out after the edit");
     let (status, refused) =
         request(address, "POST", &path, json!({"skip_layers": ["stale edit"]})).await;
     assert_eq!(status, 409);

@@ -299,13 +299,15 @@ fn passes(
             group.members.iter().flat_map(|&i| contours[i].sources.iter().copied()).collect();
         sources.sort_unstable();
         sources.dedup();
-        let depth = group.members.first().map_or(0, |&i| contours[i].depth);
+        let (depth, inner) =
+            group.members.first().map_or((0, false), |&i| (contours[i].depth, contours[i].inner));
         lines.push(PreparedContour {
             sources,
             lead_target: None,
             layer: group.layer,
             closed: false,
             depth,
+            inner,
             segments: line.segments(fly.run_up, reverse),
             film: line.cuts(reverse),
         });
@@ -472,6 +474,7 @@ impl Path {
             layer: first.layer.clone(),
             closed: false,
             depth: first.depth,
+            inner: first.inner,
             segments: path.segments,
             film: path.film,
         })
@@ -592,13 +595,13 @@ pub(crate) fn fly(
             if curved == 1 { "it" } else { "them" },
         ));
     }
-    let Some(first) = fates.iter().position(|&f| matches!(f, Fate::Line | Fate::Loop)) else {
+    if !fates.iter().any(|f| matches!(f, Fate::Line | Fate::Loop)) {
         return Err(feature(
             "flying cut",
             "none of the selected contours can fly: \
              switch on flying circles or contours for shapes with arcs",
         ));
-    };
+    }
     let lining: Vec<bool> = fates.iter().map(|&f| f == Fate::Line).collect();
     let groups = gather(&contours, &lining, fly.tolerance)?;
     let mut paths = passes(&contours, groups, fly)?;
@@ -616,11 +619,13 @@ pub(crate) fn fly(
 
     let mut out = Vec::with_capacity(contours.len() + paths.len());
     for (index, contour) in contours.into_iter().enumerate() {
-        if index == first {
-            out.append(&mut paths);
-        }
         if matches!(fates[index], Fate::Stays | Fate::Curved) {
             out.push(contour);
+        } else {
+            // Where the first contour as deep would have been cut, so an
+            // outline still waits for a hole that does not fly.
+            let deeper = paths.partition_point(|p| p.depth >= contour.depth);
+            out.extend(paths.drain(..deeper));
         }
     }
     Ok(out)
@@ -967,6 +972,7 @@ pub(crate) fn fill_framing(
                 layer: layer.clone(),
                 closed: false,
                 depth: 0,
+                inner: false,
                 segments,
                 film: traced,
             });
@@ -993,6 +999,7 @@ mod tests {
             layer: "0".into(),
             closed: true,
             depth: 1,
+            inner: true,
             segments: (0..4)
                 .map(|i| {
                     PreparedSegment::new(
@@ -1163,6 +1170,7 @@ mod tests {
             layer: "0".into(),
             closed: true,
             depth: 1,
+            inner: true,
             segments: (0..6)
                 .map(|i| {
                     PreparedSegment::new(
@@ -1437,6 +1445,7 @@ mod tests {
             layer: "0".into(),
             closed: true,
             depth: 1,
+            inner: true,
             segments: curves
                 .into_iter()
                 .map(|c| PreparedSegment::new(c, SegmentProcess::default()))
@@ -1571,6 +1580,7 @@ mod tests {
     fn holes_fly_before_the_outline_round_them() {
         let mut outer = hole(0, Point::new(0., 0.), 20., Vec::new());
         outer.depth = 0;
+        outer.inner = false;
         let inner = hole(1, Point::new(0., 0.), 3., Vec::new());
         let both = FlyCut { outlines: true, ..settings(vec![0, 1]) };
         let out = fly(vec![outer, inner], &both, &[], &mut Vec::new()).unwrap();

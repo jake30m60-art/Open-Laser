@@ -358,8 +358,13 @@ pub(crate) fn review(name: &str, import: &Import, bed: Option<[f64; 2]>) -> Impo
     if drawing.contours.is_empty() {
         warnings.push(NOTHING.to_owned());
     }
-    let open: Vec<usize> =
-        (0..drawing.contours.len()).filter(|&i| !drawing.contours[i].is_closed()).collect();
+    // The edges of an outline drawn on several layers close together.
+    let outlines = openlaser_prep::outlines(&drawing.contours);
+    let edges: std::collections::BTreeSet<usize> =
+        outlines.iter().flat_map(|outline| outline.pieces.iter().copied()).collect();
+    let open: Vec<usize> = (0..drawing.contours.len())
+        .filter(|i| !drawing.contours[*i].is_closed() && !edges.contains(i))
+        .collect();
     let crossing: Vec<usize> = (0..drawing.contours.len())
         .filter(|&i| openlaser_prep::crosses_itself(&drawing.contours[i]))
         .collect();
@@ -518,6 +523,34 @@ mod tests {
         assert!(size_check([250., 250.], Some([300., 200.])).exceeds_bed);
         assert!(!size_check([190., 290.], Some([300., 200.])).exceeds_bed);
         assert!(size_check([6000., 10.], None).exceeds_bed);
+    }
+
+    /// The edges of an outline drawn on two layers close it together, so
+    /// they are not open; a line beside it is.
+    #[test]
+    fn the_pieces_of_an_outline_are_not_open_shapes() {
+        use openlaser_core::geometry::{Contour, Curve};
+        let path = |layer: &str, points: &[[f64; 2]]| Contour {
+            layer: layer.into(),
+            curves: points
+                .windows(2)
+                .map(|w| Curve::Line { start: w[0].into(), end: w[1].into() })
+                .collect(),
+        };
+        let drawing = Drawing {
+            contours: vec![
+                path("cut", &[[0., 40.], [0., 0.], [60., 0.], [60., 40.]]),
+                path("edge", &[[60., 40.], [0., 40.]]),
+                path("cut", &[[80., 0.], [80., 40.]]),
+            ],
+        };
+        let fonts = openlaser_svg::Fonts::default();
+        let file = openlaser_dxf::write(&drawing);
+        let import = part("plate.dxf", file.as_bytes(), &fonts, &ImportOptions::default()).unwrap();
+        let review = review("plate.dxf", &import, None);
+        let lines: Vec<_> = review.open.iter().map(|&i| &import.drawing.contours[i]).collect();
+        assert_eq!(lines.len(), 1, "{:?}", review.open);
+        assert!(lines[0].bounds().unwrap().min.x > 79.);
     }
 
     /// A bow tie crosses itself; an ambiguous SVG says so and takes the

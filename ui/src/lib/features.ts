@@ -3,7 +3,7 @@ import { quantity } from '../lib/units.svelte';
 import { plural } from './format';
 // The machining features as the tool bar shows them: which are on, their
 // one-line state, and sensible values when switched on.
-import type { Bridges, CommonEdges, Cooling, Features, FlyCut, Joints, Kerf, Leads } from '../api';
+import type { Bridges, CommonEdges, Cooling, Features, FlyCut, Joints, Kerf, Lead, Leads } from '../api';
 import { machined, offEverywhere, onAnywhere } from './selection-machining';
 import type { MachiningPart } from '../api';
 
@@ -18,8 +18,10 @@ export const TOOLS: Tool[] = [
   { id: 'common', short: t("Common edges"), name: t("Common edges"), desc: t("Cut selected shared edges once."), optional: true },
   { id: 'fly', short: t("Flying cut"), name: t("Flying cut"), desc: t("Cut straight edges on one line in a single pass, the laser off over the gaps."), optional: true },
   { id: 'order', short: t("Cut order"), name: t("Cutting order"), desc: t("Choose the sequence of cuts."), optional: false },
-  { id: 'start', short: t("Start & seam"), name: t("Start point and seam"), desc: t("Set start points, direction, and seam treatment."), optional: false },
+  { id: 'start', short: t("Start point"), name: t("Start point"), desc: t("Where each cut starts and which way it runs."), optional: false },
 ];
+/** The exit lead with the overcut: the leads feature, as a tool of its own. */
+export const LEADOUT: Tool = { id: 'leadout', short: t("Exit lead"), name: t("Exit lead and seam"), desc: t("Leave the edge before the beam goes off, and close the cut cleanly."), optional: true };
 
 export const defaultLeads = (): Leads => ({ entry: { shape: 'line', length: 2, radius: 1, angle: 45 }, exit: { shape: 'line', length: 1, radius: 1, angle: 45 }, side: 'auto', closed_only: true, clearance: null, overrides: [] });
 export const defaultJoints = (): Joints => ({ placement: { count: 2 }, width: 0.4, minimum_size: 40, outer_only: true, open_start: false, behaviour: 'laser_off', slow_speed: null, repierce: false });
@@ -32,6 +34,7 @@ export const defaultFly = (contours: number[]): FlyCut => ({ contours: [...conto
 export function isOn(features: Features, id: string): boolean {
   switch (id) {
     case 'leads': return features.leads !== null;
+    case 'leadout': return !!features.leads?.exit || typeof features.seam === 'object';
     case 'joints': return features.joints !== null;
     case 'cooling': return features.cooling !== null;
     case 'kerf': return features.kerf !== null;
@@ -70,42 +73,65 @@ export const WORDS: Record<string, string> = {
 };
 const title = (s: string) => t(WORDS[s] ?? s.replace(/_/g, ' '));
 
-export function stateOf(features: Features, id: string): string {
+/** A length without needless zeros, for the few words on a button. */
+const short = (mm: number): string => quantity(mm, 'mm').replace(/(\.\d*?)0+(?=\D|$)/, '$1').replace(/\.(?=\D|$)/, '');
+
+/** A lead in a few words, short enough for its button: how long it is, or how round. */
+const leadState = (lead: Lead | null | undefined): string =>
+  !lead ? t("Off") : lead.shape === 'arc' ? t('Arc {0}', short(lead.radius)) : lead.shape === 'line' ? short(lead.length) : t('{0} + arc', short(lead.length));
+
+/** What a tool is set to; `brief` fits the button in the machining bar. */
+export function stateOf(features: Features, id: string, brief = false): string {
   switch (id) {
-    case 'leads': { const l = features.leads; if (!l) return t("Off"); const e = l.entry; return e ? `${title(e.shape)} ${quantity(e.length, 'mm')}` : t("Exit only"); }
+    case 'leads': return leadState(features.leads?.entry);
+    case 'leadout': {
+      const { seam } = features, lead = leadState(features.leads?.exit);
+      if (!seam || typeof seam === 'string') return lead;
+      const end = 'gap' in seam ? t('Gap {0}', short(seam.gap)) : t('Overcut {0}', short(seam.overcut));
+      if (!features.leads?.exit) return end;
+      return `${lead} · ${!brief ? end : 'gap' in seam ? t('Gap') : t('OC {0}', short(seam.overcut))}`;
+    }
     case 'joints': {
       const j = features.joints; if (!j) return t("Off");
       const p = j.placement;
+      if (brief && 'count' in p) return `${p.count} × ${short(j.width)}`;
+      if (brief && 'spacing' in p) return t("every {0}", short(p.spacing));
       const n = 'count' in p ? t("{0} per contour", p.count) : 'spacing' in p ? t("every {0}", quantity(p.spacing, 'mm')) : 'across_x' in p ? t("{0} across X", p.across_x) : 'across_y' in p ? t("{0} across Y", p.across_y) : t("{0} placed", p.manual.length);
       return `${n} · ${quantity(j.width, 'mm')}`;
     }
     case 'cooling': { const c = features.cooling; if (!c) return t("Off"); return `${(c.dwell / 1000).toFixed(1)} s · ${'manual' in c.placement ? t("{0} placed", c.placement.manual.length) : t("corners")}`; }
     case 'kerf': { const k = features.kerf; return k ? `${quantity(k.width, 'mm')}` : t("Off"); }
     case 'bridges': { const b = features.bridges; return b ? `${b.connections.length} × ${quantity(b.width, 'mm')}` : t("Off"); }
-    case 'common': { const c = features.common; return c ? `${plural(c.contours.length, 'contour')} · ${quantity(c.tolerance, 'mm')}` : t("Off"); }
-    case 'fly': { const f = features.fly; return f ? t("{0} · run-up {1}", plural(f.contours.length, 'contour'), quantity(f.run_up, 'mm')) : t("Off"); }
-    case 'order': { const o = features.order; return typeof o.strategy === 'string' ? (o.inner_first ? t("Inner first") : title(o.strategy)) : t("Manual"); }
-    case 'start': { const s = features.start; const at = typeof s.position === 'string' ? title(s.position) : t("Manual"); return `${s.spots.length ? t("{0} chosen", s.spots.length) : at} · ${title(s.direction)}`; }
+    case 'common': { const c = features.common; return c ? brief ? plural(c.contours.length, 'contour') : `${plural(c.contours.length, 'contour')} · ${quantity(c.tolerance, 'mm')}` : t("Off"); }
+    case 'fly': { const f = features.fly; return f ? brief ? plural(f.contours.length, 'contour') : t("{0} · run-up {1}", plural(f.contours.length, 'contour'), quantity(f.run_up, 'mm')) : t("Off"); }
+    // What lies inside always comes first, but for an order picked by hand.
+    case 'order': { const s = features.order.strategy; return typeof s !== 'string' ? t("Manual") : s === 'as_drawn' ? t("Inner first") : title(s); }
+    case 'start': { const s = features.start; const at = s.spots.length ? t("{0} chosen", s.spots.length) : typeof s.position === 'string' ? title(s.position) : t("Manual"); return s.direction === 'keep' ? at : `${at} · ${title(s.direction)}`; }
     default: return '';
   }
 }
 
+/** The machining a tool sets: the entry and the exit lead are two tools of one. */
+const partOf = (id: string): MachiningPart => (id === 'leadout' ? 'leads' : id) as MachiningPart;
+
 /** Feedback includes the settings actually used by each layer. */
 export function toolbarState(features: Features, id: string, layers: readonly string[]): string {
-  const base=stateOf(features,id);
-  if(!['leads','joints','cooling','kerf','start'].includes(id))return base;
+  const base=stateOf(features,id,true), part=partOf(id);
+  if(!['leads','joints','cooling','kerf','start'].includes(part))return base;
   const own=(features.layers ?? []).filter(l=>layers.includes(l.name) && l.machining);
   const active=own.flatMap(l=>{
     const m=l.machining!;
     const view={...features,leads:m.leads,joints:m.joints,cooling:m.cooling,kerf:m.kerf,start:m.start,seam:m.seam};
-    const state=stateOf(view,id);
+    const state=stateOf(view,id,true);
     return isOn(view,id) && state!==base ? [l.name+': '+state] : [];
   });
   // Selections with their own setting of this feature, as one line.
-  const chosen=(features.contour_machining ?? []).filter(m=>m.own.includes(id as MachiningPart));
+  // The seam goes with the start, but shows at the exit lead.
+  const shows=(own: MachiningPart[]): MachiningPart[] => own.filter(p=>p===part || (id==='leadout' && p==='start'));
+  const chosen=(features.contour_machining ?? []).filter(m=>shows(m.own).length>0);
   if(chosen.length){
     const count=chosen.reduce((n,m)=>n+m.contours.length,0);
-    const states=[...new Set(chosen.map(m=>stateOf(machined(features,m.machining,[id as MachiningPart]),id)))];
+    const states=[...new Set(chosen.map(m=>stateOf(machined(features,m.machining,shows(m.own)),id,true)))];
     active.push(t('Selection ({0})', count)+': '+states.join(', '));
   }
   return active.length ? active.join(' · ') : base;
@@ -113,5 +139,6 @@ export function toolbarState(features: Features, id: string, layers: readonly st
 
 export function toolbarOn(features: Features,id:string):boolean {
  if(isOn(features,id))return true;
+ if(id==='leadout')return [...(features.layers ?? []).map(l=>l.machining),...(features.contour_machining ?? []).filter(m=>m.own.includes('leads')).map(m=>m.machining)].some(m=>!!m?.leads?.exit);
  return (id==='leads'||id==='joints'||id==='cooling'||id==='kerf') && onAnywhere(features,id);
 }

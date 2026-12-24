@@ -4,7 +4,7 @@ import type { PreviewContour } from '../api';
 
 type XY = [number, number];
 const contour = (points: XY[], closed = true): PreviewContour => ({
-  lead_target: null, matching_contour: null, closed, depth: 0, layer: '0', sources: [0],
+  lead_target: null, matching_contour: null, closed, depth: 0, inner: false, layer: '0', sources: [0],
   paths: [{ kind: 'cut', points }], cooling: [], start: points[0]!, problem: null,
 });
 const arc = (cx: number, cy: number, r: number, from: number, to: number, steps = 12): XY[] =>

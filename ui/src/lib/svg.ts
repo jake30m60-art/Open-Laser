@@ -1,10 +1,39 @@
 // Polylines as SVG paths, and thumbnails fitted into a box. Drawing
 // coordinates have Y up; the SVG has Y down, so paths are flipped.
+import type { Curve } from '../api';
+
 export type Polyline = ReadonlyArray<readonly [number, number]> | number[][];
 
 export function pathOf(points: Polyline, flipY = true): string {
   return points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]!.toFixed(2)} ${(flipY ? -p[1]! : p[1]!).toFixed(2)}`).join('');
 }
+
+type At = { x: number; y: number };
+const on = (c: Extract<Curve, { type: 'arc' }>, share: number): At => {
+  const angle = c.start_angle + c.sweep * share;
+  return { x: c.center.x + c.radius * Math.cos(angle), y: c.center.y + c.radius * Math.sin(angle) };
+};
+export const startOf = (c: Curve): At => (c.type === 'line' ? c.start : on(c, 0));
+export const endOf = (c: Curve): At => (c.type === 'line' ? c.end : on(c, 1));
+
+/** Lines and arcs as one SVG path, arcs drawn as arcs. */
+export function curvesPath(curves: readonly Curve[]): string {
+  const put = (p: At): string => `${p.x.toFixed(4)} ${(-p.y).toFixed(4)}`;
+  let out = '', last: At | null = null;
+  for (const c of curves) {
+    const start = startOf(c), end = endOf(c);
+    if (!last || Math.hypot(last.x - start.x, last.y - start.y) > 1e-4) out += `M${put(start)}`;
+    if (c.type === 'line') out += `L${put(end)}`;
+    // A full turn has no direction in SVG, so arcs come in two halves.
+    else for (const share of [0.5, 1]) out += `A${c.radius.toFixed(4)} ${c.radius.toFixed(4)} 0 0 ${c.sweep > 0 ? 0 : 1} ${put(on(c, share))}`;
+    last = end;
+  }
+  return out;
+}
+
+/** Points on lines and arcs, close enough to frame them. */
+export const tracedBy = (curves: readonly Curve[]): number[][] =>
+  curves.flatMap((c) => (c.type === 'line' ? [c.start, c.end] : Array.from({ length: 17 }, (_, i) => on(c, i / 16))).map((p) => [p.x, p.y]));
 
 export interface Box { minX: number; minY: number; maxX: number; maxY: number }
 

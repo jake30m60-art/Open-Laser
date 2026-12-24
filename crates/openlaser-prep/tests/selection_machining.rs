@@ -75,7 +75,7 @@ fn selection(
     own: Vec<MachiningPart>,
     machining: Machining,
 ) -> ContourMachining {
-    ContourMachining { contours, own, machining }
+    ContourMachining { contours, own, machining, inner: None }
 }
 
 #[test]

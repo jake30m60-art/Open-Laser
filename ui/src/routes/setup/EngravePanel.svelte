@@ -11,7 +11,8 @@
   import { featureEdits } from '../../stores/feature-edits';
   import { scanOffsets } from '../../stores/scan-offsets.svelte';
   import { explain } from '../../lib/format';
-  import { defaultFill, setFill, swatchColor } from '../../lib/drawing-layers';
+  import { serverText } from '../../lib/plain';
+  import { defaultFill, layerLabel, setFill, swatchColor } from '../../lib/drawing-layers';
   import { fillOf, isEngraving, offsetAt, sameMaterial } from '../../lib/engraving';
   import FillSettings from './FillSettings.svelte';
   import { editPart } from '../../lib/sketch-workflow';
@@ -95,7 +96,7 @@
   function writeFill(layer: string, next: Fill | null): void {
     busy = true;
     featureEdits.change((f) => setFill(f, layer, next, order))
-      .then(() => ui.say(tr("{0}: {1}. Preview updated; Undo restores the previous setting.", layer, tr(!next ? "Contours only" : next.outline ? "Fill and contours" : "Fill area"))))
+      .then(() => ui.say(tr("{0}: {1}. Preview updated; Undo restores the previous setting.", layerLabel(layer), tr(!next ? "Contours only" : next.outline ? "Fill and contours" : "Fill area"))))
       .catch((error) => ui.say(explain(error), true))
       .finally(() => { busy = false; });
   }
@@ -152,7 +153,7 @@
     const contours = [...engravedSelection];
     try {
       await change({ kind: 'assign', contours, layer });
-      ui.say(tr("{0} shapes are cut on {1} again · Undo takes it back", contours.length, layer));
+      ui.say(tr("{0} shapes are cut on {1} again · Undo takes it back", contours.length, layerLabel(layer)));
     } catch { /* said */ }
   }
   let focused = $state<number | null>(null);
@@ -175,7 +176,7 @@
 </script>
 
 <div class="feat-head">
-  <h2 class="feat-title"><i class="ic ic-tool-engrave"></i>{NAME}</h2>
+  <h2 class="feat-title"><i class="ic ic-tool-engrave"></i>{layerLabel(NAME)}</h2>
   <button class="btn btn-ghost" onclick={close}>{tr("Close")}</button>
 </div>
 <p class="feat-desc">{tr("Engraving marks the surface line by line. Pick the shapes to engrave on the drawing, then set the lines here.")}</p>
@@ -198,7 +199,7 @@
   </ol>
   <button class="btn btn-ghost block" disabled={!selectedContours.length} onclick={onclear}>{tr("Clear selection")}</button>
   <button class="btn btn-primary block" disabled={busy || previewBusy || refusedPreview || !ui.engravingPreview || (!selectedContours.length && !draft.layers.some(l => l.name === NAME && l.mode === 'mark'))} onclick={engraveSelection}>
-    {tr("Done")} · {NAME}
+    {tr("Done")} · {layerLabel(NAME)}
   </button>
   <button class="btn btn-ghost block" disabled={busy || previewBusy} onclick={newLayer}><i class="ic ic-plus"></i>{tr("New engraving layer")}</button>
   {#if engravingRecipe && engravingRecipe.laser === 'fiber'}
@@ -214,7 +215,7 @@
   <div class="stack">
     {#each [...new Set([...draft.layers.map(l => l.name), ...(selectedContours.length ? [NAME] : [])])] as name}
       <button class="btn btn-ghost block" aria-pressed={!ui.drawingLayerHidden(name)} onclick={() => ui.toggleDrawingLayer(name)}>
-        <i class="ic {ui.drawingLayerHidden(name) ? 'ic-eye-off' : 'ic-eye'}"></i>{name} · {tr(ui.drawingLayerHidden(name) ? tr("Show layer") : tr("Hide layer"))}
+        <i class="ic {ui.drawingLayerHidden(name) ? 'ic-eye-off' : 'ic-eye'}"></i>{layerLabel(name)} · {tr(ui.drawingLayerHidden(name) ? tr("Show layer") : tr("Hide layer"))}
       </button>
     {/each}
   </div>
@@ -224,7 +225,7 @@
       <div class="recipes">
         {#each cutting as layer (layer.name)}
           <button class="chip" disabled={busy} onclick={() => cutOn(layer.name)}>
-            <span class="layer-swatch" style:--layer={swatchColor(draft.layers, layer.name)}></span>{layer.name}
+            <span class="layer-swatch" style:--layer={swatchColor(draft.layers, layer.name)}></span>{layerLabel(layer.name)}
           </button>
         {/each}
       </div>
@@ -236,7 +237,7 @@
   </div>
 
   {#if shownError && shownError !== 'preparing geometry'}
-    <p class="warn-box" role="alert">{tr("Job geometry error: {0}", shownError)}<br />{tr("The complete job could not be prepared. Valid engraving layers are previewed separately; fix the geometry error before running.")}</p>
+    <p class="warn-box" role="alert">{tr("Job geometry error: {0}", serverText(shownError))}<br />{tr("The complete job could not be prepared. Valid engraving layers are previewed separately; fix the geometry error before running.")}</p>
   {/if}
   {#if !draft.recipe}
     <p class="warn-box">{tr("No job recipe selected. Layers with their own recipe can still engrave; choose a recipe for the other layers before running.")}</p>
@@ -249,7 +250,7 @@
     <section class="layer" class:hidden>
       <header>
         <span class="layer-swatch mark" style:--layer={swatchColor(draft.layers, layer.name)}></span>
-        <strong>{layer.name}</strong>
+        <strong>{layerLabel(layer.name)}</strong>
         <small>{tr("On this layer: {0} contours", layer.contours)}</small>
         {#if layer.name === NAME}<small class="editing">{tr("Selecting")}</small>{:else}<button class="btn btn-ghost" disabled={busy || previewBusy} onclick={() => workOn(layer.name)}>{tr("Select shapes for this layer")}</button>{/if}
         <button class="icon-btn" aria-label={hidden ? tr("Show on the drawing") : tr("Hide on the drawing")} onclick={() => ui.toggleDrawingLayer(layer.name)}>
@@ -295,7 +296,7 @@
     <div class="recipes">
       {#each cutting as layer (layer.name)}
         <button class="chip" disabled={busy} onclick={() => engrave(layer.name).catch(() => undefined)}>
-          <span class="layer-swatch" style:--layer={swatchColor(draft.layers, layer.name)}></span>{layer.name}
+          <span class="layer-swatch" style:--layer={swatchColor(draft.layers, layer.name)}></span>{layerLabel(layer.name)}
         </button>
       {/each}
     </div>
@@ -303,6 +304,8 @@
 </div>
 
 <style>
+  .feat-title { display:flex; align-items:center; gap:10px; }
+  .feat-title .ic { width:24px; height:24px; color:var(--accent-2); }
   .contour-list { list-style:none; padding:0; margin:0; display:grid; gap:8px; max-height:300px; overflow:auto; }
   .contour-list li { border:1px solid var(--line); border-radius:8px; padding:6px; }
   .contour-list .focused { border-color:var(--accent); }

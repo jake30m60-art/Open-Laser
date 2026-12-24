@@ -17,6 +17,9 @@ pub(crate) fn reverses(contour: &Contour, direction: Direction) -> bool {
     }
 }
 
+/// Segments whose lengths differ by less, in millimetres, are equally long.
+const SAME_LENGTH: f64 = 1e-6;
+
 /// Where the cut starts, as a fraction of the length of `contour` as it
 /// now runs: a spot chosen on the drawing, else the position. Both are
 /// given as drawn, so a reversed contour reads them from the other end.
@@ -40,9 +43,11 @@ pub(crate) fn start_fraction(
             }
         }
         StartPosition::Automatic => {
+            // Of segments equally long the first drawn counts: rounding must
+            // not move the start when a part is turned.
             let mut longest = 0;
             for (index, curve) in contour.curves.iter().enumerate() {
-                if curve.length() > contour.curves[longest].length() {
+                if curve.length() > contour.curves[longest].length() + SAME_LENGTH {
                     longest = index;
                 }
             }

@@ -3,7 +3,8 @@
 //! Which contours lie inside which, and kerf compensation. Both go through
 //! `cavalier_contours` polylines with bulges, so arcs stay arcs.
 
-use crate::{Error, Result, float};
+use crate::{Error, Result, float, outline};
+use cavalier_contours::core::math::Vector2;
 use cavalier_contours::polyline::{
     PlineContainsOptions, PlineContainsResult, PlineSource, PlineSourceMut, PlineVertex, Polyline,
     seg_arc_radius_and_center,
@@ -11,10 +12,14 @@ use cavalier_contours::polyline::{
 use cavalier_contours::static_aabb2d_index::{StaticAABB2DIndex, StaticAABB2DIndexBuilder};
 use openlaser_core::features::{Kerf, Side};
 use openlaser_core::geometry::{Contour, Curve, Point};
+use std::borrow::Cow;
 use std::f64::consts::PI;
 
 /// A line shorter than this is a join between neighbours, not a segment.
 const MICRO: f64 = 1e-4;
+
+/// A line this close to a closed contour, in millimetres, lies on it.
+const ON_MM: f64 = 0.05;
 
 /// A closed contour as a polyline. Arcs of more than a half turn are split
 /// so every bulge stays finite.
@@ -112,6 +117,28 @@ impl Topology {
         found
     }
 
+    /// The closed contours a point lies in or on.
+    fn holding(&self, at: Point) -> Vec<usize> {
+        let mut found: Vec<usize> = match &self.spatial {
+            Some(spatial) => spatial
+                .query_iter(at.x - ON_MM, at.y - ON_MM, at.x + ON_MM, at.y + ON_MM)
+                .map(|slot| self.indices[slot])
+                .collect(),
+            None => self.indices.clone(),
+        };
+        found.sort_unstable();
+        let point = Vector2::new(at.x, at.y);
+        found.retain(|&i| {
+            self.contours[i].as_ref().is_some_and(|(polyline, _)| {
+                polyline.winding_number(point) != 0
+                    || polyline
+                        .closest_point(point, crate::EPS)
+                        .is_some_and(|closest| closest.distance <= ON_MM)
+            })
+        });
+        found
+    }
+
     fn contains(&self, i: usize, j: usize) -> PlineContainsResult {
         let (Some((a, segments)), Some((b, _))) = (&self.contours[i], &self.contours[j]) else {
             return PlineContainsResult::InvalidInput;
@@ -136,19 +163,35 @@ pub(crate) fn depths_with(
     contours: &[&Contour],
     shared: impl Fn(usize, usize) -> bool,
 ) -> Result<Vec<usize>> {
+    let around = enclosing(contours, contours.len(), shared)?;
+    Ok(around.into_iter().map(|outer| outer.len()).collect())
+}
+
+/// The closed contours around each closed contour; none for an open one.
+/// Two that cross are refused, as it is unclear which lies inside, unless
+/// they are `shared` or one comes after the first `exact`: such a one
+/// counts only around what lies clearly inside it.
+pub(crate) fn enclosing(
+    contours: &[&Contour],
+    exact: usize,
+    shared: impl Fn(usize, usize) -> bool,
+) -> Result<Vec<Vec<usize>>> {
     let polylines = contours
         .iter()
         .enumerate()
         .map(|(index, contour)| {
-            if contour.is_closed() {
-                polyline(contour).map(Some).map_err(|reason| Error::Contour { index, reason })
-            } else {
-                Ok(None)
+            if !contour.is_closed() {
+                return Ok(None);
+            }
+            match polyline(contour) {
+                Ok(polyline) => Ok(Some(polyline)),
+                Err(_) if index >= exact => Ok(None),
+                Err(reason) => Err(Error::Contour { index, reason }),
             }
         })
         .collect::<Result<Vec<_>>>()?;
     let topology = Topology::new(polylines);
-    let mut depth = vec![0; contours.len()];
+    let mut around = vec![Vec::new(); contours.len()];
     for i in 0..contours.len() {
         for j in topology.candidates(i).into_iter().filter(|&j| j > i) {
             let (Some((a, _)), Some((b, _))) = (&topology.contours[i], &topology.contours[j])
@@ -156,14 +199,18 @@ pub(crate) fn depths_with(
                 continue;
             };
             match topology.contains(i, j) {
-                PlineContainsResult::Pline1InsidePline2 => depth[i] += 1,
-                PlineContainsResult::Pline2InsidePline1 => depth[j] += 1,
+                PlineContainsResult::Pline1InsidePline2 => around[i].push(j),
+                PlineContainsResult::Pline2InsidePline1 => around[j].push(i),
                 PlineContainsResult::Disjoint => {}
+                _ if j >= exact => {}
                 _ if shared(i, j)
                     && a.boolean(b, cavalier_contours::polyline::BooleanOp::And)
                         .pos_plines
                         .iter()
-                        .all(|p| p.pline.area().abs() <= crate::EPS * crate::EPS) => {}
+                        .all(|p| {
+                            // No thicker than a rounding error along its length.
+                            p.pline.area().abs() <= crate::EPS * p.pline.path_length()
+                        }) => {}
                 _ => {
                     return Err(Error::Topology(format!(
                         "contours {i} and {j} cross or touch, so which is inside is ambiguous"
@@ -172,7 +219,19 @@ pub(crate) fn depths_with(
             }
         }
     }
-    Ok(depth)
+    Ok(around)
+}
+
+/// The closed ones of `contours` each of the open `lines` lies in, going by
+/// its middle.
+pub(crate) fn holding(contours: &[&Contour], lines: &[&Contour]) -> Vec<Vec<usize>> {
+    let topology = Topology::new(contours.iter().map(|c| polyline(c).ok()).collect());
+    lines.iter().map(|line| middle(line).map_or_else(Vec::new, |at| topology.holding(at))).collect()
+}
+
+/// The point halfway along a contour.
+fn middle(contour: &Contour) -> Option<Point> {
+    contour.point_at(contour.length() / 2.)
 }
 
 /// The closed contours that cross or touch another one, which leaves it
@@ -180,9 +239,17 @@ pub(crate) fn depths_with(
 /// are not looked at here.
 #[must_use]
 pub fn tangled(contours: &[Contour]) -> Vec<usize> {
+    let mut found: Vec<usize> = tangles(contours).into_iter().flatten().collect();
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
+/// The pairs of closed contours that cross or touch each other.
+pub(crate) fn tangles(contours: &[Contour]) -> Vec<[usize; 2]> {
     let polylines: Vec<Option<Polyline>> = contours.iter().map(|c| polyline(c).ok()).collect();
     let topology = Topology::new(polylines);
-    let mut found = vec![false; contours.len()];
+    let mut found = Vec::new();
     for i in 0..contours.len() {
         for j in topology.candidates(i).into_iter().filter(|&j| j > i) {
             if topology.contours[i].is_none() || topology.contours[j].is_none() {
@@ -196,23 +263,41 @@ pub fn tangled(contours: &[Contour]) -> Vec<usize> {
             ) {
                 continue;
             }
-            found[i] = true;
-            found[j] = true;
+            found.push([i, j]);
         }
     }
-    found.iter().enumerate().filter(|(_, tangled)| **tangled).map(|(i, _)| i).collect()
+    found
 }
 
 /// The contours that move together: each closed contour inside no other,
-/// with everything it encloses; every other contour on its own. A pair
-/// that crosses counts as apart, so the drawing stays selectable.
+/// with everything that lies in it, open lines too; every other contour on
+/// its own. An outline drawn in pieces counts as the closed contour it
+/// makes. A pair that crosses counts as apart, so the drawing stays
+/// selectable.
 #[must_use]
 pub fn groups(contours: &[Contour]) -> Vec<Vec<usize>> {
-    let polylines: Vec<Option<Polyline>> = contours.iter().map(|c| polyline(c).ok()).collect();
+    // An outline in pieces stands in the place of its first piece; the
+    // others follow it.
+    let mut shapes: Vec<Cow<'_, Contour>> = contours.iter().map(Cow::Borrowed).collect();
+    let mut follows = vec![None; contours.len()];
+    for outline in outline::outlines(contours) {
+        let first = outline.pieces[0];
+        for &piece in &outline.pieces[1..] {
+            follows[piece] = Some(first);
+        }
+        shapes[first] = Cow::Owned(outline.contour);
+    }
+    let polylines: Vec<Option<Polyline>> = shapes.iter().map(|c| polyline(c).ok()).collect();
     let topology = Topology::new(polylines);
     let inside = |i, j| matches!(topology.contains(i, j), PlineContainsResult::Pline1InsidePline2);
     let mut groups = Vec::new();
-    let mut taken = vec![false; contours.len()];
+    let mut taken: Vec<bool> = follows.iter().map(Option::is_some).collect();
+    // Lines are added once the group of every closed contour is known.
+    let open: Vec<usize> =
+        (0..contours.len()).filter(|&i| !taken[i] && !shapes[i].is_closed()).collect();
+    for &i in &open {
+        taken[i] = true;
+    }
     for outer in 0..contours.len() {
         if taken[outer] {
             continue;
@@ -225,13 +310,37 @@ pub fn groups(contours: &[Contour]) -> Vec<Vec<usize>> {
         members.extend(
             candidates.into_iter().filter(|&i| i != outer && !taken[i] && inside(i, outer)),
         );
-        members.sort_unstable();
         for &i in &members {
             taken[i] = true;
         }
-        groups.push(members);
+        groups.push((outer, members));
     }
+    let mut group_of = vec![None; contours.len()];
+    for (group, (_, members)) in groups.iter().enumerate() {
+        for &i in members {
+            group_of[i] = Some(group);
+        }
+    }
+    for i in open {
+        let holding = middle(&contours[i]).map_or_else(Vec::new, |at| topology.holding(at));
+        match holding.into_iter().find_map(|outer| group_of[outer]) {
+            Some(group) => groups[group].1.push(i),
+            None => groups.push((i, vec![i])),
+        }
+    }
+    for (piece, first) in follows.iter().enumerate() {
+        if let Some(group) = first.and_then(|first: usize| group_of[first]) {
+            groups[group].1.push(piece);
+        }
+    }
+    groups.sort_by_key(|(outer, _)| *outer);
     groups
+        .into_iter()
+        .map(|(_, mut members)| {
+            members.sort_unstable();
+            members
+        })
+        .collect()
 }
 
 /// The contour moved half the kerf into its waste: into a hole, out from
@@ -306,6 +415,29 @@ mod tests {
 
     fn circle(center: Point, radius: f64) -> Contour {
         Contour { layer: "0".into(), curves: vec![Curve::circle(center, radius)] }
+    }
+
+    /// Copies laid edge to edge overlap by a rounding error at some places
+    /// on the sheet. Sharing the edge allows that much, and no more.
+    #[test]
+    fn a_shared_edge_may_overlap_by_a_rounding_error() {
+        let at = |x: f64| {
+            let corners = [[x, 0.], [x + 20., 0.], [x + 20., 20.], [x, 20.]].map(Point::from);
+            Contour {
+                layer: "0".into(),
+                curves: (0..4)
+                    .map(|i| Curve::Line { start: corners[i], end: corners[(i + 1) % 4] })
+                    .collect(),
+            }
+        };
+        let left = at(1.960_001);
+        for (apart, fits) in [(20. - 1e-13, true), (20., true), (20. - 1e-9, true), (19.99, false)]
+        {
+            let right = at(1.960_001 + apart);
+            let depths = depths_with(&[&left, &right], |_, _| true);
+            assert_eq!(depths.is_ok(), fits, "{apart}: {depths:?}");
+        }
+        assert!(super::depths(&[&left, &at(21.960_001)]).is_err(), "not without sharing");
     }
 
     /// The former exhaustive implementation is an independent oracle for
@@ -538,7 +670,7 @@ mod tests {
     }
 
     /// An outline takes its holes along; a second outline and an open
-    /// contour stand alone.
+    /// contour beside them stand alone.
     #[test]
     fn groups_join_an_outline_with_its_holes() {
         let open = Contour {

@@ -38,6 +38,7 @@ mod sketch;
 mod source;
 mod write;
 
+pub use colors::is_color_layer;
 pub use write::write;
 
 pub use sketch::{Primitive, SketchImport, sketch_with};

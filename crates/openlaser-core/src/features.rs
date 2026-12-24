@@ -76,6 +76,17 @@ pub struct Features {
     #[serde(skip)]
     #[cfg_attr(feature = "typescript", ts(skip))]
     pub rasters: Vec<crate::raster::PlacedRaster>,
+    /// The part each placed contour comes from; none given counts them all
+    /// as one part. Filled in by the server when it prepares; never saved.
+    #[serde(skip)]
+    #[cfg_attr(feature = "typescript", ts(skip))]
+    pub parts: Vec<usize>,
+    /// The layers that run under another recipe than the job's, each with a
+    /// number that layers of the same recipe share. Filled in by the server
+    /// when it prepares; never saved.
+    #[serde(skip)]
+    #[cfg_attr(feature = "typescript", ts(skip))]
+    pub layer_recipes: std::collections::BTreeMap<String, usize>,
 }
 
 /// One explicitly chosen engraving area. Hole boundaries retain their own
@@ -124,6 +135,13 @@ pub struct ContourMachining {
     pub own: Vec<MachiningPart>,
     /// Its settings for those parts; the others are ignored.
     pub machining: Machining,
+    /// Cuts these as inner contours, their waste inside, or as outer ones,
+    /// their waste outside, whatever side the leads and the kerf are set to.
+    /// None goes by what lies around them. Left out of the file unless
+    /// chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub inner: Option<bool>,
 }
 
 /// What a layer does to the sheet.
@@ -296,6 +314,25 @@ impl Features {
         features.layers.clear();
         features.contour_machining.clear();
         features
+    }
+
+    /// Every place set by hand along a contour: joints, cooling points,
+    /// starts and leads.
+    pub fn spots_mut(&mut self) -> impl Iterator<Item = &mut Spot> {
+        let joints = match self.joints.as_mut().map(|j| &mut j.placement) {
+            Some(JointPlacement::Manual(spots)) => spots.as_mut_slice(),
+            _ => &mut [],
+        };
+        let cooling = match self.cooling.as_mut().map(|c| &mut c.placement) {
+            Some(CoolingPlacement::Manual(spots)) => spots.as_mut_slice(),
+            _ => &mut [],
+        };
+        let leads = self.leads.iter_mut().flat_map(|leads| &mut leads.overrides);
+        joints
+            .iter_mut()
+            .chain(cooling)
+            .chain(&mut self.start.spots)
+            .chain(leads.map(|lead| &mut lead.location))
     }
 
     /// Renumber manual spots and cut order by placed contour identity,
@@ -844,12 +881,23 @@ pub enum Seam {
 pub struct CutOrder {
     /// The base order.
     pub strategy: OrderStrategy,
-    /// Cut holes before the outline around them.
+    /// Cut what lies inside an outline before the outline, in an order
+    /// picked by hand too; the other orders always do.
     pub inner_first: bool,
     /// Cut circles before other shapes.
     pub circles_first: bool,
     /// Keep consecutive cuts apart to spread heat.
     pub spread_heat: bool,
+}
+
+impl CutOrder {
+    /// Whether an outline waits until everything inside it is cut: once it
+    /// is through, the part can tip or slip. Only an order picked by hand
+    /// may do without.
+    #[must_use]
+    pub const fn inside_first(&self) -> bool {
+        self.inner_first || !matches!(self.strategy, OrderStrategy::Manual(_))
+    }
 }
 
 /// The base cutting order.
@@ -1009,10 +1057,13 @@ mod tests {
                 contours: vec![1],
                 own: vec![MachiningPart::Joints],
                 machining: Machining::default(),
+                inner: Some(true),
             }],
             only_contours: Some(vec![2]),
             passes: Some(3),
             rasters: Vec::new(),
+            parts: Vec::new(),
+            layer_recipes: std::collections::BTreeMap::new(),
             layers: vec![Layer {
                 name: "Etch".into(),
                 mode: LayerMode::Mark,

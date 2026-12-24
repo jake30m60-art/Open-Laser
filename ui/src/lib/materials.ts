@@ -3,7 +3,7 @@ import { t } from '../i18n/index';
 
 /** A material or recipe name in the screen's language; a note in brackets, such as (Gweike), stays. */
 export function materialLabel(name: string): string {
-  const [, base = name, note = ''] = /^(.*?)(s*([^()]*))?$/.exec(name) ?? [];
+  const [, base = name, note = ''] = /^(.*?)(\s*\([^()]*\))?$/.exec(name) ?? [];
   return t(base) + note;
 }
 
@@ -135,4 +135,13 @@ export function materialsOf(recipes: readonly RecipeView[]): Material[] {
   }
   for (const group of groups.values()) group.recipes.sort((a, b) => a.thickness_mm - b.thickness_mm || a.gas.localeCompare(b.gas));
   return [...groups.values()].sort((a, b) => Number(b.recipes.some((r) => r.favourite)) - Number(a.recipes.some((r) => r.favourite)) || a.name.localeCompare(b.name) || a.laser.localeCompare(b.laser));
+}
+
+/** The recipes used last, newest first: those chosen here, saved job or not,
+ *  then those of the saved jobs. Only what `recipes` still offers. */
+export function recentRecipes(recipes: readonly RecipeView[], used: readonly string[],
+  jobs: readonly { updated: number; recipe: { key: string } }[], most = 5): RecipeView[] {
+  const saved = [...jobs].sort((a, b) => b.updated - a.updated).map((j) => j.recipe.key);
+  const byKey = new Map(recipes.map((r) => [r.key, r]));
+  return [...new Set([...used, ...saved])].flatMap((key) => byKey.get(key) ?? []).slice(0, most);
 }

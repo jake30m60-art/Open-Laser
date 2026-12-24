@@ -10,7 +10,8 @@ export type CutOrder = {
  */
 strategy: OrderStrategy,
 /**
- * Cut holes before the outline around them.
+ * Cut what lies inside an outline before the outline, in an order
+ * picked by hand too; the other orders always do.
  */
 inner_first: boolean,
 /**

@@ -19,6 +19,19 @@ describe('arrowAlong', () => {
     expect(arrowAlong([[0, 0]], 1)).toBeNull();
   });
 
+  it('leaves small and narrow shapes readable, but for the one asked for', () => {
+    const box = (w: number, h: number) => [[0, 0], [w, 0], [w, h], [0, h], [0, 0]];
+    expect(arrowAlong(box(2, 2), 1)).toBeNull();
+    expect(arrowAlong(box(20, 0.5), 1)).toBeNull();
+    expect(arrowAlong(box(2, 2), 1, true)).not.toBeNull();
+    expect(arrowAlong(box(20, 0.5), 1, true)).not.toBeNull();
+    // Zoomed in, the arrow is smaller in the drawing and has room again.
+    expect(arrowAlong(box(2, 2), 0.25)).not.toBeNull();
+    expect(arrowAlong(box(20, 0.5), 0.25)).not.toBeNull();
+    // An open line has no inside to cover.
+    expect(arrowAlong([[0, 0], [20, 0], [20, 0.5]], 1)).not.toBeNull();
+  });
+
   it('stays on the same side when the contour is cut the other way', () => {
     const square = [[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]];
     const forward = arrowAlong(square, 1)!, back = arrowAlong([...square].reverse(), 1)!;

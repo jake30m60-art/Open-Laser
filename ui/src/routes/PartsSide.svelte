@@ -2,8 +2,6 @@
   import { t } from '../i18n/index';
 
   import { editPart } from '../lib/sketch-workflow';
-  import SimplifyPart from '../components/SimplifyPart.svelte';
-  import RepairPart from '../components/RepairPart.svelte';
   import MoveToFolder from '../components/MoveToFolder.svelte';
   import Menu, { type MenuItem } from '../components/Menu.svelte';
   import { listed } from '../lib/library-parts';
@@ -59,7 +57,7 @@
     const confirmed = await ui.confirm({
       title: t('Delete this {0}?', t(what)),
       body: t("“{0}” leaves the library. Library history can undo it.", item?.name ?? ''),
-      confirm: t("Delete {0}", what),
+      confirm: t("Delete {0}", t(what)),
       danger: true,
     });
     if (!confirmed) return;
@@ -95,7 +93,7 @@
   }
 
   const outline = $derived(item?.outline ?? []);
-  let simplifying = $state(false), repairing = $state(false), moving = $state(false);
+  let moving = $state(false);
   /** What is seldom needed with the chosen item. */
   const more = $derived.by((): MenuItem[] => {
     const p = part;
@@ -104,8 +102,7 @@
       { label: t("Move to folder"), icon: 'ic-folder', run: () => (moving = true) },
       { label: t("Duplicate"), icon: 'ic-copy', run: duplicate },
       ...(p ? [
-        { label: t("Simplify drawing…"), run: () => (simplifying = true) },
-        { label: t("Repair contours…"), run: () => (repairing = true) },
+        { label: t("Repair drawing…"), run: () => (ui.repair = { part: part!.id }) },
         { label: t("Save as clean DXF"), icon: 'ic-arrow-down', run: () => saveDxf(p.id) },
       ] : []),
       { label: t("Delete"), icon: 'ic-trash', danger: true, line: true, run: remove },
@@ -124,7 +121,7 @@
     <p class="muted">{t("Choose a part, a job or a sketch, or import a drawing at the top.")}</p>
   {:else}
     <div class="side-scroll">
-    <div class="side-preview"><svg viewBox={thumb} role="img" aria-label="Drawing of {item.name}">{#each outline as line}<path
+    <div class="side-preview"><svg viewBox={thumb} role="img" aria-label={t("Drawing of {0}", item.name)}>{#each outline as line}<path
       d={pathOf(line)} fill="none" stroke="var(--ink)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>{/each}</svg></div>
     <div class="side-title"><h2>{item.name}</h2><div class="muted">{job ? t('Saved job') : t('Part')}{#if job}{' · '}{laserLabel(job.recipe.laser)}{/if} · {t('updated {0}', ago(item.updated))}</div></div>
     <div class="item-actions">
@@ -152,15 +149,12 @@
         <button class="btn btn-ghost lg block" onclick={() => open('setup')}>{t("Open in Setup")}</button>
         <button class="btn btn-primary lg block" onclick={() => open('run')}>{t("Go to Run →")}</button>
       {:else if part}
-        <button class="btn btn-ghost lg block" onclick={() => (ui.partPicks = [part.id])}>{t("Cut with other parts…")}</button>
         <button class="btn btn-primary lg block" onclick={() => open('setup')}>{t("Set up job →")}</button>
       {/if}
     </div>
   {/if}
 </aside>
 {#if moving && item}<MoveToFolder name={item.name} current={item.folder} onmove={move} onclose={() => (moving = false)} />{/if}
-{#if simplifying && part}<SimplifyPart {part} onclose={() => (simplifying = false)} />{/if}
-{#if repairing && part}<RepairPart {part} onclose={() => (repairing = false)} onsaved={(id) => { ui.selected = id; }} />{/if}
 
 <style>
   /* Details scroll on a short screen; the actions at the foot stay in reach. */

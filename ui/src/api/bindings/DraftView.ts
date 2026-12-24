@@ -64,7 +64,8 @@ preflight: JobPreflight,
  */
 generation: number,
 /**
- * Identity required when editing or picking geometry.
+ * Identity required when editing or picking geometry. It stays while
+ * the paths and the program are worked out.
  */
 revision: number,
 /**

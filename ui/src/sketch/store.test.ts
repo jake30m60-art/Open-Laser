@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SketchStore } from './store.svelte';
+import type { SketchDocument } from './documents';
 import { addPoint, emptySketch, type Sketch } from './model';
 
 vi.mock('./solver', () => ({ solverReady: () => false, freedom: vi.fn(), solveEdit: vi.fn(), solve: vi.fn() }));
@@ -125,4 +126,87 @@ it('sends the last edit of a sketch even when another is opened at once', async 
   await vi.advanceTimersByTimeAsync(1000);
   expect(sent.some((s) => s.startsWith('A:'))).toBe(true);
   expect(sent.some((s) => s.startsWith('B:'))).toBe(true);
+});
+
+describe('with the server there', () => {
+  type Kept = { id: string; name: string; sketch: Sketch; target: string; updated: number };
+  let server: Map<string, Kept>;
+  const settled = () => vi.advanceTimersByTimeAsync(700);
+  const local = (key = 'ol-sketch-documents') => JSON.parse(localStorage.getItem(key) ?? 'null') as { name: string; unsent: boolean }[];
+  beforeEach(() => {
+    server = new Map();
+    vi.stubGlobal('location', { protocol: 'http:' });
+    vi.stubGlobal('fetch', async (path: string, { method, body }: { method: string; body?: string }) => {
+      const id = path.split('/')[3];
+      const reply = (value: unknown) => ({ ok: value !== undefined, json: async () => value });
+      if (method === 'GET') return reply(id ? server.has(id) ? { sketch: server.get(id) } : undefined : { sketches: [...server.values()].map(({ sketch: _, ...d }) => ({ ...d, outline: [] })) });
+      if (method === 'DELETE') { server.delete(id!); return reply({}); }
+      const updated = Math.floor(Date.now() / 1000);
+      server.set(id!, { ...JSON.parse(body!), updated });
+      return reply({ updated });
+    });
+  });
+
+  it('keeps only the open sketch and what is not saved yet in the browser', async () => {
+    const store = new SketchStore();
+    await settled();
+    store.begin(drawn(1), 'A', 'new'); await settled();
+    store.begin(drawn(2), 'B', 'new'); await settled();
+    expect(local()).toMatchObject([{ name: 'B', unsent: false }]);
+    store.commit(drawn(5));
+    // Closed before that went up.
+    expect(local()).toMatchObject([{ name: 'B', unsent: true }]);
+    const again = new SketchStore();
+    await settled();
+    expect(again.name).toBe('B');
+    expect(again.sketch.points[0]!.x).toBe(5);
+    expect(server.get(again.activeDocument)!.sketch.points[0]!.x).toBe(5);
+    expect(names(again)).toEqual(['A', 'B']);
+    await again.openDocument(again.documents[0]!.id);
+    expect(again.sketch.points[0]!.x).toBe(1);
+    expect(local()).toMatchObject([{ name: 'A', unsent: false }]);
+  });
+
+  it('leaves the time of a sketch that was only opened', async () => {
+    const store = new SketchStore();
+    store.begin(drawn(1), 'A', 'new'); await settled();
+    const { updated } = server.get(store.activeDocument)!;
+    await vi.advanceTimersByTimeAsync(60_000);
+    const again = new SketchStore(); await settled();
+    await again.openDocument(again.activeDocument); await settled();
+    expect(server.get(again.activeDocument)!.updated).toBe(updated);
+  });
+
+  it('sends up what is newer here, but nothing that only has a later time', async () => {
+    const store = new SketchStore();
+    store.begin(drawn(1), 'Seen', 'new'); await settled();
+    store.begin(drawn(2), 'Drawn on', 'new'); await settled();
+    const [seen, on] = store.documents as [SketchDocument, SketchDocument];
+    const before = server.get(seen.id)!.updated;
+    // As the server gives it back: its keys in another order.
+    const { points, ...rest } = server.get(seen.id)!.sketch;
+    server.set(seen.id, { ...server.get(seen.id)!, sketch: { ...rest, points } });
+    await vi.advanceTimersByTimeAsync(60_000);
+    const later = Math.floor(Date.now() / 1000);
+    localStorage.setItem('ol-sketch-documents', JSON.stringify([{ ...seen, updated: later }, { ...on, sketch: drawn(3), updated: later }]));
+    await vi.advanceTimersByTimeAsync(60_000);
+    const again = new SketchStore(); await settled();
+    expect(server.get(seen.id)!.updated).toBe(before);
+    expect(again.documents.find((d) => d.id === seen.id)!.updated).toBe(before);
+    expect(server.get(on.id)!.sketch.points[0]!.x).toBe(3);
+    expect(local()).toMatchObject([{ name: 'Drawn on', unsent: false }]);
+  });
+
+  it('keeps no old copy when the browser is full', async () => {
+    const store = new SketchStore();
+    store.begin(drawn(1), 'A', 'new'); await settled();
+    const room = new Map<string, string>([['ol-sketch-documents', localStorage.getItem('ol-sketch-documents')!]]);
+    vi.stubGlobal('localStorage', { getItem: (key: string) => room.get(key) ?? null, removeItem: (key: string) => room.delete(key), setItem: () => { throw new Error('full'); } });
+    store.commit(drawn(7)); await settled();
+    expect(room.size).toBe(0);
+    const again = new SketchStore(); await settled();
+    expect(names(again)).toEqual(['A']);
+    await again.openDocument(again.documents[0]!.id);
+    expect(again.sketch.points[0]!.x).toBe(7);
+  });
 });

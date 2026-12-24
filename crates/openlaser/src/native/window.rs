@@ -7,6 +7,18 @@ use std::rc::Rc;
 use tao::window::Window;
 use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
+/// Two fingers spreading on a touchpad or a screen zoom the drawing under
+/// them, never the interface around it.
+const STEADY: &str = "addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false }); \
+    addEventListener('DOMContentLoaded', () => { document.documentElement.style.touchAction = 'pan-x pan-y'; });";
+
+/// What the browser is started with on Windows: what `wry` would pass, and
+/// a page may ask for its garbage to be collected, as the parametric
+/// sketcher needs to give its graphics memory back.
+#[cfg(windows)]
+const BROWSER: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+    --autoplay-policy=no-user-gesture-required --js-flags=--expose-gc";
+
 pub fn build(
     window: &Window,
     context: &mut WebContext,
@@ -17,6 +29,7 @@ pub fn build(
         .with_background_color((245, 246, 242, 255))
         .with_clipboard(true)
         .with_devtools(false)
+        .with_initialization_script(STEADY)
         .with_navigation_handler(move |url| {
             if internal(&url, &origin.borrow()) {
                 true
@@ -29,6 +42,11 @@ pub fn build(
             external(&url);
             NewWindowResponse::Deny
         });
+    #[cfg(windows)]
+    let builder = {
+        use wry::WebViewBuilderExtWindows as _;
+        builder.with_additional_browser_args(BROWSER)
+    };
     #[cfg(target_os = "linux")]
     let webview = {
         use tao::platform::unix::WindowExtUnix;
@@ -38,7 +56,28 @@ pub fn build(
     };
     #[cfg(not(target_os = "linux"))]
     let webview = builder.build(window);
+    #[cfg(windows)]
+    if let Ok(webview) = &webview
+        && let Err(error) = pass_pinch(webview)
+    {
+        tracing::warn!(%error, "two fingers on the touchpad will not zoom");
+    }
     webview.map_err(|e| e.to_string())
+}
+
+/// Hands two fingers spreading on a touchpad to the page. `WebView2` keeps
+/// them from it as long as they may not scale the page.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn pass_pinch(webview: &WebView) -> windows_core::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings5;
+    use windows_core::Interface as _;
+    use wry::WebViewExtWindows as _;
+    // SAFETY: plain calls on a live webview, from the thread that made it.
+    unsafe {
+        let settings = webview.webview().Settings()?.cast::<ICoreWebView2Settings5>()?;
+        settings.SetIsPinchZoomEnabled(true)
+    }
 }
 
 fn internal(url: &str, origin: &str) -> bool {

@@ -14,6 +14,14 @@ kind: PathKind,
  */
 pass: number | null,
 /**
+ * How long the machine stands before it, such as to pierce, in seconds.
+ */
+wait_seconds: number,
+/**
+ * The predictable duration of the motion, in seconds.
+ */
+seconds: number,
+/**
  * The polyline.
  */
 points: Array<[number, number]>, };

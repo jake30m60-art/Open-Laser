@@ -10,6 +10,7 @@
   import type { ImportOptions, ImportReview, SvgScale } from '../api';
   import { boxOf, pathOf, viewBoxFor } from '../lib/svg';
   import { plural } from '../lib/format';
+  import { notice } from '../lib/notice';
   import { SCALES, contourKinds, layersChoosable, repairLines, scaleChoosable, toggleLayer } from '../lib/import-review';
 
   let { review, options, busy, error, remaining, onoptions, onimport, onskip, onstop }: {
@@ -48,7 +49,7 @@
 <Modal title={t('Review {0}', review.name)} wide dismissable={!busy} onclose={onskip}>
   <div class="import-review">
     <figure class="preview" aria-label={t("Preview")}>
-      <svg viewBox={viewBox} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${review.contours} shapes`}>
+      <svg viewBox={viewBox} preserveAspectRatio="xMidYMid meet" role="img" aria-label={plural(review.contours, 'shape')}>
         {#each review.outline as line, i (i)}
           <path d={pathOf(line)} class={kinds[i]} vector-effect="non-scaling-stroke" />
         {/each}
@@ -98,7 +99,7 @@
                 <label>
                   <input type="checkbox" checked={layer.imported} disabled={busy} onchange={(e) => chooseLayer(layer.name, e.currentTarget.checked)} />
                   <span class="name">{layer.name}</span>
-                  <small>{plural(layer.entities, 'entity', 'entities')}{layer.hidden ? ' · off in the file' : ''}</small>
+                  <small>{plural(layer.entities, 'entity', 'entities')}{layer.hidden ? ` · ${t('off in the file')}` : ''}</small>
                 </label>
               </li>
             {/each}
@@ -111,7 +112,7 @@
       {/if}
 
       {#if review.warnings.length}
-        <ul class="warnings">{#each review.warnings as warning (warning)}<li>{warning}</li>{/each}</ul>
+        <ul class="warnings">{#each review.warnings as warning (warning)}<li>{notice(warning)}</li>{/each}</ul>
       {/if}
       {#if error}<p class="error" role="alert">{error}</p>{/if}
     </div>

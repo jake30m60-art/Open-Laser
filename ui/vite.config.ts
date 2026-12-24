@@ -14,6 +14,6 @@ export default defineConfig({
   build: { outDir: 'dist', emptyOutDir: true, target: 'es2022' },
   server: {
     port: 5173,
-    proxy: { '/api': { target: env.OPENLASER_API ?? 'http://127.0.0.1:8080', changeOrigin: false } },
+    proxy: Object.fromEntries(['/api', '/solidcraft'].map((path) => [path, { target: env.OPENLASER_API ?? 'http://127.0.0.1:8080', changeOrigin: false }])),
   },
 });

@@ -302,9 +302,12 @@ impl Transform {
         }
     }
 
-    /// The contour under the transform.
+    /// The contour under the transform. Enlarged, it stays joined where its
+    /// curves meet.
     #[must_use]
     pub fn contour(&self, contour: &Contour) -> Contour {
+        let welded = (self.scale() > 1. + 1e-9).then(|| contour.welded());
+        let contour = welded.as_ref().unwrap_or(contour);
         Contour {
             layer: contour.layer.clone(),
             curves: contour.curves.iter().map(|c| self.curve(c)).collect(),
@@ -518,6 +521,30 @@ impl Curve {
         }
     }
 
+    /// The curve drawn from `at`, a trace beside its start, to its end. None
+    /// for one so short, or so nearly a full circle, that this would bend it.
+    fn starting_at(&self, at: Point) -> Option<Self> {
+        let end = self.end();
+        let (old, new) = (self.start() - end, at - end);
+        if old.norm() < 1e3 * CONTINUITY_TOLERANCE {
+            return None;
+        }
+        Some(match *self {
+            Self::Line { end, .. } => Self::Line { start: at, end },
+            Self::Arc { center, radius, start_angle, sweep } => {
+                // Turned and resized about its end, so that stays in place.
+                let turn = old.cross(new).atan2(old.dot(new));
+                let factor = new.norm() / old.norm();
+                Self::Arc {
+                    center: end + (center - end).rotated(turn) * factor,
+                    radius: radius * factor,
+                    start_angle: start_angle + turn,
+                    sweep,
+                }
+            }
+        })
+    }
+
     /// Whether the curve is finite, has length, and, for an arc, a positive
     /// radius and at most one full turn.
     #[must_use]
@@ -584,6 +611,52 @@ impl Contour {
             }
             _ => false,
         }
+    }
+
+    /// Whether `other` is this contour drawn over: on the same layer, from
+    /// the same start the same way round, no more than `within` off at its
+    /// ends and at places evenly along it.
+    #[must_use]
+    pub fn drawn_over(&self, other: &Self, within: f64) -> bool {
+        const PLACES: u32 = 64;
+        let near = |a: Option<Point>, b: Option<Point>| match (a, b) {
+            (Some(a), Some(b)) => a.distance(b) <= within,
+            (a, b) => a == b,
+        };
+        if self.layer != other.layer
+            || !near(self.start(), other.start())
+            || !near(self.end(), other.end())
+        {
+            return false;
+        }
+        let (long, its) = (self.length(), other.length());
+        (long - its).abs() <= within
+            && (1..PLACES)
+                .map(|place| f64::from(place) / f64::from(PLACES))
+                .all(|t| near(self.point_at(t * long), other.point_at(t * its)))
+    }
+
+    /// The contour with curves that count as joined meeting in the same
+    /// point. Files keep a few decimals, so their ends miss each other by a
+    /// trace, which would grow into a gap with the contour.
+    #[must_use]
+    pub fn welded(&self) -> Self {
+        let mut curves = self.curves.clone();
+        let last = curves.len().saturating_sub(1);
+        for next in usize::from(!self.is_closed())..curves.len() {
+            let before = if next == 0 { last } else { next - 1 };
+            let (from, to) = (curves[before].end(), curves[next].start());
+            let gap = from.distance(to);
+            if gap == 0. || gap > CONTINUITY_TOLERANCE {
+                continue;
+            }
+            if let Some(moved) = curves[next].starting_at(from) {
+                curves[next] = moved;
+            } else if let Some(moved) = curves[before].reversed().starting_at(to) {
+                curves[before] = moved.reversed();
+            }
+        }
+        Self { layer: self.layer.clone(), curves }
     }
 
     /// The enclosed area of a closed contour, positive when it runs
@@ -753,6 +826,54 @@ mod tests {
                 .map(|i| Curve::Line { start: corners[i], end: corners[(i + 1) % 4] })
                 .collect(),
         }
+    }
+
+    /// Ends that miss each other by the last decimal of a file still meet
+    /// when the contour is enlarged, and nothing else moves.
+    #[test]
+    fn enlarging_keeps_rounded_ends_joined() {
+        let quarter = |x: f64, from: f64| Curve::Arc {
+            center: Point::new(x, 5.),
+            radius: 5.,
+            start_angle: from * TAU / 4.,
+            sweep: TAU / 4.,
+        };
+        let line = |a: [f64; 2], b: [f64; 2]| Curve::Line {
+            start: Point::new(a[0], a[1]),
+            end: Point::new(b[0], b[1]),
+        };
+        let mut slot = Contour {
+            layer: "0".into(),
+            curves: vec![
+                line([0., 0.], [10., 0.]),
+                quarter(10.000_000_4, -1.),
+                quarter(9.999_999_8, 0.),
+                line([10., 10.], [0., 10.]),
+                line([0.000_000_6, 10.000_000_5], [0.000_000_7, 0.]),
+            ],
+        };
+        let factor = 40.;
+        let larger = Transform([0., factor, -factor, 0., 7., -3.]);
+        for _ in 0..slot.curves.len() {
+            assert!(slot.is_closed());
+            let enlarged = larger.contour(&slot);
+            assert!(enlarged.is_closed());
+            for (curve, was) in enlarged.curves.iter().zip(&slot.curves) {
+                for t in [0., 0.5, 1.] {
+                    let off = curve.point(t).distance(larger.apply(was.point(t)));
+                    assert!(off <= factor * CONTINUITY_TOLERANCE, "{off}");
+                }
+            }
+            slot.curves.rotate_left(1);
+        }
+        // An open run stays open, and a wide gap stays one.
+        slot.curves.truncate(3);
+        assert!(!larger.contour(&slot).is_closed());
+        let apart = Contour {
+            layer: "0".into(),
+            curves: vec![line([0., 0.], [1., 0.]), line([1.1, 0.], [2., 0.])],
+        };
+        assert_eq!(apart.welded(), apart);
     }
 
     /// An arc's box includes the cardinal points it passes, for both

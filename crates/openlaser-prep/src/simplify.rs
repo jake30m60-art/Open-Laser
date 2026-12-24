@@ -141,8 +141,10 @@ fn same_extent(a: &Bounds, b: &Bounds, tolerance: f64) -> bool {
         .all(|d| d.abs() <= tolerance)
 }
 
-/// Whether two contours on one layer trace the same path.
-fn same_path(a: &Contour, b: &Contour, tolerance: f64) -> bool {
+/// Whether two contours on one layer trace the same path, wherever each
+/// starts and whichever way it runs.
+#[must_use]
+pub fn same_path(a: &Contour, b: &Contour, tolerance: f64) -> bool {
     const MOST: usize = 5000;
     if a.layer != b.layer || a.curves.len() > MOST || b.curves.len() > MOST {
         return false;

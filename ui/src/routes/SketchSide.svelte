@@ -58,7 +58,7 @@
     onchanged(sketch.id, { folder });
   }
   async function remove(): Promise<void> {
-    const ok = await ui.confirm({ title: t('Remove sketch?'), body: t('{0} leaves the list. Restore brings it back on the sketch page.', sketch.name), confirm: t('Remove sketch'), danger: true });
+    const ok = await ui.confirm({ title: t('Remove sketch?'), body: t('{0} leaves the list. The ⋯ menu on the sketch page brings it back.', sketch.name), confirm: t('Remove sketch'), danger: true });
     if (!ok) return;
     store.removeById(sketch.id);
     onremoved(sketch.id);

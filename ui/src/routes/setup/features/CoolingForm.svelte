@@ -10,11 +10,13 @@
   import type { Features } from '../../../api';
   import { askPercentages, spots, type PickFeature, type SetFeatures } from './form';
 
-  let { features, on, contours, set, pick }: {
+  let { features, on, contours, set, pick, alone = false }: {
     features: Features;
     on: boolean;
     /** How many contours the drawing has. */
     contours: number;
+    /** For contours chosen on the drawing, which cannot have picked places of their own. */
+    alone?: boolean;
     set: SetFeatures;
     pick: (feature: PickFeature) => void;
   } = $props();
@@ -40,15 +42,15 @@
   const clearPicked = () => set((f) => { f.cooling!.placement = { manual: [] }; });
 </script>
 
-<button class="btn btn-soft" onclick={() => askPercentages(features, 'cooling', contours, set)} disabled={!on}>{t("Enter positions (%)…")}</button>
-<Stepper label={t("Dwell")} value={cooling.dwell / 1000} unit="s" step={0.1} disabled={!on} apply={setDwell} />
-<Chips label={t("Placement")} options={PLACEMENTS} current={'automatic' in cooling.placement ? 'automatic' : 'manual'} disabled={!on} apply={setPlacement} />
+{#if !alone}<button class="btn btn-soft" onclick={() => askPercentages(features, 'cooling', contours, set)} disabled={!on}>{t("Enter positions (%)…")}</button>{/if}
+<Stepper label={t("Dwell")} min={0.01} max={60} value={cooling.dwell / 1000} unit="s" step={0.1} disabled={!on} apply={setDwell} />
+{#if !alone}<Chips label={t("Placement")} options={PLACEMENTS} current={'automatic' in cooling.placement ? 'automatic' : 'manual'} disabled={!on} apply={setPlacement} />{/if}
 {#if 'automatic' in cooling.placement}
   {@const auto = cooling.placement.automatic}
   <Toggle label={t("Cool after the pierce")} value={auto.at_start} disabled={!on} apply={setAtStart} />
   <Toggle label={t("Cool at sharp corners")} value={auto.corners_below !== null} disabled={!on} apply={setCorners} />
   {#if auto.corners_below !== null}
-    <Stepper label={t("Corners sharper than")} value={auto.corners_below} unit="°" step={5} disabled={!on} apply={setCornerAngle} />
+    <Stepper label={t("Corners sharper than")} max={180} value={auto.corners_below} unit="°" step={5} disabled={!on} apply={setCornerAngle} />
   {/if}
 {:else}
   <Placed count={cooling.placement.manual.length} what="stop" disabled={!on} onclear={clearPicked} onpick={() => pick('cooling')} />

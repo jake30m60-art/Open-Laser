@@ -9,7 +9,7 @@ import type {
 import { server } from '../stores/server.svelte';
 import type { SheetPage, SheetView, SaveRemnant, NestSheetPreview, CorrectionView, CorrectionChange, NestRequest, NestView, StockChoice } from './index';
 import type { LayerChange, NewStock, SheetSize, StockChange } from './index';
-import type { PlacementChange, RepairView, SimplifyView, ImportOptions, ImportReview, Move } from './index';
+import type { Contour, PlacementChange, RepairView, ImportOptions, ImportReview, Move } from './index';
 import type { Calibration, FlowEstimate, GasCosts, GasKind, Nozzle, RunRecord } from './index';
 import type { ManualCut } from './bindings/ManualCut';
 import type { CutCoupon } from './bindings/CutCoupon';
@@ -266,9 +266,11 @@ export const api = {
   partDxf: (id: string) => request<{ name: string; dxf: string }>('GET', `/api/parts/${encodeURIComponent(id)}/dxf`),
   partDrawing: (id: string) => request<{ name: string; drawing: import('../sketch/from-drawing').SourceDrawing; sketch?: import('../sketch/model').Sketch }>('GET', `/api/parts/${encodeURIComponent(id)}/drawing`),
   duplicatePart: (id: string) => post<{ ok: true; id: string }>(`/api/parts/${id}/duplicate`),
-  /** What simplifying a part's drawing within `tolerance` mm does; `save` keeps it as a new part. */
-  simplifyPart: (id: string, tolerance: number, save: boolean) => post<SimplifyView>(`/api/parts/${id}/simplify`, { tolerance, save }),
-  repairPart: (id: string, tolerance: number, save: boolean) => post<RepairView>(`/api/parts/${id}/repair`, { tolerance, save }),
+  /** What repairing a part's drawing does; with a `name` the result is kept as a new part. */
+  repairPart: (id: string, options: { smoothing?: number; wide?: boolean; name?: string }) => post<RepairView>(`/api/parts/${id}/repair`, options),
+  /** The same for lines that are no part; those in `exact` are splines and the like, written as lines. */
+  repairDrawing: (contours: Contour[], exact: number[], options: { smoothing?: number; wide?: boolean }) =>
+    post<RepairView>('/api/drawings/repair', { contours, exact, ...options }),
   /** Imports a picture to engrave as its gray pixels, row by row from the top. */
   importImage: (name: string, size: { width: number; height: number; widthMm: number; heightMm: number }, pixels: Uint8Array) =>
     request<{ ok: true; id: string }>('POST', `/api/parts/image?name=${encodeURIComponent(name)}&width=${size.width}&height=${size.height}&width_mm=${size.widthMm}&height_mm=${size.heightMm}`, undefined, pixels.buffer as ArrayBuffer),
@@ -285,7 +287,8 @@ export const api = {
   previewRecipe: (name: string, bytes: ArrayBuffer) => request<{ ok: true; preview: RecipePreview }>('POST', `/api/recipes/import/preview?name=${encodeURIComponent(name)}`, undefined, bytes).then((r) => r.preview),
   setPhoto: (id: string, bytes: ArrayBuffer) => request<{ ok: true }>('POST', `/api/recipes/${id}/photo`, undefined, bytes),
   photoUrl: (sha256: string) => `/api/photos/${sha256}`,
-  updateRecipe: (id: string, change: RecipeChange) => post(`/api/recipes/${id}`, change),
+  /** `in_job`: the open job cuts with the change from now on. */
+  updateRecipe: (id: string, change: RecipeChange) => post<{ ok: true; in_job: boolean }>(`/api/recipes/${id}`, change),
   /** A copy of the recipe at another thickness, with the same values. */
   duplicateRecipe: (id: string, thickness_mm: number) => post<{ ok: true; id: string }>(`/api/recipes/${id}/duplicate`, { thickness_mm }),
   removeRecipe: (id: string) => del(`/api/recipes/${id}`),
@@ -308,13 +311,14 @@ export const api = {
   removeBridge: (index: number) => draftPost<{ dropped: number }>('/api/draft/bridges/remove', { index }),
   /** Moves shapes between layers, names a layer, or chooses how a layer is cut; one undo step. */
   changeLayers: (change: LayerChange, revision?: number) => draftPost('/api/draft/layers', change, revision),
-  copyFeatures: (jobId: string) => draftPost(`/api/draft/copy/${jobId}`),
   /** Moves, turns or mirrors placed contours by `matrix`, applied after what they have; `null` puts them back. */
   transform: (contours: number[], matrix: Transform | null, revision?: number) => draftPost('/api/draft/transform', { contours, matrix }, revision),
   /** Puts drawing contours on the sheet as one more copy; their indices. */
   add: (contours: Array<{ source: number; transform: Transform }>, lead_overrides: LeadOverride[] = [], grouping: number[][] = [], contour_machining: ContourMachining[] = []) => draftPost<{ contours: number[] }>('/api/draft/add', { contours, lead_overrides, grouping, contour_machining }),
   /** Takes placed contours off the sheet, with the features on them. */
   remove: (contours: number[]) => draftPost('/api/draft/remove', { contours }),
+  /** Clears the sheet: nothing is open afterwards, saved jobs and parts stay. */
+  closeDraft: (revision: number) => del(`/api/draft?revision=${revision}`),
   group: (contours: number[], together: boolean) => draftPost(together ? '/api/draft/group' : '/api/draft/ungroup', { contours }),
   undo: () => draftPost('/api/draft/undo'),
   redo: () => draftPost('/api/draft/redo'),

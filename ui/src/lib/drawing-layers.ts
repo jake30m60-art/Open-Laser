@@ -1,7 +1,21 @@
 // The drawing's layers on screen: the colour each draws in, and machining seen
 // from one layer. A layer's machining of its own lives in the features'
 // layer table, so editing it is a features edit like any other.
+import { t } from '../i18n/index';
 import type { DraftLayer, Features, Fill, Layer, Machining } from '../api';
+
+/** The layer that holds the plain cuts of several of the file's layers:
+ *  `CUTS` in the server's layers.rs. */
+export const CUTS = 'Cut';
+
+/** What the screens call a layer: by its name in the file, or that of the
+ *  cuts put together in the operator's language. */
+export const layerLabel = (name: string): string => (name === CUTS ? t('Cut contours') : name === 'Engraving' ? t('Engraving') : name);
+
+/** Whether a layer's name says it is folded along or engraved: cut through,
+ *  it deserves a second look. */
+export const seldomCut = (name: string): boolean =>
+  /BEND|BIEG|FALZ|FOLD|GRAV|MARK|ETCH|SCORE|RITZ/i.test(name) && !/CUT|SCHNITT|SCHNEID/i.test(name);
 
 /** Colours for layers the file leaves uncoloured, by name after the first,
  *  which draws in the screen's cut colour; distinct on light and dark, and
@@ -24,7 +38,9 @@ export function layerColor(layers: readonly DraftLayer[], name: string): string 
     if (!(grey && (level > 230 || level < 40))) return hex(layer.color);
   }
   // By name, so reordering or colouring the others leaves this one's colour.
-  const at = layers.map((l) => l.name).sort((a, b) => a.localeCompare(b)).indexOf(name);
+  // The cuts put together come first: they are what is cut.
+  const first = (n: string) => Number(n !== CUTS);
+  const at = layers.map((l) => l.name).sort((a, b) => first(a) - first(b) || a.localeCompare(b)).indexOf(name);
   return at === 0 ? null : PALETTE[(at - 1) % PALETTE.length]!;
 }
 

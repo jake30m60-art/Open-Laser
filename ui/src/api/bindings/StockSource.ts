@@ -15,7 +15,7 @@ width: number,
  */
 height: number,
 /**
- * At most this many.
+ * At most this many; 0 for as many as the parts need.
  */
 count: number, } | { "kind": "stock",
 /**

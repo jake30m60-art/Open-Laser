@@ -3,8 +3,10 @@
 //! Preparation: turns a drawing and the operator's machining features into
 //! an ordered toolpath.
 //!
-//! In order: bridges join contours, topology tells outlines from holes,
-//! kerf compensation moves each closed contour into its waste, the start
+//! In order: bridges join contours, the pieces of an outline drawn on more
+//! than one layer are put together, each contour's place in its part tells
+//! outlines from what is cut out of them, kerf compensation moves each
+//! closed contour into its waste, the start
 //! point and direction are set, micro-joints and cooling stops split the
 //! contour into tagged segments, the seam is treated, leads are attached,
 //! and the contours are ordered: layer by layer in [`layer_order`], then
@@ -32,16 +34,21 @@ mod flying;
 pub mod heal;
 mod joints;
 mod leads;
+pub mod mend;
 mod order;
+mod outline;
+mod places;
 mod provenance;
 mod shape;
 pub mod simplify;
+pub mod smooth;
 mod topology;
 
 pub use bridge::project;
+pub use outline::{Outline, assembled, outlines};
 pub use topology::{groups, tangled};
 
-use openlaser_core::features::{Bridges, Features, LayerMode, Seam, Spot};
+use openlaser_core::features::{Bridges, Features, Kerf, LayerMode, Leads, Seam, Side, Spot};
 use openlaser_core::geometry::{Contour, Drawing, Point, Transform};
 use openlaser_core::raster::Raster;
 use openlaser_core::toolpath::{PreparedContour, Toolpath};
@@ -349,6 +356,10 @@ pub fn bridge_boundaries(
         .collect())
 }
 
+/// What a hand-picked order is told when it frees a part too soon.
+const OUTSIDE_EARLY: &str =
+    "The picked order cuts an outline before what lies inside it. The part may have moved by then.";
+
 /// Prepares `drawing` under `features`.
 #[allow(clippy::too_many_lines, reason = "preparation runs its stages in order in one place")]
 pub fn prepare(drawing: &Drawing, features: &Features) -> Result<Toolpath> {
@@ -367,18 +378,25 @@ pub fn prepare(drawing: &Drawing, features: &Features) -> Result<Toolpath> {
         bridged
             .retain(|c| c.sources.iter().any(|s| only.contains(s)) || !crosses_itself(&c.contour));
     }
-    let all_depths = prepared_depths(drawing, &bridged, features)?;
-    let mut depths = Vec::new();
+    let bridged = outline::joined(bridged, features);
+    let all_places = places::places(drawing, &bridged, features)?;
+    let mut places = Vec::new();
     let mut active = Vec::new();
-    for (c, depth) in bridged.into_iter().zip(all_depths) {
+    // Where each contour is in the list of those this job works.
+    let mut at = vec![None; bridged.len()];
+    for (i, (c, place)) in bridged.into_iter().zip(all_places).enumerate() {
         if features
             .only_contours
             .as_ref()
             .is_none_or(|ids| c.sources.iter().all(|s| ids.contains(s)))
         {
+            at[i] = Some(active.len());
             active.push(c);
-            depths.push(depth);
+            places.push(place);
         }
+    }
+    for place in &mut places {
+        place.around = place.around.iter().filter_map(|&outer| at[outer]).collect();
     }
     let bridged = active;
     let mapped = provenance::remap(drawing, &bridged, features)?;
@@ -414,8 +432,8 @@ pub fn prepare(drawing: &Drawing, features: &Features) -> Result<Toolpath> {
     let mut prepared = Vec::with_capacity(bridged.len());
     let mut items = Vec::with_capacity(bridged.len());
     let mut segment_count = 0usize;
-    for (index, (sourced, depth)) in bridged.iter().zip(depths).enumerate() {
-        let (contour, item) = preparation.contour(index, sourced, depth)?;
+    for (index, (sourced, place)) in bridged.iter().zip(places).enumerate() {
+        let (contour, item) = preparation.contour(index, sourced, place)?;
         segment_count = segment_count.saturating_add(contour.segments.len());
         if segment_count > MAX_PREPARED_CURVES {
             return Err(Error::Limit(format!(
@@ -436,7 +454,15 @@ pub fn prepare(drawing: &Drawing, features: &Features) -> Result<Toolpath> {
         ids.retain(|i| items.iter().any(|item| item.sources.contains(i)));
     }
     let mut sequence = order::arrange(&items, &selected_order)?;
-    sequence.sort_by_key(|&i| rank(&prepared[i].layer));
+    let layers: Vec<usize> = prepared.iter().map(|c| rank(&c.layer)).collect();
+    sequence.sort_by_key(|&i| layers[i]);
+    if selected_order.inside_first() {
+        // The outline of a part waits for all that lies inside it, on
+        // whichever layer that is.
+        sequence = order::inside_first(&items, &sequence, |i| layers[i]);
+    } else if order::outside_early(&items, &sequence) {
+        preparation.warnings.push(OUTSIDE_EARLY.to_owned());
+    }
     let ordered: Vec<_> = sequence.into_iter().map(|i| prepared[i].clone()).collect();
     let contours = if let Some(common) = &features.common {
         common::apply(&ordered, common)?
@@ -560,6 +586,7 @@ fn fills(
                     layer: (*name).to_owned(),
                     closed: true,
                     depth: 0,
+                    inner: false,
                     segments: c
                         .curves
                         .iter()
@@ -764,50 +791,6 @@ fn validate_drawing(drawing: &Drawing, features: &Features) -> Result<()> {
     check(features)
 }
 
-/// How deep each contour lies: which are parts and which are holes. The
-/// layers cut through decide that together; each marked layer only for
-/// itself, so a mark never makes a hole in a part.
-fn prepared_depths(
-    drawing: &Drawing,
-    bridged: &[bridge::Sourced],
-    features: &Features,
-) -> Result<Vec<usize>> {
-    if let Some(common) = &features.common {
-        common::check(common, drawing.contours.len())?;
-    }
-    let selected = |i: usize| {
-        features
-            .common
-            .as_ref()
-            .is_some_and(|c| bridged[i].sources.iter().all(|s| c.contours.contains(s)))
-    };
-    let mut sets: Vec<(Option<&str>, Vec<usize>)> = Vec::new();
-    for (i, sourced) in bridged.iter().enumerate() {
-        let layer = sourced.contour.layer.as_str();
-        let key = (features.mode(layer) == LayerMode::Mark).then_some(layer);
-        match sets.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, members)) => members.push(i),
-            None => sets.push((key, vec![i])),
-        }
-    }
-    let mut depths = vec![0; bridged.len()];
-    for (_, members) in sets {
-        let contours: Vec<_> = members.iter().map(|&i| &bridged[i].contour).collect();
-        let found =
-            topology::depths_with(&contours, |a, b| selected(members[a]) && selected(members[b]))
-                .map_err(|error| match error {
-                Error::Contour { index, reason } => {
-                    Error::Contour { index: members[index], reason }
-                }
-                other => other,
-            })?;
-        for (at, depth) in members.into_iter().zip(found) {
-            depths[at] = depth;
-        }
-    }
-    Ok(depths)
-}
-
 /// The order the layers run in: the operator's table first, then the
 /// drawing's other layers with smaller shapes first, so a layer of holes
 /// runs before the outlines around them.
@@ -866,11 +849,14 @@ impl Preparation<'_> {
         &mut self,
         index: usize,
         sourced: &bridge::Sourced,
-        depth: usize,
+        place: places::Place,
     ) -> Result<(PreparedContour, order::Item)> {
         let edited = self.mapped.lead_overrides.get(&index);
         let features = self.machining(&sourced.contour.layer, &sourced.sources);
-        let leads = features.leads.as_ref().map(|leads| leads.resolved(edited));
+        let leads = features.leads.as_ref().map(|leads| {
+            let leads = leads.resolved(edited);
+            Leads { side: if place.chosen { Side::Auto } else { leads.side }, ..leads }
+        });
         let lead_target = if leads.as_ref().is_some_and(|l| l.entry.is_some() || l.exit.is_some()) {
             match edited {
                 Some(edited) => Some(edited.location),
@@ -879,16 +865,23 @@ impl Preparation<'_> {
         } else {
             None
         };
-        let (contour, frame) = self.shape(index, &sourced.contour, &sourced.sources, depth)?;
+        let (contour, frame) = self.shape(index, &sourced.contour, &sourced.sources, &place)?;
         let film = contour.curves.clone();
         let segments = self.segments(&contour, sourced, &frame)?;
         let counterclockwise = contour.signed_area() >= 0.;
-        let segments =
-            leads::attached(segments, leads.as_ref(), frame.closed, frame.hole, counterclockwise);
+        let segments = leads::attached(
+            segments,
+            &contour.curves,
+            leads.as_ref(),
+            frame.closed,
+            frame.hole,
+            counterclockwise,
+        );
         let item = order::Item {
             center: contour.bounds().map_or(Point::ORIGIN, |b| b.center()),
             circle: contour.is_circle(),
-            depth,
+            level: place.level,
+            around: place.around,
             sources: sourced.sources.clone(),
         };
         Ok((
@@ -897,7 +890,8 @@ impl Preparation<'_> {
                 lead_target,
                 layer: contour.layer,
                 closed: frame.closed,
-                depth,
+                depth: place.depth,
+                inner: place.inner,
                 segments,
                 film,
             },
@@ -910,13 +904,15 @@ impl Preparation<'_> {
         index: usize,
         source: &Contour,
         sources: &[usize],
-        depth: usize,
+        place: &places::Place,
     ) -> Result<(Contour, joints::Frame)> {
         let closed = source.is_closed();
-        let hole = depth % 2 == 1;
+        let hole = place.inner;
         let features = self.machining(&source.layer, sources);
         let (kerf, direction, position) =
             (features.kerf, features.start.direction, features.start.position);
+        let kerf = kerf
+            .map(|kerf| Kerf { side: if place.chosen { Side::Auto } else { kerf.side }, ..kerf });
         let picked = features.start.spots.iter().find(|s| index == s.contour).map(|s| s.fraction);
         let mut contour = match (&kerf, closed) {
             (Some(kerf), true) => topology::compensated(source, kerf, hole)

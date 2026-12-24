@@ -8,8 +8,9 @@
   import { ui, type FeatureId } from '../stores/ui.svelte';
   import { preflightLabel, saveJob, saveLabel } from '../lib/save-job';
   import { laserLabel, recipeLabel, size } from '../lib/format';
-  import { plain } from '../lib/plain';
-  import { TOOLS, isOn, stateOf } from '../lib/features';
+  import SetupHint from '../components/SetupHint.svelte';
+  import LayerSheet from '../routes/setup/LayerSheet.svelte';
+  import { LEADOUT, TOOLS, isOn, stateOf } from '../lib/features';
   import Preview from './Preview.svelte';
   import Modal from '../components/Modal.svelte';
   import PreflightEditor from '../components/PreflightEditor.svelte';
@@ -19,7 +20,7 @@
   import MaterialSummary from '../components/MaterialSummary.svelte';
   import { withBusy } from '../lib/busy';
 
-  let { edit }: { edit: (tool:FeatureId | 'copy' | 'nest' | 'layout') => void } = $props();
+  let { edit }: { edit: (tool:FeatureId | 'leadout' | 'nest' | 'layout') => void } = $props();
   const doc = $derived(server.doc!);
   const draft = $derived(doc.draft);
   const part = $derived(onlyPart(draft, doc.library.parts));
@@ -49,9 +50,10 @@
     if (blocked) return;
     await withBusy((b) => (busy = b), action);
   }
-  function review(dryRun:boolean): void {
+  /** On to the machine, ready to cut; a dry run is chosen there. */
+  function toMachine(): void {
     void perform(async () => {
-      if (draft?.dry_run !== dryRun) await api.compile(dryRun);
+      if (draft?.dry_run) await api.compile(false);
       ui.tab = 'run';
     });
   }
@@ -59,14 +61,18 @@
   function pickRecipe(id: string): void {
     void perform(async () => {
       await api.setRecipe(id);
+      const used = server.doc?.library.recipes.find((r) => r.id === id);
+      if (used) ui.recipeUsed(used.key);
       material = false;
     });
   }
-  function openTool(tool: FeatureId | 'copy' | 'nest'): void {
+  function openTool(tool: FeatureId | 'leadout' | 'nest'): void {
     tools = false;
     edit(tool);
   }
 </script>
+
+{#if ui.layerSheet && draft}{#key ui.layerSheet}<LayerSheet name={ui.layerSheet} onclose={() => (ui.layerSheet = null)} />{/key}{/if}
 
 <div class="phone-run phone-setup-home">
   <div class="phone-run-scroll">
@@ -112,14 +118,13 @@
     {/if}
   </div>
   {#if draft}<div class="phone-run-footer">
+    <SetupHint disabled={blocked} onstep={(step) => { if (step.kind === 'part') adding = true; else if (step.kind === 'layer') ui.layerSheet = step.layer!; else material = true; }} />
     <div class="phone-secondary-actions">
       <button class="btn btn-ghost" disabled={blocked || !draft.recipe} onclick={save}>{saveLabel(draft)}</button>
-      <button class="btn btn-ghost" disabled={blocked || !doc.readiness.compile.ok} onclick={() => review(true)}>{tl("Dry run")}</button>
     </div>
-    <button class="phone-primary" disabled={blocked || !doc.readiness.compile.ok} onclick={() => review(false)}>
+    <button class="phone-primary" disabled={blocked || !doc.readiness.compile.ok} onclick={toMachine}>
       {busy ? t('Preparing…') : t('Go to Run')}<i class="ic ic-arrow-right"></i>
     </button>
-    {#if !doc.readiness.compile.ok}<p class="phone-readiness">{plain(doc.readiness.compile.reason).text}</p>{/if}
   </div>{/if}
 </div>
 
@@ -139,13 +144,12 @@
 </Modal>{/if}
 {#if tools}<Modal title={tl("Machining")} onclose={() => tools = false}>
   <div class="phone-action-list">
-    {#each TOOLS as tool}
-      <button onclick={() => openTool(tool.id as FeatureId)}>
+    {#each [TOOLS[0]!, LEADOUT, ...TOOLS.slice(1)] as tool}
+      <button onclick={() => openTool(tool.id as FeatureId | 'leadout')}>
         <span>{t(tool.name)}<small>{draft ? stateOf(draft.features,tool.id) : ''}</small></span><i class="ic ic-arrow-right"></i>
       </button>
     {/each}
     <button onclick={() => openTool('nest')}>{t("Nest parts")}<i class="ic ic-arrow-right"></i></button>
-    <button onclick={() => openTool('copy')}>{t("Copy machining from job")}<i class="ic ic-arrow-right"></i></button>
   </div>
 </Modal>{/if}
 {#if preflight}<PreflightEditor scope="job" onclose={() => preflight = false} />{/if}

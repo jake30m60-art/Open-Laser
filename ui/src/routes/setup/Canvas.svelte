@@ -1,9 +1,9 @@
 <script lang="ts">
   import { distance, quantity, unitLabel } from '../../lib/units.svelte';
   // The part on the bed, shape by shape: an outline with what it encloses
-  // is one shape. A tap selects the part whose line is nearest, a second tap
-  // takes one of its shapes, a shift-tap adds a part, a marquee takes every
-  // group it touches, and a tap on nothing clears. A drag moves the
+  // is one shape. A tap takes the contour whose line is nearest, a shift-tap
+  // one more, a marquee takes every part it touches, or every contour once
+  // one was tapped, and a tap on nothing clears. A drag moves the
   // selection; turning and sizing go through the tools. The change is drawn
   // locally and posted once, on release, so the drawing follows the finger
   // and the toolpath catches up. Copies are pasted beside what was copied, a gap
@@ -17,14 +17,18 @@
   import PickBar from './PickBar.svelte';
   import { bendSession } from '../../lib/bend-session.svelte';
   import { bendSettings } from '../../sketch/bend-settings.svelte';
-  import RepairPart from '../../components/RepairPart.svelte';
+  import RepairDrawing from '../../components/RepairDrawing.svelte';
+  import { drawnAsSketch, repairInJob } from '../../lib/part-repair';
+  import { toSketch } from '../../lib/sketch-workflow';
   import SelectionHud from './SelectionHud.svelte';
   import { Viewport } from '../../lib/viewport.svelte';
   import { api } from '../../api/client';
   import { featureEdits } from '../../stores/feature-edits';
   import { LatestPick, orderGroups, selectContour } from '../../lib/picking';
-  import { orderPosition, orderSegments, orderTrail, simulationSegments, simulationDistanceProgress } from '../../lib/cut-order';
+  import { copiesOf, hasCopies, samePlaces, twinsOf, type Twins } from '../../lib/same-contours';
   import { copiedLeadOverrides, setLeadOverrides } from '../../lib/lead-overrides';
+  import { cutDetail } from '../../lib/cut-detail';
+  import { selectionView } from '../../lib/selection-machining';
   import { draggedLead, leadHandlesOf, type LeadHandle } from '../../lib/lead-handles';
   import { t } from '../../i18n/index';
   import { arrowAlong } from '../../lib/direction';
@@ -42,16 +46,22 @@
   import { withBusy } from '../../lib/busy';
   import { apply, centre, mirror, mirrorVertical, rotation, scaling, svgMatrix, translate, type Point } from '../../lib/transform';
   import { channelBand, snapBridge, bridgeOpening } from '../../lib/bridge-preview';
-  import { issueSources, excludedSources } from '../../lib/geometry-issues';
+  import { issueSources } from '../../lib/geometry-issues';
+  import { remedy, without, type RemedyTool } from '../../lib/remedy';
+  import { drawingNotes } from '../../lib/drawing-notes';
   import { boxOf, pathOf, type Box } from '../../lib/svg';
   import { layerColor } from '../../lib/drawing-layers';
   import {
-    drawingPath, contourPath, editableContours, fillAreas, pickArea, groupPath, boundsOfShapes, nearestShape, marqueeContours, marqueeGroups, pickLine, unionBounds, axisAlignedBounds, transformedBounds, BoundsIndex, inverseBounds,
+    drawingPath, contourPath, editableContours, fillAreas, pickArea, groupPath, boundsOfShapes, drawnBounds, drawnContours, nearestShape, marqueeContours, marqueeGroups, pickLine, unionBounds, axisAlignedBounds, transformedBounds, BoundsIndex, inverseBounds,
   } from '../../lib/viewer-geometry';
-  import type { Features, Fill, PreviewContour, RasterView, Spot, Transform } from '../../api';
+  import type { Features, Fill, PartView, PreviewContour, RasterView, Spot, Transform } from '../../api';
 
-  let { simulationProgress = 0, simulationMode = 'all', engraveMode = 'area', engravingAreas = $bindable([]), selectedContours = $bindable([]), clipboard = $bindable(null), pasting = $bindable(false), pasteSettings }: {
-    simulationProgress?: number; simulationMode?: 'all' | 'cut' | 'mark'; engraveMode?: 'area' | 'contour'; engravingAreas?: Array<{ contour: number; holes: number[] }>; selectedContours?: number[]; clipboard?: CopiedShapes | null; pasting?: boolean; pasteSettings: PasteSettings;
+  let { engraveMode = 'area', twins, engravingAreas = $bindable([]), selectedContours = $bindable([]), picked = $bindable([]), clipboard = $bindable(null), pasting = $bindable(false), pasteSettings }: {
+    engraveMode?: 'area' | 'contour'; engravingAreas?: Array<{ contour: number; holes: number[] }>; clipboard?: CopiedShapes | null; pasting?: boolean; pasteSettings: PasteSettings;
+    /** The chosen contours, as whole parts or one by one, and those taken one by one. */
+    selectedContours?: number[]; picked?: number[];
+    /** The same contours on the other identical parts. */
+    twins: Twins;
   } = $props();
 
   const doc = $derived(server.doc!);
@@ -100,10 +110,27 @@
   const invalidSources = $derived(issueSources(geometryError));
   /** Every contour that cannot be cut as drawn: named by the error, or found faulty on its own. */
   const invalidContours = $derived((preview?.contours ?? []).filter(c => c.problem || c.sources.some(s => invalidSources.has(s))));
-  const invalidNumber = (contour: PreviewContour) => contour.sources.find(s => invalidSources.has(s)) ?? contour.sources[0];
+  const invalidNumber = (contour: PreviewContour) => (contour.sources.find(s => invalidSources.has(s)) ?? contour.sources[0]!) + 1;
+  /** The tool an error is about, where switching it off gets past the error. */
+  const culprit = $derived(engravingPreview ? null : remedy(geometryError)?.tool ?? null);
+  const TOOL_OFF: Record<RemedyTool, () => string> = {
+    fly: () => t('Switch off flying cut'), common: () => t('Switch off common edges'), joints: () => t('Switch off micro joints'),
+    cooling: () => t('Switch off cooling points'), kerf: () => t('Switch off kerf'), seam: () => t('Switch off overcut and gap'),
+    leads: () => t('Switch off leads'), bridges: () => t('Remove all bridges'), start: () => t('Reset start points'),
+  };
+  function switchOff(tool: RemedyTool): void {
+    if (draft) void api.setFeatures(without($state.snapshot(draft.features) as typeof draft.features, tool), draft.revision).catch((e) => ui.say(explain(e), true));
+  }
   /** The job's parts that hold a faulty contour: what the repair tool can be offered for. */
   const faultyParts = $derived((draft?.parts ?? []).filter(part => invalidContours.some(c => c.sources.some(s => s >= part.first && s < part.first + part.contours))));
-  let repairing = $state<{ id: string; name: string } | null>(null);
+  let repairing = $state<PartView | null>(null);
+  /** What was drawn as a sketch is put right there, and comes back from there. */
+  async function repair(id: string): Promise<void> {
+    const part = doc.library.parts.find((p) => p.id === id);
+    if (!drawnAsSketch(part)) { repairing = part ?? null; return; }
+    await toSketch(id);
+    if (ui.tab === 'sketch') ui.repair = 'setup';
+  }
   const partName = (id: string) => doc.library.parts.find(p => p.id === id)?.name ?? id;
   async function swapRepaired(old: string, repaired: string): Promise<void> {
     if (draft) await api.replaceDraftPart(old, repaired, draft.revision);
@@ -122,8 +149,8 @@
 
   /** What the machine adds to a drawing coordinate: the canvas is in machine coordinates. */
   const zero = $derived(frame.zero);
-  /** A rectangular sheet where it lies on the bed, apart from the job origin. */
-  const sheetBed = $derived(ui.nestPreview || ui.nestLive ? null : sheetOnBed(scene, frame.bed));
+  /** A rectangular sheet where it lies on the bed. */
+  const sheetBed = $derived(ui.nestPreview || ui.nestLive ? null : sheetOnBed(scene, zero));
   const toDrawing = (p: Point): Point => [p[0] - zero[0], p[1] - zero[1]];
 
   const view = new Viewport();
@@ -144,11 +171,12 @@
     else if (frame.bed) view.home();
   };
   let fitted = '';
-  // Refit on a new job, and when nesting shows a sheet of another size.
+  // Refit on a new job, when nesting shows a sheet of another size, and when a
+  // job that follows the head goes there on connecting.
   const sheetKey = $derived(content && (ui.nestPreview || ui.nestLive)
     ? [content.minX, content.minY, content.maxX, content.maxY].map((v) => Math.round(v)).join(',') : '');
   $effect(() => {
-    const key = `${draft?.generation ?? ''}/${draft?.job ?? ''}/${frame.bed ? 'bed' : ''}/${content ? 'parts' : ''}/${sheetKey}`;
+    const key = `${draft?.generation ?? ''}/${draft?.job ?? ''}/${frame.bed ? 'bed' : ''}/${content ? 'parts' : ''}/${sheetKey}/${draft?.placement?.mode === 'head' && frame.head ? 'head' : ''}`;
     if (key !== fitted) { fitted = key; untrack(fit); }
   });
   $effect(() => () => { keepPendingPicks(); ui.originPicking = false; });
@@ -177,8 +205,10 @@
   const contoursOf = (gs: number[]) => gs.flatMap((g) => groups[g] ?? []);
   const pointsOf = (g: number): Point[][] => (shapes.get(g) ?? []).flatMap((c) => c.paths.map((p) => p.points as Point[]));
   const groupBounds = $derived(boundsOfShapes(shapes));
+  /** Sizes and places are the drawing's own: a lead or a run-up is no part of them. */
+  const sizes = $derived(drawnBounds(drawnContours(preview), groupOf));
   const boxOfGroups = (gs: number[], m: Transform | null): Box | null => {
-    const box = unionBounds(gs.map(g => groupBounds.get(g)));
+    const box = unionBounds(gs.map(g => sizes.get(g) ?? groupBounds.get(g)));
     return m ? axisAlignedBounds(box, m) ?? transformedBounds(gs.flatMap(pointsOf), m) : box;
   };
 
@@ -195,22 +225,34 @@
   /** The size shown under the drawing: the selection's, else all parts'. */
   const sizeShown = $derived.by(() => {
     const chosen = new Set(selectedContours);
-    const contours = (preview?.contours ?? []).filter((c) => !chosen.size || c.sources.some((s) => chosen.has(s)));
+    const contours = drawnContours(preview).filter((c) => !chosen.size || c.sources.some((s) => chosen.has(s)));
     const points = contours.flatMap((c) => c.paths.filter((p) => p.kind !== 'travel').flatMap((p) => p.points));
     if (!points.length) return null;
     const xs = points.map((p) => p[0]!), ys = points.map((p) => p[1]!);
     return { x: Math.max(...xs) - Math.min(...xs), y: Math.max(...ys) - Math.min(...ys), selection: chosen.size > 0 };
   });
-  $effect(() => {
-    const inside = new Set(contoursOf(selected));
-    if (picks.some((c) => !inside.has(c))) picks = picks.filter((c) => inside.has(c));
-  });
   const pickSet = $derived(new Set(picks));
+  /** Where a change to the chosen contours goes as well, marked while they are taken one by one. */
+  const twinSet = $derived(new Set(ui.same && picks.length ? twins.contours : []));
   /** Contours whose selection sets some machining itself; drawn with a dashed outline. */
   const ownMachining = $derived(new Set((draft?.features.contour_machining ?? []).flatMap((m) => m.contours)));
   /** The outline shows only while a panel that sets machining per selection is open. */
-  const ownShown = $derived(['leads', 'joints', 'cooling', 'kerf', 'start'].includes(ui.setupPanel ?? ''));
-  $effect(() => { selectedContours = updating ? [] : picks.length ? picks : contoursOf(selected); });
+  const ownShown = $derived(['leads', 'leadout', 'joints', 'cooling', 'kerf', 'start'].includes(ui.setupPanel ?? ''));
+  /** While the server works out a change, the drawing shown still has the
+   *  job's contours, unless the change was to these. */
+  const settled = $derived(!updating || (ui.setupPanel !== 'engrave' && samePlaces(draft?.placed, scene?.placed)));
+  $effect(() => { selectedContours = !settled ? [] : picks.length ? picks : contoursOf(selected); });
+  $effect(() => { picked = settled ? picks : []; });
+  // A change goes to every identical part again once other contours are chosen.
+  let before = new Set<number>();
+  $effect(() => {
+    const now = picks.length ? picks : contoursOf(selected);
+    untrack(() => {
+      if (!now.some((c) => before.has(c))) ui.same = true;
+      if (!now.length) ui.pickMore = false;
+      before = new Set(now);
+    });
+  });
   $effect(() => {
     const next = fillAreas([...shapes.values()].flat(), selectedContours);
     if (JSON.stringify(next) !== JSON.stringify(engravingAreas)) engravingAreas = next;
@@ -312,6 +354,10 @@
   export function clearSelection(): void {
     selected = []; picks = []; local = null;
   }
+  /** From single contours to the parts they belong to, to move or turn these. */
+  export function selectWhole(): void {
+    picks = []; ui.pickMore = false;
+  }
   export function selectAll(): void {
     if (!updating && !pasting && !ui.picking) {
       if(ui.setupPanel === 'engrave') {picks=[...new Set([...shapes.values()].flat().filter(selectable).flatMap(c=>c.sources))];selected=[...new Set(picks.flatMap(c=>{const g=groupOf.get(c);return g===undefined?[]:[g];}))];}
@@ -359,8 +405,6 @@
   const hasGroup = () => selected.some(g => (groups[g]?.length ?? 0) > 1);
   const DRAW_TOOLS: Record<string, Tool> = {
     fit: { label: 'Fit', title: 'Frame the parts', when: 'idle', icon: 'ic-fit', disabled: () => false, run: () => fit() },
-    'zoom-in': { label: 'Zoom in', when: 'idle', icon: 'ic-plus', disabled: () => false, run: () => view.zoom(1.25) },
-    'zoom-out': { label: 'Zoom out', when: 'idle', icon: 'ic-minus', disabled: () => false, run: () => view.zoom(0.8) },
     layer: {
       label: 'Layer', title: 'Move the selection to a layer', when: 'selected', icon: 'ic-layers',
       disabled: () => selectionLocked, run: () => { assigning = picks.length ? [...picks] : contoursOf(selected); },
@@ -388,7 +432,6 @@
       label: '90°', title: 'Turn the selection a quarter turn', when: 'selected', icon: 'ic-rotate',
       disabled: () => transformLocked, run: () => act('turn'),
     },
-    scale: { label: 'Scale', when: 'selected', text: () => '%', disabled: () => transformLocked, run: () => resize('scale') },
     center: {
       label: 'Center', title: 'Center on the bed', when: 'selected', icon: 'ic-target',
       disabled: () => transformLocked || !frame.bed, run: () => centerOnBed(),
@@ -417,9 +460,9 @@
       label: 'Delete', title: 'Take the selection off the sheet', when: 'selected', icon: 'ic-trash',
       disabled: () => selectionLocked, run: () => remove(),
     },
-    'whole-part': { label: 'Select whole part', when: 'selected', icon: 'ic-layers', disabled: () => canvasBusy || !picks.length || ui.setupPanel === 'engrave', run: () => { picks = []; } },
+    // With single contours chosen, the menu beside the drawing closes and widens the selection.
     deselect: {
-      label: 'Deselect', title: 'Clear the selection', when: 'selected', icon: 'ic-x',
+      label: 'Deselect', title: 'Clear the selection', when: 'selected', icon: 'ic-x', absent: () => !!picks.length && !ui.setupPanel,
       disabled: () => !selectionShown, run: clearSelection,
     },
     undo: { label: 'Undo', title: 'Undo the last edit', when: 'always', icon: 'ic-undo', disabled: () => !draft?.past, run: () => history(true) },
@@ -431,10 +474,16 @@
   }
   function remove(): void {
     if (updating || !selected.length) return;
+    if (draft && (picks.length ? picks : contoursOf(selected)).length === draft.placed.length) { void clearSheet(draft.revision); return; }
     api.remove(picks.length ? [...picks] : contoursOf(selected)).then(() => { selected = []; }).catch(fail);
   }
+  /** Deleting everything starts over with an empty sheet. */
+  async function clearSheet(revision: number): Promise<void> {
+    const sure = await ui.confirm({ title: t('Clear the sheet?'), body: t('Nothing is open afterwards. Saved parts, jobs and sketches stay.'), confirm: t('Clear the sheet') });
+    if (sure) await api.closeDraft(revision).catch(fail);
+  }
   const history = (back: boolean) => (back ? api.undo() : api.redo()).catch(fail);
-  let groupKeys: string[][] = [];
+  let groupKeys: string[][] = [], placeKeys: string[] = [];
   function selectPending(): void {
     if (!pending) return;
     const added = new Set(pending);
@@ -443,16 +492,25 @@
   }
   $effect(() => {
     void pending;
-    const keys = groups.map((members) => members.flatMap((i) => {
-      const placed = scene?.placed[i];
-      return placed ? [`${placed.source}:${placed.copy}`] : [];
-    }));
+    const places = (scene?.placed ?? []).map((p) => `${p.source}:${p.copy}`);
+    const keys = groups.map((members) => members.flatMap((i) => places[i] ?? []));
     untrack(() => {
       const chosen = new Set(selected.flatMap(g => groupKeys[g] ?? []));
       selected = keys.flatMap((members, g) => members.some(key => chosen.has(key)) ? [g] : []);
       groupKeys = keys;
+      // Contours taken one by one stay the ones they are, whatever number
+      // they have after shapes were added or taken off.
+      if (picks.some((c) => places[c] !== placeKeys[c])) {
+        const at = new Map(places.map((key, i) => [key, i]));
+        picks = picks.flatMap((c) => at.get(placeKeys[c] ?? '') ?? []);
+      }
+      placeKeys = places;
       selectPending();
     });
+  });
+  $effect(() => {
+    const inside = new Set(contoursOf(selected));
+    if (picks.some((c) => !inside.has(c))) picks = picks.filter((c) => inside.has(c));
   });
 
   function commit(gs: number[], m: Transform | null, revision = draft?.revision): void {
@@ -535,10 +593,7 @@
       if (leadDrag) { leadDrag.point = to; return; }
       const handle = leadHandles[Number(kind.slice(5))];
       if (handle && draft) {
-        const targets = handle.matching !== null
-          ? leadHandles.filter(other => other.which === handle.which && other.matching === handle.matching).map(other => other.target)
-          : [handle.target];
-        leadDrag = { handle, targets, point: to, revision: draft.revision };
+        leadDrag = { handle, targets: leadTargets(handle), point: to, revision: draft.revision };
       }
       return;
     }
@@ -659,16 +714,10 @@
     const hit = ui.setupPanel === 'engrave' && engraveMode === 'area'
       ? pickArea(shapes, at, c => selectable(c))
       : pickLine(shapes, boundsIndex, at, HALO * view.mmPerPixel, c => selectable(c));
-    if (!hit) { if (!additive && ui.setupPanel !== 'engrave') { selected = []; picks = []; } return; }
-    const n = hit.group;
-    const one = hit.contour.sources[0] ?? null;
-    if (one !== null) {
-      const ids=hit.contour.sources;
-      const adding=ui.setupPanel === 'engrave' || additive;
-      picks = ids.length > 1 ? adding && ids.every(id=>picks.includes(id)) ? picks.filter(id=>!ids.includes(id)) : [...new Set([...(adding ? picks : []),...ids])] : selectContour(picks, one, adding);
-      selected = [...new Set(picks.flatMap(c => { const g = groupOf.get(c); return g === undefined ? [] : [g]; }))];
-    }
-
+    const adding = ui.setupPanel === 'engrave' || additive || ui.pickMore;
+    if (!hit) { if (!adding) { selected = []; picks = []; } return; }
+    picks = selectContour(picks, hit.contour.sources, adding);
+    selected = [...new Set(picks.flatMap(c => { const g = groupOf.get(c); return g === undefined ? [] : [g]; }))];
   }
 
   function onmarquee(swept: Box, additive: boolean): void {
@@ -678,7 +727,7 @@
       // Shapes one by one: the box takes every shape whose line it touches, of any part.
       const taken = marqueeContours(shapes, boundsIndex, box, (c) => selectable(c));
       if (!taken.length) return;
-      picks = [...new Set([...(additive ? picks : []), ...taken.map((t) => t.source)])];
+      picks = [...new Set([...(additive || ui.pickMore ? picks : []), ...taken.map((t) => t.source)])];
       selected = [...new Set(picks.flatMap(c => { const g = groupOf.get(c); return g === undefined ? [] : [g]; }))];
       return;
     }
@@ -714,6 +763,8 @@
   // Picking: a tap snaps to a contour and the feature takes the spot.
   const spotsOf = (placement: object): Spot[] => ('manual' in placement ? (placement as { manual: Spot[] }).manual : []);
   const candidates = $derived(orderGroups(preview?.contours ?? [], ui.hiddenDrawingLayers));
+  /** The sheet holds a part more than once, so a place can go to each. */
+  const copied = $derived(!!draft && hasCopies(draft.placed, draft.parts));
   const pickedCount = $derived(candidates.filter((group) => group.some((source) => ui.picking?.order.includes(source))).length);
   const latestPick = new LatestPick();
 
@@ -732,10 +783,15 @@
       if (!latestPick.accepts(ticket, server.doc?.draft?.revision) || ui.picking !== picking) return;
       if (!pick) { ui.say('No contour there.'); return; }
       const f = structuredClone($state.snapshot(picking.features)) as Features;
+      // The same place on every copy of the part, unless it is for this one alone.
+      const { placed, parts } = draft;
+      const copies = ui.same ? copiesOf(placed, parts, pick.spot.contour) : [];
+      const spots = [pick.spot, ...copies.map((contour) => ({ ...pick.spot, contour }))];
+      const others = (list: Spot[]) => list.filter((s) => !spots.some((spot) => spot.contour === s.contour));
       switch (picking.feature) {
-        case 'joints': if (f.joints) f.joints.placement = { manual: [...spotsOf(f.joints.placement), pick.spot] }; break;
-        case 'cooling': if (f.cooling) f.cooling.placement = { manual: [...spotsOf(f.cooling.placement), pick.spot] }; break;
-        case 'start': f.start.spots = [...f.start.spots.filter((s) => s.contour !== pick.spot.contour), pick.spot]; break;
+        case 'joints': if (f.joints) f.joints.placement = { manual: [...spotsOf(f.joints.placement), ...spots] }; break;
+        case 'cooling': if (f.cooling) f.cooling.placement = { manual: [...spotsOf(f.cooling.placement), ...spots] }; break;
+        case 'start': f.start.spots = [...others(f.start.spots), ...spots]; break;
         case 'bridges': {
           const end = { contour: pick.spot.contour, point: { x: pick.point[0], y: pick.point[1] } };
           if (!picking.first) { ui.picking = { ...picking, first: end, firstOwner: pick.owner }; return; }
@@ -754,8 +810,10 @@
           break;
         }
       }
-      const point = draft.placed[pick.owner] ? apply(draft.placed[pick.owner]!.transform, pick.point) : pick.point;
-      const staged = { ...(ui.picking ?? picking), features: f, marks: [...picking.marks, point], preview: undefined, error: null, previewPending: true, bridgeReview: picking.feature === 'bridges' };
+      const point = placed[pick.owner] ? apply(placed[pick.owner]!.transform, pick.point) : pick.point;
+      const spread = ['joints', 'cooling', 'start'].includes(picking.feature)
+        ? copies.flatMap((c) => (placed[c]!.source === placed[pick.owner]?.source ? [apply(placed[c]!.transform, pick.point)] : [])) : [];
+      const staged = { ...(ui.picking ?? picking), features: f, marks: [...picking.marks, point, ...spread], preview: undefined, error: null, previewPending: true, bridgeReview: picking.feature === 'bridges' };
       ui.picking = staged;
       const reply = await api.previewFeatures(f, ticket.revision);
       if (ui.picking !== staged || server.doc?.draft?.revision !== ticket.revision) return;
@@ -774,7 +832,7 @@
     const picking = ui.picking;
     if (updating || !picking || pickBusy || picking.previewPending) return;
     if (picking.feature === 'bridges' && (!picking.bridgeReview || !picking.preview || picking.first || picking.error)) return;
-    if (picking.error && picking.error !== draft?.error) { ui.say(picking.error, true); return; }
+    if (picking.error && picking.error !== draft?.error) { ui.say(explain(picking.error), true); return; }
     if (picking.first) { ui.say('Complete or cancel the pending bridge end first.', true); return; }
     await withBusy((b) => (pickBusy = b), async () => {
       await api.setFeatures(picking.features, picking.revision);
@@ -824,15 +882,17 @@
 
   const leadHandles = $derived.by((): LeadHandle[] => {
     if (updating || featureEdits.busy || ui.setupPanel !== 'leads' || ui.picking || local) return [];
-    return leadHandlesOf(preview?.contours ?? [], new Set(contoursOf(selected)), draft?.features.leads ?? null);
+    return draft ? leadHandlesOf(preview?.contours ?? [], new Set(picks.length ? picks : contoursOf(selected)), draft.features) : [];
   });
+  /** The leads a dragged one stands for: the same one on the identical
+   *  parts, or only on those of them that are chosen. */
+  function leadTargets(handle: LeadHandle): Spot[] {
+    const contours = preview?.contours ?? [], own = handle.target.contour;
+    const chosen = new Set(selectedContours);
+    const same = new Set([own, ...twinsOf(draft?.placed ?? [], contours, [own]).contours.filter((c) => ui.same || chosen.has(c))]);
+    return contours.flatMap((c) => (c.lead_target && same.has(c.lead_target.contour) ? [c.lead_target] : []));
+  }
   let leadDrag = $state<{ handle: LeadHandle; targets: Spot[]; point: Point; revision: number } | null>(null);
-  const excluded = $derived(excludedSources(geometryError,displayFeatures?.only_contours,preview?.contours.flatMap(c=>c.sources) ?? []));
-  const orderPaths = $derived(ui.setupPanel === 'simulation' ? simulationSegments(preview, marked, simulationMode, excluded) : orderSegments(preview, excluded));
-  const playbackProgress = $derived(simulationDistanceProgress(orderPaths, simulationProgress, i => preview?.contours[i]?.layer ?? ''));
-  const playback = $derived(ui.setupPanel === 'simulation' ? orderPosition(orderPaths, playbackProgress) : null);
-  /** What the playback has run so far, coloured over the drawing. */
-  const trail = $derived(playback && playbackProgress > 0 ? orderTrail(orderPaths, playbackProgress, new Set((preview?.contours ?? []).flatMap((c,i) => marked.has(c.layer) ? [i] : []))) : null);
 
   /** Shapes on their way to a layer, while their layer is chosen. */
   let assigning = $state<number[] | null>(null);
@@ -840,6 +900,17 @@
   const hiddenKey = $derived([...ui.hiddenDrawingLayers].join('\n'));
 
   /** A mark size in millimetres that keeps its screen size. */
+  /** The stretch each contour cuts twice: on the first pass it would not show. */
+  const overcuts = $derived.by((): Map<PreviewContour, string> => {
+    const out = new Map<PreviewContour, string>();
+    if (!draft || !ownShown) return out;
+    for (const c of preview?.contours ?? []) {
+      if (!c.closed || marked.has(c.layer)) continue;
+      const seam = cutDetail(c, selectionView(draft.features, c.sources[0] ?? -1, c.layer)).seam;
+      if (seam?.kind === 'overcut') out.set(c, pathOf(seam.points, false));
+    }
+    return out;
+  });
   const mark = $derived(Math.min(view.shown.w, view.shown.h) / 120);
   /** The longest stretch a contour is cut along, for its direction arrow. */
   function longestCut(contour: PreviewContour): number[][] {
@@ -875,20 +946,22 @@
     {/each}
     {#each shapes.get(g) ?? [] as contour}
       {#if !hidden(contour.layer)}
-        {@const picked = contour.sources.every(s=>pickSet.has(s))}
-        <g class="contour" class:picked class:bend-hidden={contour.sources.length > 0 && contour.sources.every((s) => bendHidden.has(s))} class:output-excluded={ui.setupPanel === 'simulation' && contour.sources.some(s=>excluded.has(s))}>
-        {#if picked}<path class="halo strong" d={contourPath(contour)} vector-effect="non-scaling-stroke"/>{/if}
+        {@const taken = contour.sources.every(s=>pickSet.has(s))}
+        <g class="contour" class:picked={taken} class:bend-hidden={contour.sources.length > 0 && contour.sources.every((s) => bendHidden.has(s))}>
+        {#if taken}<path class="halo strong" d={contourPath(contour)} vector-effect="non-scaling-stroke"/>
+        {:else if contour.sources.some((s) => twinSet.has(s))}<path class="halo" d={contourPath(contour)} vector-effect="non-scaling-stroke"/>{/if}
         {#if ownShown && contour.sources.some((s) => ownMachining.has(s))}<path class="own-machining" d={contourPath(contour)} vector-effect="non-scaling-stroke"/>{/if}
         {#if filled.has(contour.layer) && preview?.engraving_regions?.some(r => r.sources[0] === contour.sources[0] && r.layer === contour.layer)}
           <path class="engrave-boundary" d={contourPath(contour)} style:stroke={colors.get(contour.layer)} vector-effect="non-scaling-stroke" />
         {/if}
+        {#if overcuts.has(contour)}<path class="overcut" d={overcuts.get(contour)} vector-effect="non-scaling-stroke" />{/if}
         {#each shownPaths(contour) as path}
-          {#if (path.kind === 'cut' && ui.setupPanel === 'engrave' && filled.has(contour.layer)) || ui.layerShown(path.kind)}<path class="path {path.kind}" class:output-excluded={ui.setupPanel === 'simulation' && contour.sources.some(s=>excluded.has(s))} class:mark={marked.has(contour.layer)} class:fill-line={!contour.closed && filled.has(contour.layer)}
+          {#if (path.kind === 'cut' && ui.setupPanel === 'engrave' && filled.has(contour.layer)) || ui.layerShown(path.kind)}<path class="path {path.kind}" class:mark={marked.has(contour.layer)} class:fill-line={!contour.closed && filled.has(contour.layer)}
             style:stroke={path.kind === 'cut' ? colors.get(contour.layer) : null} d={drawingPath(path.points)} vector-effect="non-scaling-stroke"/>{/if}
         {/each}
         {#if details && ui.layerShown('cut') && (contour.closed || !marked.has(contour.layer))}
-          <!-- Which way the contour is cut, as Mlaser shows it. -->
-          {@const arrow = arrowAlong(longestCut(contour), mark * 2.4)}
+          <!-- Which way the contour is cut, as Mlaser shows it; small ones show it once zoomed in or chosen. -->
+          {@const arrow = arrowAlong(longestCut(contour), mark * 2.4, taken)}
           {#if arrow}<path class="dir-arrow" d={arrow} style:fill={colors.get(contour.layer)} />{/if}
         {/if}
         {#if details && (ui.setupPanel !== 'nest' || on)}
@@ -930,7 +1003,6 @@
 {/snippet}
 
 <div class="canvas-wrap size-anchor">
-  {#if sizeShown}<div class="size-readout" aria-label={t("Size")}>{sizeShown.selection ? t("Selection") : t("Parts")} · X {distance(sizeShown.x)} × Y {distance(sizeShown.y)} {unitLabel('mm')}</div>{/if}
 
   <Stage {view} bed={frame.bed} head={frame.head} origin={ui.nestShown ? null : frame.origin ?? (draft?.dock ? [draft.dock[0] + zero[0], draft.dock[1] + zero[1]] : null)} onhover={bridgeHover} {grab} {ondrag} {ondragend} {ontap} {onmarquee}
     lift={lifting && local ? [local.m[4], local.m[5]] : null} lifted={liftedShapes}>
@@ -1001,14 +1073,6 @@
           </g>
         {/each}
       {/if}
-      {#if trail}
-        {#if ui.layerShown('travel')}<path class="trail-moved" d={trail.moved} vector-effect="non-scaling-stroke" />{/if}
-        <path class="trail-cut" d={trail.cut} vector-effect="non-scaling-stroke" />
-        <path class="trail-mark" d={trail.mark} vector-effect="non-scaling-stroke" />
-      {/if}
-      {#if playback}
-        <circle cx={playback.point[0]} cy={playback.point[1]} r={mark * 1.7} fill="var(--accent)" stroke="var(--bg)" vector-effect="non-scaling-stroke" />
-      {/if}
       {#each leadHandles as handle, i}
         <g data-lead={i} style="cursor:crosshair">
           <circle cx={handle.end[0]} cy={handle.end[1]} r={mark * 2} fill="var(--accent)" stroke="var(--bg)" vector-effect="non-scaling-stroke" />
@@ -1034,43 +1098,53 @@
     </g>
     <g class="guide">{#each guides as [x1, y1, x2, y2]}<line {x1} {y1} {x2} {y2} vector-effect="non-scaling-stroke"/>{/each}</g>
     {#snippet overlay()}
-      {#if geometryError && geometryError !== 'preparing geometry'}
-        <div class="geometry-error" role="alert"><span>{t("Geometry error")}: {geometryError}</span>
-          {#if invalidContours.length}<div class="error-chips">{#each invalidContours as contour}{@const label = `${t("Show error · contour {0}", invalidNumber(contour))}${contour.problem ? ` · ${t(contour.problem)}` : ''}`}<button class="btn btn-ghost" title={label} aria-label={label} onclick={() => focusError(contour)}>{invalidNumber(contour)}</button>{/each}</div>{/if}
-          {#each faultyParts as part}<button class="btn btn-primary" onclick={() => (repairing = { id: part.id, name: partName(part.id) })}>{t("Repair contours…")} · {partName(part.id)}</button>{/each}
-        </div>
-      {/if}
       {#if bendOpen}<div class="hint top">{bendSession.busy ? t('Cutting the bend reliefs…') : bendSession.first ? t('Now tap the other end of the bend line, on the opposite edge') : bendSession.lines.length ? t('Check the slots, change the values in the panel, then apply · or tap the next bend line') : t('Tap a bend line drawn in the part, or the part edge where the bend line starts.')}</div>{/if}
       {#if ui.originPicking}<div class="hint top">{t("Tap the point the origin stands for: dots snap, anywhere else takes the tapped point")} <button class="btn btn-ghost" onclick={() => (ui.originPicking = false)}>{t("Cancel")}</button></div>{/if}
       {#if ui.picking && ui.picking.feature !== 'bridges'}
-        <PickBar picking={ui.picking} picked={pickedCount} total={candidates.length} busy={updating || pickBusy} onfinish={finishPicks} />
+        <PickBar picking={ui.picking} picked={pickedCount} total={candidates.length} busy={updating || pickBusy} {copied} onfinish={finishPicks} />
       {/if}
-      {#if picks.length && selectionShown}<div class="hint top">{t("Selected contours: {0}. Click again to deselect.", picks.length)}</div>
+      {#if picks.length && selectionShown && ui.setupPanel === 'engrave'}<div class="hint top">{t("Selected contours: {0}. Click again to deselect.", picks.length)}</div>
+      {:else if ui.pickMore}<div class="hint top">{t("Tap contours to add them, tap one again to drop it")}</div>
       {:else if wholePart && selectionShown}<div class="hint top">{t("Whole part · tap a shape to take it alone")}</div>{/if}
-      {#if preview?.warnings.length}<div class="hint">{preview.warnings[0]}</div>{:else if thinnest > 1}<div class="hint">{t("Engraving: every {0}th line shown; zoom in to see them all", thinnest)}</div>{/if}
-      {#if selection && selectionShown && !picks.length}
-        <SelectionHud {selection} {zero} disabled={updating} onplace={typed} onturn={turnBy} onresize={resize} />
-      {/if}
+      <!-- One column, so a message, an error and the selection's values never cover each other. -->
+      <div class="below">
+        {#if preview?.warnings.length}<div class="hint notes">{#each drawingNotes(preview.warnings) as note}<span>{note}</span>{/each}</div>{:else if thinnest > 1}<div class="hint">{t("Engraving: every {0}th line shown; zoom in to see them all", thinnest)}</div>{/if}
+        <!-- A layer without a recipe is the next step beside it, not an error of the drawing. -->
+        {#if geometryError && geometryError !== 'preparing geometry' && !geometryError.startsWith('choose a recipe for the mark layer')}
+          <div class="geometry-error" role="alert">{#each explain(geometryError).split('\n') as line, i}<span class:what={i === 0}>{line}</span>{/each}
+            {#if invalidContours.length}<div class="error-chips">{#each invalidContours as contour}{@const label = `${t("Show error · contour {0}", invalidNumber(contour))}${contour.problem ? ` · ${t(contour.problem)}` : ''}`}<button class="btn btn-ghost" title={label} aria-label={label} onclick={() => focusError(contour)}>{invalidNumber(contour)}</button>{/each}</div>{/if}
+            {#each faultyParts as part}<button class="btn btn-primary" onclick={() => repair(part.id)}>{t("Repair drawing…")} · {partName(part.id)}</button>{/each}
+            {#if culprit}<button class="btn" onclick={() => switchOff(culprit)}>{TOOL_OFF[culprit]()}</button>{/if}
+          </div>
+        {/if}
+        {#if selection && selectionShown && !picks.length}
+          <SelectionHud {selection} {zero} disabled={updating} onplace={typed} onturn={turnBy} onresize={resize} />
+        {/if}
+        {#if sizeShown && !(selection && selectionShown && !picks.length)}<div class="size-readout" aria-label={t("Size")}>{sizeShown.selection ? t("Selection") : t("Parts")} · X {distance(sizeShown.x)} × Y {distance(sizeShown.y)} {unitLabel('mm')}</div>{/if}
+      </div>
     {/snippet}
   </Stage>
 </div>
 <ToolBar class="drawing-toolbar" label="Drawing tools" tools={DRAW_TOOLS} order={ui.drawBar} save={(order) => ui.setDrawBar(order)}
-  bind:editing={ui.editDrawBar} selected={!!selection} />
+  bind:editing={ui.arranging} selected={!!selection} />
 {#if assigning}<LayerAssign contours={assigning} {layers} onclose={() => (assigning = null)} />{/if}
-{#if repairing}{@const old = repairing.id}<RepairPart part={repairing} onclose={() => (repairing = null)} onsaved={(repaired) => swapRepaired(old, repaired)} />{/if}
+{#if repairing}{@const part = repairing}<RepairDrawing open={() => repairInJob(part, (repaired) => swapRepaired(part.id, repaired))} onclose={() => (repairing = null)} />{/if}
 
 <style>
   .size-anchor { position:relative; }
-  .size-readout { position:absolute; left:10px; bottom:8px; z-index:3; pointer-events:none; padding:3px 8px; border-radius:8px; background:color-mix(in srgb, var(--panel) 85%, transparent); color:var(--ink-2); font-size:var(--t-sm); font-variant-numeric:tabular-nums; }
+  .size-readout { padding:3px 8px; border-radius:8px; background:color-mix(in srgb, var(--panel) 85%, transparent); color:var(--ink-2); font-size:var(--t-sm); font-variant-numeric:tabular-nums; }
+  .overcut { fill:none; stroke:#e3b505; stroke-width:8; stroke-linecap:butt; pointer-events:none; }
   .origin-snap { fill:var(--panel); stroke:var(--accent); stroke-width:1.5; pointer-events:none; }
   .origin-snap.centre, .origin-snap.shape, .origin-snap.part { fill:var(--accent); }
-.output-excluded { stroke:#94a3b8 !important; opacity:.25; }
-.trail-cut { fill:none; stroke:#2563eb; stroke-width:4; stroke-linecap:round; pointer-events:none; }
-.trail-mark { fill:none; stroke:#f97316; stroke-width:3; stroke-linecap:round; pointer-events:none; }
-.trail-moved { stroke:#64748b; }
-.geometry-error { position:absolute; left:12px; bottom:52px; max-width:min(440px,calc(100% - 24px)); display:grid; gap:6px; padding:10px; background:var(--bg); border:2px solid #ef4444; border-radius:10px; font-size:var(--t-sm); pointer-events:auto; }
-.geometry-error { max-height:calc(100% - 110px); overflow:auto; }
+.below { position:absolute; left:12px; right:12px; bottom:12px; max-height:calc(100% - 72px); display:flex; flex-direction:column; align-items:flex-start; gap:8px; pointer-events:none; }
+.below > :global(*) { position:static; flex:none; transform:none; max-width:100%; pointer-events:auto; }
+.below > .hint, .below > .size-readout { pointer-events:none; }
+.below > .hint { max-width:min(520px,100%); }
+.geometry-error { display:grid; gap:6px; padding:10px; background:var(--bg); border:2px solid #ef4444; border-radius:10px; font-size:var(--t-sm); pointer-events:auto; }
+.below > .geometry-error { flex:0 1 auto; min-height:0; max-width:min(440px,100%); overflow:auto; }
 .geometry-error .btn { min-height:44px; }
+.geometry-error .what { font-weight:600; }
+.notes { display:grid; gap:2px; }
 .error-chips { display:flex; flex-wrap:wrap; gap:6px; }
 .error-chips .btn { min-width:44px; padding:0 10px; border:1px solid #ef4444; color:#ef4444; font-weight:700; }
 .error-outline { fill:none; stroke:#ef4444; stroke-width:3; pointer-events:none; }

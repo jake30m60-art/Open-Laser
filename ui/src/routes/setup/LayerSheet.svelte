@@ -16,7 +16,7 @@
   import { quantity } from '../../lib/units.svelte';
   import { materialsOf } from '../../lib/materials';
   import { fillOf, isEngraving, offsetAt, sameMaterial } from '../../lib/engraving';
-  import { defaultFill, hasOwn, PALETTE, setFill, swatchColor } from '../../lib/drawing-layers';
+  import { defaultFill, hasOwn, layerLabel, PALETTE, setFill, swatchColor } from '../../lib/drawing-layers';
   import Stepper from '../../components/params/Stepper.svelte';
   import Toggle from '../../components/params/Toggle.svelte';
   import FillSettings from './FillSettings.svelte';
@@ -60,9 +60,9 @@
     } catch (error) { ui.say(explain(error), true); } finally { busy = false; }
   }
   function rename(): void {
-    osk.text(tr("Layer name"), name, (to) => {
+    osk.text(tr("Layer name"), layerLabel(name), (to) => {
       const next = to.trim();
-      if (!next || next === name) return;
+      if (!next || next === name || next === layerLabel(name)) return;
       void change({ kind: 'rename', from: name, to: next });
     });
   }
@@ -110,7 +110,7 @@
         <span class="swatch" class:mark={layer.mode === 'mark'} style:--layer={swatch}></span>
       </button>
       <button class="name" disabled={busy} onclick={rename}>
-        <strong>{layer.name}</strong><small>{tr("{0} · Rename", plural(layer.contours, 'shape'))}</small>
+        <strong>{layerLabel(layer.name)}</strong><small>{tr("{0} · Rename", plural(layer.contours, 'shape'))}</small>
       </button>
       <button class="icon-btn" class:off={hidden} aria-label={hidden ? tr('Show on the drawing') : tr('Hide on the drawing')} onclick={() => ui.toggleDrawingLayer(name)}>
         <i class="ic {hidden ? 'ic-eye-off' : 'ic-eye'}"></i>
@@ -122,6 +122,13 @@
           <button class="color" style:--layer={value} aria-label={tr("Colour {0}", value)} onclick={() => color(value)}></button>
         {/each}
         <button class="btn btn-ghost from-file" onclick={() => color(null)}>{tr("From the file")}</button>
+      </div>
+    {/if}
+
+    {#if layer.joined.length}
+      <div class="setting">
+        <span><strong>{tr("Put together")}</strong><small>{tr("From {0}", layer.joined.join(', '))}</small></span>
+        <button class="btn btn-ghost" disabled={busy} onclick={() => change({ kind: 'split' })}>{tr("Take apart")}</button>
       </div>
     {/if}
 
@@ -156,7 +163,7 @@
         <button class="btn btn-ghost" onclick={machining}>{tr("Edit")}</button>
       </div>
 
-      <h3 class:warn-text={!layer.chosen}>{tr("Recipe{0}", !layer.chosen ? ' · choose one' : '')}</h3>
+      <h3 class:warn-text={!layer.chosen}>{tr("Recipe")}{layer.chosen ? '' : ` ${tr("· choose one")}`}</h3>
       <p class="recipe-note">{layer.mode === 'cut' ? tr("Cuts run on the material unless you choose another.") : tr("The material's recipe would cut through: choose an engraving or marking recipe.")}</p>
       <div class="recipes">
         {#if layer?.mode !== 'mark' || (draft.recipe && isEngraving(draft.recipe))}

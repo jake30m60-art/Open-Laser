@@ -5,10 +5,12 @@
 use crate::coordinator::{Coordinator, Shared};
 use crate::document::Preview;
 use crate::draft::Draft;
+use crate::nest_leads::Cleaning;
 use crate::{Error, Result};
+use openlaser_compiler::cut::Segment;
 use openlaser_core::features::{CoolingPlacement, JointPlacement, OrderStrategy, Spot};
 use openlaser_core::geometry::{Bounds, Contour, Curve, Drawing, Placed, Point, Transform};
-use openlaser_core::nesting::{NestSettings, NestStock, Nesting};
+use openlaser_core::nesting::{NestRotation, NestSettings, NestStock, Nesting};
 use openlaser_library::Id;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -445,6 +447,15 @@ impl Coordinator {
         }
     }
 
+    /// How wide the pierces of a draft are cleaned, by its recipes as this
+    /// machine binds them.
+    fn cleaning(&self, draft: &Draft) -> Cleaning {
+        Cleaning::of(draft, |recipe| {
+            let (bundle, binder) = self.binder(draft, recipe.laser, false)?;
+            crate::draft::settings(bundle, recipe, binder)
+        })
+    }
+
     /// The sheets a search fills, in order.
     fn sources(&self, draft: &Draft, request: &NestRequest) -> Result<Vec<Source>> {
         let drawing = draft.drawing()?;
@@ -552,6 +563,8 @@ pub async fn start(shared: &Shared, revision: u64, request: NestRequest) -> Resu
     };
     let mut c = shared.lock().await;
     c.check_draft(revision)?;
+    // The result fits the draft until its next edit.
+    let revision = c.edited();
     if c.nesting_task.as_ref().is_some_and(|t| lock(&t.work).view.running) {
         return Err(Error::Refused(
             "wait for the current nesting search to finish or cancel".into(),
@@ -560,6 +573,7 @@ pub async fn start(shared: &Shared, revision: u64, request: NestRequest) -> Resu
     let draft = c.draft.clone().ok_or_else(|| Error::Refused("open a drawing first".into()))?;
     let sources = c.sources(&draft, &request)?;
     let (input, sheets) = input(draft.drawing()?, &draft, &request, &sources)?;
+    let cleaning = c.cleaning(&draft);
     let id = NEXT_TASK.fetch_add(1, Ordering::Relaxed);
     let total = input.items.iter().map(|i| i.quantity).sum();
     let view = NestView::started(id, revision, total);
@@ -582,7 +596,10 @@ pub async fn start(shared: &Shared, revision: u64, request: NestRequest) -> Resu
                 work.view.live = Some(Arc::new(live));
             };
             let common = request.common_edges;
-            search_sheets(&draft, &input, &sheets, &sources, &cancel, &full, common, progress, live)
+            let cleaning = &cleaning;
+            search_sheets(
+                &draft, &input, &sheets, &sources, cleaning, &cancel, &full, common, progress, live,
+            )
         }))
         .unwrap_or_else(|_| {
             Err(Error::Refused(
@@ -621,20 +638,89 @@ fn search_sheets(
     input: &openlaser_nest::Request,
     sheets: &[openlaser_nest::Sheet],
     sources: &[Source],
+    cleaning: &Cleaning,
     cancel: &AtomicBool,
     full: &AtomicBool,
     common_edges: bool,
     progress: impl Fn(usize, usize) + Sync,
     live: impl Fn(NestLive) + Sync,
 ) -> Result<Searched> {
+    let mut input = input.clone();
+    if let Ok(known) = crate::nest_leads::outside(draft, draft.drawing()?, cleaning) {
+        for (item, leads) in input.items.iter_mut().zip(&known) {
+            item.leads.clone_from(leads);
+        }
+        let leads = Some((&known[..], cleaning));
+        let found = arranged(
+            draft,
+            &input,
+            sheets,
+            sources,
+            leads,
+            cancel,
+            full,
+            common_edges,
+            &progress,
+            &live,
+        )?;
+        if let Some(found) = found {
+            return Ok(found);
+        }
+        for item in &mut input.items {
+            item.leads.clear();
+        }
+    }
+    // Where the leads will lie is not known: leave their room all round.
+    input.machining_clearance +=
+        crate::nest_leads::reach(&draft.current.features) + cleaning.widest();
+    arranged(draft, &input, sheets, sources, None, cancel, full, common_edges, &progress, &live)?
+        .ok_or_else(|| Error::Refused("no complete nesting result to apply".into()))
+}
+
+/// The turn that brings each part back to how it was drawn, where the grain
+/// goes across: counted from how the parts lie now, nesting them once more
+/// would turn them lengthwise again.
+fn drawn(draft: &Draft, rotation: NestRotation) -> Vec<Transform> {
+    let back = |group: &Vec<usize>| {
+        let [a, b, ..] = draft.current.placed[*group.first()?].transform.0;
+        let size = a.hypot(b);
+        let (cos, sin) = (a / size, b / size);
+        (rotation == NestRotation::Across && size > 0.)
+            .then_some(Transform([cos, -sin, sin, cos, 0., 0.]))
+    };
+    draft.groups.iter().map(|group| back(group).unwrap_or(Transform::IDENTITY)).collect()
+}
+
+/// One search and its sheets prepared for cutting. `None` when a sheet does
+/// not cut the leads where the search, told of them in `known`, kept room.
+#[allow(clippy::too_many_arguments, reason = "one search's inputs and callbacks")]
+fn arranged(
+    draft: &Draft,
+    input: &openlaser_nest::Request,
+    sheets: &[openlaser_nest::Sheet],
+    sources: &[Source],
+    known: Option<(&[Vec<Contour>], &Cleaning)>,
+    cancel: &AtomicBool,
+    full: &AtomicBool,
+    common_edges: bool,
+    progress: &(impl Fn(usize, usize) + Sync),
+    live: &(impl Fn(NestLive) + Sync),
+) -> Result<Option<Searched>> {
     let drawing = draft.drawing()?;
     let settings = input.settings;
     let common = common_edges.then_some(()).and_then(|()| {
         (settings.spacing == 0.).then(|| {
-            let kerf = draft.current.features.kerf.as_ref().map_or(0., |k| k.width.0);
+            let kerf = 2. * crate::nest_leads::half_kerf(&draft.current.features);
             (kerf + COMMON_TOLERANCE).min(1.)
         })
     });
+    let back = drawn(draft, settings.rotation);
+    let mut input = input.clone();
+    for (item, back) in input.items.iter_mut().zip(&back) {
+        for contour in item.contours.iter_mut().chain(&mut item.leads) {
+            *contour = back.contour(contour);
+        }
+    }
     let outline = |c: &Contour| openlaser_nest::polygon(c).unwrap_or_default();
     let shapes: Vec<_> = sheets
         .iter()
@@ -651,15 +737,18 @@ fn search_sheets(
                 .layout
                 .placements
                 .iter()
-                .map(|p| NestCopy { group: p.item, transform: p.transform })
+                .map(|p| NestCopy { group: p.item, transform: p.transform.after(&back[p.item]) })
                 .collect(),
         });
     };
-    let solutions =
-        openlaser_nest::nest_sheets(input, sheets, cancel, progress, show).map_err(|e| {
+    let mut solutions = openlaser_nest::nest_sheets(&input, sheets, cancel, progress, show)
+        .map_err(|e| {
             full.store(e.sheets_full, Ordering::Relaxed);
             Error::Refused(e.to_string())
         })?;
+    for placement in solutions.iter_mut().flat_map(|s| &mut s.layout.placements) {
+        placement.transform = placement.transform.after(&back[placement.item]);
+    }
     let mut drafts = Vec::new();
     let mut summaries = Vec::new();
     let mut previews = Vec::new();
@@ -668,8 +757,25 @@ fn search_sheets(
         let mut page = draft.clone();
         let stock = sources[solution.sheet].stock.clone();
         page.current.nesting = Some(Nesting { stock, settings });
-        let (page, note) =
-            candidate(page, drawing, &draft.groups, &solution.layout, settings, common)?;
+        let page = candidate(page, drawing, &draft.groups, &solution.layout, settings, common);
+        let (page, note) = match (page, known) {
+            (Ok((page, _)), Some((known, cleaning)))
+                if !crate::nest_leads::kept(
+                    known,
+                    &solution.layout.placements,
+                    &page,
+                    cleaning,
+                ) =>
+            {
+                tracing::warn!("a nested part's lead moved; nesting again with room all round");
+                return Ok(None);
+            }
+            (Err(error), Some(_)) => {
+                tracing::warn!(%error, "nesting again with room for leads all round");
+                return Ok(None);
+            }
+            (page, _) => page?,
+        };
         notice = notice.or(note);
         let bounds = sheets[solution.sheet]
             .stock
@@ -690,7 +796,7 @@ fn search_sheets(
         drafts.push(page);
     }
     let combined = crate::sheets::attach(draft, &drafts)?;
-    Ok((combined, summaries, previews, notice))
+    Ok(Some((combined, summaries, previews, notice)))
 }
 
 /// A search's draft with every sheet, each sheet's summary and preview,
@@ -701,7 +807,7 @@ type Searched = (Draft, Vec<NestSheetSummary>, Vec<NestSheetPreview>, Option<Str
 pub async fn status(shared: &Shared, id: u64) -> Result<NestView> {
     let c = shared.lock().await;
     let task = task(&c, id)?;
-    if c.document().draft_revision != task.revision {
+    if c.check_draft(task.revision).is_err() {
         task.cancel.store(true, Ordering::Relaxed);
     }
     Ok(lock(&task.work).view.clone())
@@ -854,32 +960,26 @@ fn input(
         .iter()
         .enumerate()
         .map(|(i, g)| openlaser_nest::Item {
-            contours: g
-                .iter()
-                .map(|&n| {
-                    let p = draft.current.placed[n];
-                    p.transform.contour(&drawing.contours[p.source])
-                })
-                .collect(),
+            // An outline drawn in pieces is nested by the shape it makes.
+            contours: openlaser_prep::assembled(
+                g.iter()
+                    .map(|&n| {
+                        let p = draft.current.placed[n];
+                        p.transform.contour(&drawing.contours[p.source])
+                    })
+                    .collect(),
+            ),
+            leads: Vec::new(),
             quantity: wanted(i, g),
         })
         .collect();
-    let lead = draft.current.features.leads.as_ref().map_or(0., |l| {
-        [l.entry, l.exit]
-            .into_iter()
-            .chain(l.overrides.iter().flat_map(|v| [l.entry.and(v.entry), l.exit.and(v.exit)]))
-            .flatten()
-            .map(|x| x.length.0 + 2. * x.radius.0)
-            .fold(0., f64::max)
-    });
-    let kerf = draft.current.features.kerf.as_ref().map_or(0., |k| k.width.0 / 2.);
     let request = openlaser_nest::Request {
         cutouts: first.cutouts.clone(),
         stock: first.stock.clone(),
         rectangular: first.rectangular,
         items,
         settings: request.settings,
-        machining_clearance: lead + kerf,
+        machining_clearance: crate::nest_leads::half_kerf(&draft.current.features),
         sheet_limit: openlaser_nest::SheetLimit {
             contours: openlaser_prep::MAX_CONTOURS,
             curves: openlaser_prep::MAX_CURVES,
@@ -901,19 +1001,25 @@ fn candidate(
     let original = draft.current.placed.clone();
     let mut next = Vec::new();
     let mut next_groups = Vec::new();
-    // Each copy's outline: its group's largest closed contour.
-    let outer = |group: &[usize]| {
-        group
-            .iter()
-            .enumerate()
-            .filter(|&(_, &i)| drawing.contours[original[i].source].is_closed())
-            .max_by(|&(_, &a), &(_, &b)| {
-                let area = |i: usize| drawing.contours[original[i].source].signed_area().abs();
-                area(a).total_cmp(&area(b))
-            })
-            .map(|(k, _)| k)
-    };
+    // Each copy's outline, by its places in the group: the largest closed
+    // contour, or the pieces that make it.
+    let outer: Vec<Vec<usize>> = groups
+        .iter()
+        .map(|group| {
+            let contours: Vec<Contour> =
+                group.iter().map(|&i| drawing.contours[original[i].source].clone()).collect();
+            let pieces =
+                openlaser_prep::outlines(&contours).into_iter().map(|o| (o.pieces, o.contour));
+            let whole = contours.iter().enumerate().filter(|(_, c)| c.is_closed());
+            whole
+                .map(|(k, c)| (vec![k], c.clone()))
+                .chain(pieces)
+                .max_by(|(_, a), (_, b)| a.signed_area().abs().total_cmp(&b.signed_area().abs()))
+                .map_or_else(Vec::new, |(places, _)| places)
+        })
+        .collect();
     let mut outlines = Vec::new();
+    let mut edges = 0;
     let mut map = vec![Vec::<usize>::new(); original.len()];
     for (copy, placement) in solution.placements.iter().enumerate() {
         let copy = u32::try_from(copy).map_err(|_| Error::Refused("too many copies".into()))?;
@@ -928,7 +1034,8 @@ fn candidate(
             });
         }
         next_groups.push((first..next.len()).collect());
-        outlines.extend(outer(&groups[placement.item]).map(|k| first + k));
+        outlines.extend(outer[placement.item].iter().map(|k| first + k));
+        edges += usize::from(!outer[placement.item].is_empty());
     }
     if next.len() > openlaser_core::geometry::MAX_PLACED_CONTOURS {
         return Err(Error::Refused("the nested layout exceeds 100000 contours".into()));
@@ -945,13 +1052,12 @@ fn candidate(
     if let Some(n) = &mut draft.current.nesting {
         n.settings = settings;
     }
-    draft.current.features.common = common.filter(|_| outlines.len() > 1).map(|tolerance| {
-        openlaser_core::features::CommonEdges {
+    draft.current.features.common =
+        common.filter(|_| edges > 1).map(|tolerance| openlaser_core::features::CommonEdges {
             contours: outlines,
             tolerance,
             allow_overcut: false,
-        }
-    });
+        });
     draft.prepare(drawing);
     let mut notice = None;
     if let Some(error) = draft.error.clone()
@@ -1028,6 +1134,16 @@ fn repeat(features: &mut openlaser_core::features::Features, map: &[Vec<usize>])
     }
 }
 
+/// A prepared segment as the drawing's own kind of curve.
+pub(crate) fn curve(segment: &Segment) -> Curve {
+    match *segment {
+        Segment::Line { start, end } => Curve::Line { start: start.into(), end: end.into() },
+        Segment::Arc { center, radius, start_angle, sweep } => {
+            Curve::Arc { center: center.into(), radius, start_angle, sweep }
+        }
+    }
+}
+
 /// Check exact prepared curves, including leads and film, against saved stock.
 pub(crate) fn check_prepared(
     drawing: &Drawing,
@@ -1054,21 +1170,7 @@ pub(crate) fn check_prepared(
         .chain(prepared.film.iter().flatten())
         .map(|c| Contour {
             layer: String::new(),
-            curves: c
-                .segments
-                .iter()
-                .map(|s| match s.curve {
-                    openlaser_compiler::cut::Segment::Line { start, end } => {
-                        Curve::Line { start: start.into(), end: end.into() }
-                    }
-                    openlaser_compiler::cut::Segment::Arc {
-                        center,
-                        radius,
-                        start_angle,
-                        sweep,
-                    } => Curve::Arc { center: center.into(), radius, start_angle, sweep },
-                })
-                .collect(),
+            curves: c.segments.iter().map(|s| curve(&s.curve)).collect(),
         })
         .collect();
     openlaser_nest::check_region(&stock, cutouts(nesting), &paths, nesting.margin()).map_err(|e| {

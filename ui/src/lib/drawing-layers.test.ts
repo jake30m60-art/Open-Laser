@@ -3,7 +3,7 @@ import { layerColor, scoped, setOwn } from './drawing-layers';
 import type { DraftLayer, Features } from '../api';
 
 const layer = (name: string, color: [number, number, number] | null = null): DraftLayer =>
-  ({ name, contours: 1, output: true, chosen: true, recipe: null, mode: 'cut', color, machining: null });
+  ({ name, contours: 1, output: true, chosen: true, recipe: null, mode: 'cut', color, machining: null, joined: [], joinable: false });
 const job: Features = {
   leads: null, joints: null, cooling: null, kerf: { width: 0.2, side: 'auto' }, bridges: null, common: null,
   start: { position: 'keep', direction: 'keep', spots: [{ contour: 2, fraction: 0.5 }] }, seam: 'seal',

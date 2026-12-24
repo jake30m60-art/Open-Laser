@@ -135,3 +135,184 @@ async fn cuts_run_on_the_material_and_a_mark_runs_bare_under_its_own_recipe_in_o
     c.open_job(&saved.id).unwrap();
     assert!(c.document().draft.unwrap().layers.iter().all(|l| l.chosen));
 }
+
+fn line(layer: &str, from: [f64; 2], to: [f64; 2]) -> Contour {
+    Contour {
+        layer: layer.into(),
+        curves: vec![Curve::Line { start: from.into(), end: to.into() }],
+    }
+}
+
+/// A plate as drawing programs export it: the holes, the outline in two
+/// pieces, a fold and writing, each on a layer of its own.
+fn exported() -> Drawing {
+    let mut outline = rect("SCHNITT_AUSSEN", [0., 0.], [100., 60.]);
+    let last = outline.curves.pop().unwrap();
+    Drawing {
+        contours: vec![
+            rect("SCHNITT_INNEN", [10., 10.], [10., 10.]),
+            outline,
+            Contour { layer: "0".into(), curves: vec![last] },
+            line("BEND", [50., 0.], [50., 60.]),
+            rect("GRAVUR_TEXT", [70., 10.], [10., 10.]),
+        ],
+    }
+}
+
+fn names(c: &openlaser_server::coordinator::Coordinator) -> Vec<String> {
+    let mut names: Vec<String> =
+        c.document().draft.unwrap().layers.iter().map(|l| l.name.clone()).collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn plain_cuts_start_on_one_layer_and_folds_and_engraving_stay_apart() {
+    let (_sim, shared) = start("joined-layers").await;
+    let mut c = shared.lock().await;
+    let part = c.library.add_part("plate.dxf", b"exported", exported()).unwrap();
+    c.open_part(&part.id).unwrap();
+    assert_eq!(names(&c), ["BEND", "Cut", "GRAVUR_TEXT"]);
+    let layers = c.document().draft.unwrap().layers.clone();
+    let cut = layers.iter().find(|l| l.name == "Cut").unwrap();
+    assert_eq!(cut.joined, ["0", "SCHNITT_AUSSEN", "SCHNITT_INNEN"]);
+    assert_eq!(cut.contours, 3);
+    assert!(layers.iter().all(|l| !l.joinable), "there is nothing left to put together");
+
+    // The drawing's own layers can be had back, and put together again.
+    c.change_layers(LayerChange::Split {}).unwrap();
+    assert_eq!(names(&c), ["0", "BEND", "GRAVUR_TEXT", "SCHNITT_AUSSEN", "SCHNITT_INNEN"]);
+    let joinable: Vec<_> = c
+        .document()
+        .draft
+        .unwrap()
+        .layers
+        .iter()
+        .filter(|l| l.joinable)
+        .map(|l| l.name.clone())
+        .collect();
+    assert_eq!(joinable.len(), 3, "{joinable:?}");
+    assert!(c.change_layers(LayerChange::Split {}).is_err());
+    c.undo().unwrap();
+    assert_eq!(names(&c), ["BEND", "Cut", "GRAVUR_TEXT"]);
+    c.redo().unwrap();
+    c.change_layers(LayerChange::Join {}).unwrap();
+    assert_eq!(names(&c), ["BEND", "Cut", "GRAVUR_TEXT"]);
+    assert!(c.change_layers(LayerChange::Join {}).is_err());
+}
+
+#[tokio::test]
+async fn a_part_added_later_joins_the_cuts_unless_the_layers_were_taken_apart() {
+    let (_sim, shared) = start("joined-later").await;
+    let mut c = shared.lock().await;
+    let plain = Drawing { contours: vec![rect("0", [0., 0.], [30., 30.])] };
+    let other = Drawing {
+        contours: vec![
+            rect("OUTER_PROFILES", [0., 0.], [40., 40.]),
+            rect("INTERIOR_PROFILES", [10., 10.], [5., 5.]),
+        ],
+    };
+    let plain = c.library.add_part("plain.dxf", b"plain", plain).unwrap().id;
+    let plate = c.library.add_part("plate.dxf", b"exported", exported()).unwrap().id;
+    let other = c.library.add_part("other.dxf", b"other", other).unwrap().id;
+    c.open_part(&plain).unwrap();
+    assert_eq!(names(&c), ["0"], "one layer needs no putting together");
+    c.add_parts(std::slice::from_ref(&plate)).unwrap();
+    assert_eq!(names(&c), ["BEND", "Cut", "GRAVUR_TEXT"], "the first part's cut goes there too");
+    c.undo().unwrap();
+    assert_eq!(names(&c), ["0"]);
+    c.redo().unwrap();
+
+    c.change_layers(LayerChange::Split {}).unwrap();
+    c.add_parts(std::slice::from_ref(&other)).unwrap();
+    assert_eq!(
+        names(&c),
+        ["0", "BEND", "Cut", "GRAVUR_TEXT", "SCHNITT_AUSSEN", "SCHNITT_INNEN"],
+        "what was taken apart stays apart"
+    );
+}
+
+#[tokio::test]
+async fn an_edited_part_keeps_its_cuts_on_one_layer() {
+    let (_sim, shared) = start("joined-edited").await;
+    let mut c = shared.lock().await;
+    let old = c.library.add_part("plate.dxf", b"exported", exported()).unwrap().id;
+    let mut drawing = exported();
+    drawing.contours.push(rect("SCHNITT_INNEN", [30., 30.], [8., 8.]));
+    let new = c.library.add_part("plate2.dxf", b"edited", drawing).unwrap().id;
+    c.open_part(&old).unwrap();
+    c.replace_draft_part(&old, &new).unwrap();
+    assert_eq!(names(&c), ["BEND", "Cut", "GRAVUR_TEXT"]);
+    // A layer the operator runs differently is theirs, and stays so.
+    c.change_layers(LayerChange::Split {}).unwrap();
+    c.change_layers(LayerChange::Output { layer: "SCHNITT_INNEN".into(), on: false }).unwrap();
+    c.change_layers(LayerChange::Join {}).unwrap();
+    assert_eq!(names(&c), ["BEND", "Cut", "GRAVUR_TEXT", "SCHNITT_INNEN"]);
+    assert_eq!(c.document().draft.unwrap().features.skip_layers, ["SCHNITT_INNEN"]);
+}
+
+/// Deleted from one copy, a contour stays deleted there when the part comes
+/// back from the sketch; the other copy keeps it, and gets what is new too.
+#[tokio::test]
+async fn what_was_deleted_stays_deleted_when_the_part_is_edited() {
+    let (_sim, shared) = start("deleted-edited").await;
+    let mut c = shared.lock().await;
+    let old = c.library.add_part("plate.dxf", b"exported", exported()).unwrap().id;
+    let mut drawing = exported();
+    let count = drawing.contours.len();
+    drawing.contours.push(rect("SCHNITT_INNEN", [30., 30.], [8., 8.]));
+    let new = c.library.add_part("plate2.dxf", b"edited", drawing).unwrap().id;
+    c.open_part(&old).unwrap();
+    c.remove(&[1]).unwrap();
+    c.replace_draft_part(&old, &new).unwrap();
+    let placed = c.document().draft.unwrap().placed.clone();
+    assert_eq!(placed.len(), count, "one gone, one new");
+    assert!(placed.iter().all(|p| p.source != 1));
+    assert!(placed.iter().any(|p| p.source == count));
+}
+
+/// The drawing without what was deleted already is no step of its own: one
+/// Undo brings the deleted contour back, with the drawing that has it.
+#[tokio::test]
+async fn a_drawing_without_what_was_deleted_adds_no_undo_step() {
+    let (_sim, shared) = start("deleted-trimmed").await;
+    let mut c = shared.lock().await;
+    let old = c.library.add_part("plate.dxf", b"exported", exported()).unwrap().id;
+    let mut drawing = exported();
+    let count = drawing.contours.len();
+    drawing.contours.remove(1);
+    let new = c.library.add_part("plate2.dxf", b"trimmed", drawing).unwrap().id;
+    c.open_part(&old).unwrap();
+    c.remove(&[1]).unwrap();
+    let past = c.document().draft.unwrap().past;
+    c.replace_draft_part(&old, &new).unwrap();
+    let draft = c.document().draft.unwrap();
+    assert_eq!((draft.past, draft.placed.len(), &draft.parts[0].id), (past, count - 1, &new));
+    c.undo().unwrap();
+    let draft = c.document().draft.unwrap();
+    assert_eq!((draft.placed.len(), &draft.parts[0].id), (count, &old));
+}
+
+/// Bend lines that cross the outline, as sheet-metal programs draw them,
+/// are engraved from the start: they neither cut the part apart nor make
+/// its outline ambiguous. A layer the operator set to cut stays a cut.
+#[tokio::test]
+async fn bend_lines_across_an_outline_open_as_engraving() {
+    let (_sim, shared) = start("bend-lines").await;
+    let mut c = shared.lock().await;
+    let drawing = Drawing {
+        contours: vec![
+            rect("OUTER_PROFILES", [0., 0.], [100., 60.]),
+            rect("BEND_EXTENT", [-5., 10.], [110., 40.]),
+            line("BEND", [-1., 8.], [101., 8.]),
+        ],
+    };
+    let part = c.library.add_part("deckel.dxf", b"deckel", drawing).unwrap();
+    c.open_part(&part.id).unwrap();
+    let draft = c.document().draft.unwrap();
+    let mode = |name: &str| draft.layers.iter().find(|l| l.name == name).unwrap().mode;
+    assert_eq!(mode("BEND"), LayerMode::Mark);
+    assert_eq!(mode("BEND_EXTENT"), LayerMode::Mark);
+    assert_eq!(mode("OUTER_PROFILES"), LayerMode::Cut);
+    assert!(!draft.error.as_deref().unwrap_or_default().contains("ambiguous"), "{:?}", draft.error);
+}

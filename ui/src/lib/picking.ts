@@ -9,10 +9,13 @@ export class LatestPick {
   }
 }
 
-/** A contour click toggles the sole selection; Shift toggles one member. */
-export function selectContour(current: readonly number[], source: number, additive: boolean): number[] {
-  if (additive) return current.includes(source) ? current.filter(c => c !== source) : [...current, source];
-  return current.length === 1 && current[0] === source ? [] : [source];
+/** A tap on a contour, by the `sources` it is drawn from: it takes the
+ *  contour alone, or none when it was the one taken; added to others, it
+ *  takes or drops just that one. */
+export function selectContour(current: readonly number[], sources: readonly number[], additive: boolean): number[] {
+  const held = sources.every(source => current.includes(source));
+  if (additive) return held ? current.filter(c => !sources.includes(c)) : [...new Set([...current, ...sources])];
+  return held && current.length === sources.length ? [] : [...sources];
 }
 
 /** A joined path takes all its source instances together; split paths share a rank. */

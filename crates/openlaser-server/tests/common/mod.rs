@@ -36,6 +36,7 @@ pub fn config(name: &str, machine: openlaser_controller::Config) -> Config {
         co2_manual_focus: true,
         gas_names: Default::default(),
         ui_dir: PathBuf::from("ui/dist"),
+        cad_dir: PathBuf::from("no-sketcher"),
         network: None,
     }
 }

@@ -9,6 +9,7 @@
   import { server } from '../stores/server.svelte';
   import { ui } from '../stores/ui.svelte';
   import { explain } from '../lib/format';
+  import { materialLabel } from '../lib/materials';
   import type { CutCouponKind, CutRunView } from '../api';
 
   const NAMES: Record<CutCouponKind, string> = {
@@ -115,7 +116,7 @@
       <div class="notice info">{t('Calibration finished: the recipe is in the Calibrated tab.')}</div>
       <button class="btn btn-primary" onclick={close}>{t('Close')}</button>
     {:else if run}
-      <p><strong>{recipe?.name ?? ''}</strong>{recipe ? ` · ${recipe.thickness_mm} mm` : ''}</p>
+      <p><strong>{recipe ? materialLabel(recipe.name) : ''}</strong>{recipe ? ` · ${recipe.thickness_mm} mm` : ''}</p>
       <p class="muted">{run.copy ? t('Results so far are saved in a calibrated copy.') : t('No result taken over yet: the calibrated copy is made with the first.')}</p>
       <ol class="steps">
         {#each run.steps as kind, i (kind)}
@@ -135,7 +136,7 @@
         <button class="btn btn-ghost" disabled={busy} onclick={end}>{t('End calibration')}</button>
       </div>
     {:else if recipe}
-      <p><strong>{recipe.name}</strong> · {recipe.thickness_mm} mm</p>
+      <p><strong>{materialLabel(recipe.name)}</strong> · {recipe.thickness_mm} mm</p>
       <p class="muted">{t('Choose the tests. Every result judged and taken over is saved at once in a calibrated copy of this recipe; the recipe itself stays as it is.')}</p>
       <div class="choices">
         {#each choices as kind (kind)}

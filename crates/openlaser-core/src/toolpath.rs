@@ -115,8 +115,12 @@ pub struct PreparedContour {
     pub layer: String,
     /// Whether the geometry closes on itself, leads aside.
     pub closed: bool,
-    /// How many closed contours enclose it: even is an outline, odd a hole.
+    /// How many closed contours enclose it.
     pub depth: usize,
+    /// Whether it is cut out of a part, its waste inside it, rather than
+    /// being the outline of one.
+    #[serde(default)]
+    pub inner: bool,
     /// The segments in cutting order, leads included.
     pub segments: Vec<PreparedSegment>,
     /// The bare geometry a film pass traces: the contour as it is cut,

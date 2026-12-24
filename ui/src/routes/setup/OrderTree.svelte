@@ -5,7 +5,8 @@
   import { server } from '../../stores/server.svelte';
   import { featureEdits } from '../../stores/feature-edits';
   import { ui } from '../../stores/ui.svelte';
-  import { explain } from '../../lib/format';
+  import { explain, plural } from '../../lib/format';
+  import { layerLabel } from '../../lib/drawing-layers';
   import type { Features, Preview } from '../../api';
   import type { SetFeatures } from './features/form';
   let { preview, features, set, onfocus }: { preview: Preview|null; features: Features; set: SetFeatures; onfocus: (source:number)=>void } = $props();
@@ -66,20 +67,18 @@
 <section class="order-tree">
   <h3>{t('Contour tree')}</h3>
   <div class="machining-order"><button class="btn btn-soft" disabled={blocked || layerBusy} onclick={()=>machiningOrder(true)}>{t('Engrave before cutting')}</button><button class="btn btn-ghost" disabled={blocked || layerBusy} onclick={()=>machiningOrder(false)}>{t('Cut before engraving')}</button></div>
-  <p class="muted">{t('Layer order applies to simulation and machine output. Drag the handle to move a contour within its layer.')}</p>
-  <p class="muted">{t('Drag contours within their layer to change the real machining order. Click a contour to show it. Alt + arrow keys also move it.')}</p>
-  <p class="muted">{t('A manual move disables automatic priorities. Inside to outside can be switched on again below. Layer order stays unchanged.')}</p>
+  <p class="muted">{t('Drag a contour by its handle to cut it earlier or later within its layer. A tap shows it on the drawing.')}</p>
   <input type="search" placeholder={t('Find contour number')} aria-label={t('Find contour number')} bind:value={query} />
   {#if draft.error}<p role="alert" class="muted">{t('Fix geometry errors before changing the machining order.')}</p>{/if}
   {#each layers as layer}
-    <details open><summary>{layer} · {rows.filter(r=>r.layer===layer).length}</summary>
+    <details open><summary>{#if layers.length > 1}{layerLabel(layer)}{' · '}{/if}{plural(rows.filter(r=>r.layer===layer).length, 'contour')}</summary>
       <ol>
       {#each rows as row,i (row.sources.join(','))}
         {#if row.layer===layer && matches(row.sources)}
           <li data-order-row={i} class:target={over===i} class:selected={chosen===row.sources[0]}>
             <button class="drag-handle" aria-label={t('Move contour {0}',row.sources.map(s=>s+1).join(', '))} disabled={blocked || !!query.trim()} onpointerdown={e=>startPointer(e,i)} onkeydown={e=>key(e,i)}>⠿</button>
             <button class="entry" draggable={!blocked && !query.trim()} ondragstart={e=>{dragging=i;dragRevision=draft.revision; if(e.dataTransfer){e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',row.sources.join(','));}}} ondragend={()=>{dragging=null;over=null;}} ondragover={e=>{if(dragging!==null && rows[dragging]?.layer===row.layer){e.preventDefault();over=i;}}} ondrop={e=>drop(e,i)} onkeydown={e=>key(e,i)} onclick={()=>{chosen=row.sources[0]!;onfocus(row.sources[0]!);}}>
-              <strong>{i+1}.</strong><span>{t('Contour {0}',row.sources.map(s=>s+1).join(', '))}<small>{name(row.sources[0]!)} · {t('Copy {0}',(draft.placed[row.sources[0]!]?.copy ?? 0)+1)} · {row.depth ? t('Inner contour') : t('Outer contour')}</small></span>
+              <strong>{i+1}.</strong><span>{t('Contour {0}',row.sources.map(s=>s+1).join(', '))}<small>{name(row.sources[0]!)} · {t('Copy {0}',(draft.placed[row.sources[0]!]?.copy ?? 0)+1)} · {!row.closed ? t('Open line') : row.inner ? t('Inner contour') : t('Outer contour')}</small></span>
             </button>
             <div class="moves"><button class="btn btn-ghost" aria-label={t('Move up')} disabled={blocked || i===0 || rows[i-1]?.layer!==layer} onclick={()=>move(i,i-1)}>↑</button><button class="btn btn-ghost" aria-label={t('Move down')} disabled={blocked || rows[i+1]?.layer!==layer} onclick={()=>move(i,i+1)}>↓</button></div>
           </li>

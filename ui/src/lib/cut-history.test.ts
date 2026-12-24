@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Move } from '../api';
 import { cutHistory } from './cut-history';
 
-const line = (pass: number, points: [number, number][], kind: Move['kind'] = 'cut'): Move => ({ pass, points, kind });
+const line = (pass: number, points: [number, number][], kind: Move['kind'] = 'cut'): Move => ({ pass, points, kind, wait_seconds: 0, seconds: 1 });
 
 describe('retained cut history', () => {
   it('keeps completed and partial original paths and excludes positioning moves', () => {

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Loopback-only simulator for preparation benchmarks; never contacts hardware.
-//! Arguments: private-data-directory backup.xml ui-directory port.
+//! Arguments: private-data-directory backup.xml ui-directory port
+//! [sketcher-directory].
 
 use openlaser_controller::Simulator;
 use openlaser_core::LaserMode;
@@ -26,6 +27,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         co2_manual_focus: true,
         gas_names: Default::default(),
         ui_dir: path(3)?,
+        cad_dir: args.get(5).map(PathBuf::from).unwrap_or_default(),
         network: None,
     })?;
     shared.lock().await.seed_defaults();

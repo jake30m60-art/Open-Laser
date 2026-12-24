@@ -20,6 +20,7 @@ mod alignment;
 pub mod api;
 pub mod backup;
 pub mod bindings;
+pub mod cad;
 pub mod connect;
 pub mod coordinator;
 pub mod correction;
@@ -42,6 +43,7 @@ pub mod layers;
 pub mod machine;
 mod machine_files;
 pub mod manual_cut;
+mod nest_leads;
 pub mod nesting;
 pub mod parameter_settings;
 pub mod pendant;
@@ -127,8 +129,9 @@ pub async fn serve_until_ready(
     let config = shared.lock().await.config.clone();
     let discovery = lan::Discovery::start(address, config.machine.host);
     let ui_dir = config.ui_dir;
+    let cad_dir = config.cad_dir;
     let app = access::protect(
-        api::router(shared.clone(), ui_dir.clone()),
+        api::router(shared.clone(), ui_dir.clone(), cad_dir),
         shared.clone(),
         address,
         discovery.status.clone(),
@@ -276,7 +279,7 @@ impl From<openlaser_xml::Error> for Error {
 
 impl From<openlaser_compiler::Error> for Error {
     fn from(error: openlaser_compiler::Error) -> Self {
-        Self::Refused(error.to_string())
+        Self::Refused(format!("the cutting path could not be calculated: {error}"))
     }
 }
 

@@ -71,7 +71,7 @@
       <button class="chip" class:on={same(entry, size)} {disabled} onclick={() => choose(entry)}>
         {side(entry[0])} × {side(entry[1])}
       </button>
-      <button class="forget" aria-label="Forget {side(entry[0])} × {side(entry[1])}" onclick={() => forget(entry)}>
+      <button class="forget" aria-label={t("Forget {0}", `${side(entry[0])} × ${side(entry[1])}`)} onclick={() => forget(entry)}>
         <i class="ic ic-x"></i>
       </button>
     </span>

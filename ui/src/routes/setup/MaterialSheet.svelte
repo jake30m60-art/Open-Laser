@@ -10,8 +10,10 @@
   import { server } from '../../stores/server.svelte';
   import { ui } from '../../stores/ui.svelte';
   import { explain, laserLabel, recipeLabel } from '../../lib/format';
-  import { pictureOf, materialsOf, materialKey } from '../../lib/materials';
+  import { pictureOf, materialsOf, materialKey, recentRecipes } from '../../lib/materials';
   import { isEngraving } from '../../lib/engraving';
+  import { gasLabel } from '../../lib/gas-names';
+  import { layerLabel } from '../../lib/drawing-layers';
   import type { RecipeView } from '../../api';
 
   // `layer`: the layer chosen under the material; with more than one layer
@@ -29,42 +31,33 @@
   const engraving = $derived(process === 'engrave');
   // Only the laser in use, as Mlaser's laser choice; both while none is known.
   const recipes = $derived(all.filter((r) => isEngraving(r) === engraving && (!doc.mode || r.laser === doc.mode)));
-  const recent = $derived.by(() => {
-    const seen = new Set<string>();
-    return [...doc.library.jobs].sort((a, b) => b.updated - a.updated).map((j) => j.recipe)
-      .filter((r) => {
-        const live = all.find((x) => x.key === r.key);
-        if (!live || seen.has(live.id)) return false;
-        seen.add(live.id);
-        return true;
-      })
-      .map((r) => all.find((x) => x.key === r.key)!).filter((r) => isEngraving(r) === engraving && (!doc.mode || r.laser === doc.mode)).slice(0, 5);
-  });
+  const recent = $derived(recentRecipes(recipes, ui.usedRecipes, doc.library.jobs));
   const materials = $derived(materialsOf(recipes));
 
   let pick = $state<RecipeView | null>(null);
-  $effect(() => { if (!pick || isEngraving(pick) !== engraving) pick = recipes.find((r) => r.id === doc.draft?.recipe?.id) ?? recipes[0] ?? null; });
+  $effect(() => { if (!pick || isEngraving(pick) !== engraving) pick = recipes.find((r) => r.id === doc.draft?.recipe?.id) ?? recent[0] ?? recipes[0] ?? null; });
   const group = $derived(pick ? recipes.filter((r) => materialKey(r) === materialKey(pick!)) : []);
   const thicknesses = $derived([...new Set(group.map((r) => r.thickness_mm))].sort((a, b) => a - b));
   const gases = $derived(group.filter((r) => r.thickness_mm === pick?.thickness_mm));
 
   function choose(r: RecipeView): void { pick = r; }
   const thicknessList = (rs: RecipeView[]): string => [...new Set(rs.map((r) => r.thickness_mm))].sort((a, b) => a - b).map(t => distance(t)).join(', ');
-  const gasList = (rs: RecipeView[]): string => [...new Set(rs.map((r) => r.gas))].join(' / ');
+  const gasList = (rs: RecipeView[]): string => [...new Set(rs.map((r) => gasLabel(r.gas)))].join(' / ');
   function use(): void {
     if (!pick) return;
     if (perLayer && target) {
       const chosen = pick;
       api.changeLayers({ kind: 'recipe', layer: target.name, recipe: chosen.id })
-        .then(() => { ui.say(t('{0}: {1}', target.name, recipeLabel(chosen))); onclose(); })
+        .then(() => { ui.recipeUsed(chosen.key); ui.say(t('{0}: {1}', target.name, recipeLabel(chosen))); onclose(); })
         .catch((error) => ui.say(explain(error), true));
       return;
     }
-    api.setRecipe(pick.id).then(() => { ui.say(t('Job material: {0}', recipeLabel(pick))); onclose(); }).catch((error) => ui.say(explain(error), true));
+    const chosen = pick;
+    api.setRecipe(chosen.id).then(() => { ui.recipeUsed(chosen.key); ui.say(t('Job material: {0}', recipeLabel(chosen))); onclose(); }).catch((error) => ui.say(explain(error), true));
   }
 </script>
 
-<Modal title={perLayer && target ? t("Choose the recipe for layer {0}", target.name) : t("Choose material for this job")} wide {onclose}>
+<Modal title={perLayer && target ? t("Choose the recipe for layer {0}", layerLabel(target.name)) : t("Choose material for this job")} wide {onclose}>
   <div class="sheet">
     <div class="sheet-list">
       <div class="seg block process" role="group" aria-label={t("Process")}>
@@ -89,13 +82,13 @@
       {#if pick}
         {@const picture = pictureOf(pick.name, pick.photo)}
         <div class="side-title">{#if picture}<img class="swatch" src={picture} alt="">{:else}<div
-          class="swatch" style="background:var(--panel-2)"></div>{/if}<div><h2>{pick.name}</h2><div class="muted">{laserLabel(pick.laser)}</div></div></div>
+          class="swatch" style="background:var(--panel-2)"></div>{/if}<div><h2>{materialLabel(pick.name)}</h2><div class="muted">{laserLabel(pick.laser)}</div></div></div>
         {#if !engraving}<div class="field"><h3>{tl("Thickness")}</h3><div class="chips">{#each thicknesses as t}<button
           class="chip" class:on={t === pick.thickness_mm} onclick={() => choose(group.find((r) => r.thickness_mm === t)!)}
         >{quantity(t, 'mm')}</button>{/each}</div></div>{/if}
-        <div class="field"><h3>{t("Assist gas")}</h3><div class="chips">{#each gases as r}<button class="chip" class:on={r.id === pick.id} onclick={() => choose(r)}>{t(r.gas)}</button>{/each}</div></div>
+        <div class="field"><h3>{t("Assist gas")}</h3><div class="chips">{#each gases as r}<button class="chip" class:on={r.id === pick.id} onclick={() => choose(r)}>{gasLabel(r.gas)}</button>{/each}</div></div>
         <MaterialSummary source={pick} variant="compact" />
-        <button class="btn btn-primary lg block" onclick={use}>{t('Use {0}', engraving ? pick.name : `${pick.name} ${quantity(pick.thickness_mm, 'mm')}`)}</button>
+        <button class="btn btn-primary lg block" onclick={use}>{t('Use {0}', engraving ? materialLabel(pick.name) : `${materialLabel(pick.name)} ${quantity(pick.thickness_mm, 'mm')}`)}</button>
         <button class="link" onclick={() => { onclose(); ui.selectedRecipe = pick!.id; ui.tab = 'materials'; }}>{tl("Edit recipes in the library")}</button>
       {/if}
     </div>

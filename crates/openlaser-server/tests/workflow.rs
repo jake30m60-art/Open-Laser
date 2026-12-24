@@ -332,6 +332,50 @@ async fn a_job_runs_to_completion() {
     assert_eq!(draft.feature_source.as_ref().map(|s| s.name.clone()), Some("plate".into()));
 }
 
+/// A job paused inside its contours leaves the same cuts on the sheet as one
+/// cut in one go: what came before each pause counts as well.
+#[tokio::test]
+async fn a_paused_job_keeps_all_it_cut_on_the_sheet() {
+    let length = |paths: &[Vec<[f64; 2]>]| -> f64 {
+        let span = |p: &[[f64; 2]]| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]);
+        paths.iter().flat_map(|path| path.windows(2)).map(span).sum()
+    };
+    let (simulator, shared) = start("pause-sheet-cuts").await;
+    let control = simulator.control();
+    control.time_scale(2.);
+    set_up(&shared).await;
+    connect::connect(&shared).await.unwrap();
+    machine::home(&shared).await.unwrap();
+    until(&shared, 10, |d| d.machine.session.homed).await;
+    machine::compile(&shared, false).await.unwrap();
+    shared.lock().await.set_sheet_cuts(Vec::new());
+    common::run(&shared).await.unwrap();
+    until(&shared, 20, |d| d.machine.feedback.as_ref().is_some_and(|f| f.fifo.activity == 1)).await;
+    let whole: Vec<Vec<[f64; 2]>> = {
+        let execution = shared.lock().await.document().execution.unwrap();
+        let cut = execution.compiled.moves.iter();
+        cut.filter(|m| !matches!(m.kind, PathKind::Travel | PathKind::Cleaning))
+            .map(|m| m.points.clone())
+            .collect()
+    };
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    machine::hold(&shared).await.unwrap();
+    until(&shared, 10, |d| d.can_resume && d.machine.operation.is_none()).await;
+    let steps = shared.lock().await.document().recovery.unwrap().steps.clone();
+    assert!(steps.iter().any(|s| s.status == "partial"), "paused inside a contour");
+    control.time_scale(20.);
+    common::resume(&shared).await.unwrap();
+    until(&shared, 60, |d| {
+        d.machine.program.as_ref().is_some_and(|p| p.state == ProgramState::Completed)
+            && d.machine.operation.is_none()
+    })
+    .await;
+    let cuts = shared.lock().await.document().sheet_cuts.clone();
+    let (kept, all) = (length(&cuts), length(&whole));
+    assert!((kept - all).abs() < 0.5, "{kept} mm of {all} mm are kept");
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
+
 /// A hold captures a checkpoint inside a contour; resuming compiles the
 /// continuation from it and runs the rest to completion.
 #[tokio::test]

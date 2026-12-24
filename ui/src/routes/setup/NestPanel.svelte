@@ -102,7 +102,7 @@
     stockOpen = true;
   }
   const origin = (source: StockSource | undefined) =>
-    source?.kind === 'stock' ? ' · rack' : source?.kind === 'sheet' ? ' · new' : '';
+    source?.kind === 'stock' ? ` · ${t('from the rack')}` : source?.kind === 'sheet' ? ` · ${t('new')}` : '';
   function edit(next: StockSource[]): void {
     chosen = current(next, library.stock, library.remnants);
     invalidate();
@@ -138,7 +138,6 @@
   const liveNote = $derived(live
     ? t('Showing sheet {0}', first + live.sheet)
     : '');
-  const applyLabel = $derived(result?.sheets.length === 1 ? 'layout' : `${result?.sheets.length} sheets`);
   const rotations: [NestSettings['rotation'], string, string][] = [
     ['any', t('Dense'), t('Any angle')],
     ['half_turn', t('Keep grain'), '0° / 180°'],
@@ -187,7 +186,7 @@
       result = next;
       if (next.live) live = next.live;
       if (next.running) timer = setTimeout(() => { void poll(id); }, 250);
-      else { live = null; cancelling = false; error = next.needs_sheets ? '' : next.error ?? ''; }
+      else { live = null; cancelling = false; error = next.needs_sheets ? '' : explain(next.error ?? ''); }
     }
     catch (e) { error = explain(e); cancelling = false; }
   }
@@ -255,7 +254,7 @@
 {#if ready && result}
   <div class="result-summary">
     <strong>{plural(result.total, 'part')}</strong>
-    <span>{t("Across")} {plural(result.sheets.length, 'sheet')} · {t('every requested copy placed')}</span>
+    <span>{t('All placed on {0}', plural(result.sheets.length, 'sheet'))}</span>
   </div>
   <div class="preview-pages" role="group" aria-label={t("Nesting preview sheets")}>
     {#each result.sheets as sheet, i}
@@ -266,7 +265,7 @@
       </button>
     {/each}
   </div>
-  {#if result.notice}<p class="nest-note warn" role="status">{result.notice}</p>{/if}
+  {#if result.notice}<p class="nest-note warn" role="status">{explain(result.notice)}</p>{/if}
   <p class="nest-note">{t("After applying, switch sheets above the drawing.")}</p>
 {:else if result?.running}
   <div class="searching" role="status">
@@ -303,11 +302,11 @@
       <button class="btn btn-ghost add-sheets" onclick={() => stockOpen = true}><i class="ic ic-plus"></i>{t("Add sheets")}</button>
       {#if full && result}
         <div class="full" role="alert">
-          <strong>{result.placed} {t("of")} {result.total} {t("parts fit")}</strong>
+          <strong>{t('{0} of {1} parts fit', result.placed, result.total)}</strong>
           <span>{t("The sheets are full. Choose the next sheet for the rest.")}</span>
           {#if more}
             {@const said = describe(plan.at(-1))}
-            <button class="btn btn-primary lg block" onclick={addOne}>{t("Add one more")} {said.title}</button>
+            <button class="btn btn-primary lg block" onclick={addOne}>{t('Add one more: {0}', said.title)}</button>
           {/if}
           <button class="btn btn-ghost lg block" onclick={chooseNext}>{t("Choose another sheet")}</button>
         </div>
@@ -361,10 +360,10 @@
       {/each}
     </div>
     <details class="search-options">
-      <summary>{t("Search time ·")} {seconds} {t("sec")}</summary>
+      <summary>{t('Search time · {0} s', seconds)}</summary>
       <div class="seg">
         {#each [5, 10, 30] as duration}
-          <button class:on={seconds === duration} onclick={() => setSeconds(duration)}>{duration} {t("sec")}</button>
+          <button class:on={seconds === duration} onclick={() => setSeconds(duration)}>{t('{0} s', duration)}</button>
         {/each}
       </div>
       <small class="nest-note">{t("Large quantities are laid out in rows and columns at once; the search time is for the rest.")}</small>
@@ -383,7 +382,7 @@
 </div>
 {#if ready && result}
   <div class="nest-actions">
-    <button class="btn btn-primary lg block primary" disabled={busy} onclick={apply}>{t("Apply")} {applyLabel}</button>
+    <button class="btn btn-primary lg block primary" disabled={busy} onclick={apply}>{t("Use this layout")}</button>
     <button class="btn btn-ghost lg block" disabled={busy} onclick={invalidate}>{t("Back to nesting options")}</button>
   </div>
 {:else if !result?.running}

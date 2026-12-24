@@ -20,7 +20,8 @@
   import { quantity } from '../lib/units.svelte';
   import type { OutputRequest } from '../api';
 
-  let { onclose }: { onclose: () => void } = $props();
+  /** `laser`: switch between Fiber and CO₂ here too, where no bar at the top does. */
+  let { laser = false, onclose }: { laser?: boolean; onclose: () => void } = $props();
   const doc = $derived(server.doc!);
   const bindings = $derived(doc.bindings);
   const readiness = $derived(doc.readiness);
@@ -55,7 +56,7 @@
 
 <Modal title={t("Machine tests")} wide onclose={close}>
   <div class="machine-tools">
-    <div class="setting-group"><h3>{t("Laser mode")}</h3>
+    {#if laser}<div class="setting-group"><h3>{t("Laser mode")}</h3>
       <div class="setting"><div class="lbl">{t("Operating mode")}<small>{t("Hold to switch · the XY reference is kept")}</small></div>
         <div class="seg">
           {#each MODES as mode}
@@ -68,7 +69,7 @@
         </div>
       </div>
       {#if !readiness.mode.ok && readiness.mode.reason}<p class="gate-reason">{plain(readiness.mode.reason).text}</p>{/if}
-    </div>
+    </div>{/if}
 
     <ManualTests />
 

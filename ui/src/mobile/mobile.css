@@ -48,8 +48,7 @@ html[data-layout="mobile"][data-theme="dark"] { color-scheme:dark; }
 .phone-material strong { font-size:var(--t-sm); overflow-wrap:anywhere; }
 .phone-primary { width:100%; min-height:58px; border:0; border-radius:15px; background:var(--start); color:#fff; display:flex; align-items:center; justify-content:center; gap:10px; font-size:var(--t-base); font-weight:700; }
 .phone-primary i { font-size:var(--t-lg); }
-.phone-readiness { margin:7px 4px 0; color:var(--ink-3); font-size:var(--t-sm); line-height:1.4; text-align:center; }.phone-readiness:empty { display:none; }
-.phone-run-tools { display:grid; grid-template-columns:1.5fr 1fr; gap:8px; margin-top:9px; }
+.phone-run-tools { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-top:9px; }
 .phone-run-tools button { display:flex; align-items:center; justify-content:center; gap:7px; min-height:46px; border:1px solid var(--line); border-radius:12px; background:var(--panel); font-size:var(--t-sm); color:var(--move); font-weight:650; }
 .phone-stop { flex:none; padding:9px 16px 6px; }
 .phone-stop button { width:100%; height:46px; display:flex; align-items:center; justify-content:center; gap:9px; border:1px solid color-mix(in srgb,var(--stop),transparent 65%); border-radius:13px; background:var(--stop-soft); color:var(--stop); font-size:var(--t-sm); font-weight:750; }
@@ -187,8 +186,6 @@ html[data-layout="mobile"] .toast { max-width:calc(100vw - 32px); bottom:calc(14
 .phone-detail-materials .actions,.phone-detail-materials .recipe-tabs,.phone-detail-materials .panel-foot { flex-wrap:wrap; }
 .phone-detail-materials .recipe-use { flex-wrap:wrap; }
 .phone-detail-materials .recipe-use .btn-primary { flex:1; }
-.phone-detail-materials .recipe-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
-.phone-detail-materials .recipe-actions .btn { padding:8px 10px; font-size:var(--t-sm); white-space:normal; }
 .phone-detail-materials .setup-strip { flex-direction:column; align-items:stretch; gap:8px; padding:12px 0; }
 .phone-detail-materials .setup-strip > span { align-items:flex-start; }
 .phone-detail-materials .setup-strip .text { white-space:normal; }

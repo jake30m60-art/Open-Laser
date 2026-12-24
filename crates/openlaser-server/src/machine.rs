@@ -1216,17 +1216,17 @@ pub async fn switch_mode(shared: &Shared, mode: LaserMode) -> Result<()> {
 /// Aligns a loaded job with its recipe, retaining the revision boundary across
 /// the asynchronous controller switch. Concurrent edits must compile again.
 pub(crate) async fn select_draft_mode(shared: &Shared, revision: u64) -> Result<u64> {
-    let mode = {
+    let (mode, switched) = {
         let c = shared.lock().await;
         c.check_draft(revision)?;
         let mode = c.draft.as_ref().and_then(|d| d.current.recipe.as_ref()).map(|r| r.laser);
-        mode.filter(|mode| Some(*mode) != c.mode)
+        (mode.filter(|mode| Some(*mode) != c.mode), c.document().draft_revision + 1)
     };
     let Some(mode) = mode else { return Ok(revision) };
     switch_mode(shared, mode).await?;
     let c = shared.lock().await;
-    c.check_draft(revision + 1)?;
-    Ok(revision + 1)
+    c.check_draft(switched)?;
+    Ok(switched)
 }
 
 /// Relieves one alarm row.
@@ -2001,6 +2001,25 @@ pub(crate) async fn refresh(shared: &Shared) {
     let _ = compile_automatically(shared, revision).await;
 }
 
+/// Works out the paths and the program of an accepted edit, which left the
+/// draft at `revision`. A later edit that takes over does both with this one
+/// in it, so that is no failure of this one.
+pub(crate) async fn work_out(
+    shared: &Shared,
+    input: Option<crate::coordinator::Preparation>,
+    revision: u64,
+) -> Result<()> {
+    // On the heap: every request that edits the job waits on this.
+    let outcome = Box::pin(async {
+        if let Some(input) = input {
+            prepare_input(shared, input).await?;
+        }
+        compile_automatically(shared, revision).await
+    })
+    .await;
+    if shared.lock().await.check_draft(revision).is_err() { Ok(()) } else { outcome }
+}
+
 /// Build an accepted edit without requiring a separate operator action.
 /// Missing inputs wait for the next edit; stale work cannot replace a newer draft.
 pub(crate) async fn compile_automatically(shared: &Shared, revision: u64) -> Result<()> {
@@ -2052,7 +2071,7 @@ async fn build_revision(
                     draft.compiled = None;
                     draft.error = Some(error.to_string());
                 }
-                coordinator.draft_changed();
+                coordinator.draft_worked_out();
                 return if automatic { Ok(()) } else { Err(error) };
             }
         }
@@ -2074,9 +2093,8 @@ async fn build_revision(
         Ok(compiled)
     })
     .await;
-    let mut c = shared.lock().await;
-    c.check_compile(stamp)?;
-    let outcome = c.compiled(stamp, result);
+    // A result that came too late, after newer work began, is dropped.
+    let outcome = shared.lock().await.compiled(stamp, result);
     if automatic { Ok(()) } else { outcome }
 }
 

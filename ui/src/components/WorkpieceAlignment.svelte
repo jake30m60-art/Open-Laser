@@ -76,7 +76,8 @@
   async function cancel(){try{view=await api.cancelAlignment();reply=null;error='';}catch(e){error=explain(e);}}
 </script>
 
-<button class="btn" disabled={!doc.draft && !remnantId} onclick={show}>{t('Align workpiece')}{#if view?.enabled}{' · '}{t('Enabled')}{/if}</button>
+<!-- It measures nothing yet, and locks Start: offered only to switch it off again. The sheet is measured under Job origin. -->
+{#if view?.enabled}<button class="btn" disabled={!doc.draft && !remnantId} onclick={show}>{t('Align workpiece')}{' · '}{t('Enabled')}</button>{/if}
 {#if open}
 <Modal title={t('Align workpiece')} wide onclose={()=>open=false}>
   <div class="alignment">

@@ -21,4 +21,19 @@ instances: Array<InstanceView>,
 /**
  * Requested cooling points omitted by the native endpoint tolerance.
  */
-omitted_cooling: number, };
+omitted_cooling: number,
+/**
+ * The prepared contour it runs over.
+ */
+contour: number,
+/**
+ * How far the head lifts on the way here, in millimetres; it stays down
+ * at zero.
+ */
+lift_mm: number,
+/**
+ * How long the head takes to go up before that way and down after it, in
+ * seconds; nothing when it does so while it travels. It comes down for
+ * the first pass, and for that goes up after the last.
+ */
+lift_seconds: number, };

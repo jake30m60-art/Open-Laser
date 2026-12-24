@@ -1,12 +1,43 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { SUMMARY_LABELS, nozzleText, pierceText, summaryItems, summaryLine, summaryOf } from './summary';
-import { field } from './recipe';
+import { SUMMARY_LABELS, nozzleText, pierceText, summaryItems, summaryLine, type SummarySource } from './summary';
+import { field, gasName, isOn, stageCount, type Values } from './recipe';
 import { units } from './units.svelte';
+import type { LaserMode } from '../api';
 
 afterEach(() => units.set('metric'));
 
 const values = { CutSpeed: '25', CutPeakCurrent: '90', CutPower: '80', CutFreq: '5000', CutGasType: '5', CutAirPressure: '12', CutHeight: '0.8',
   OpenLaserNozzleDiameter: '1.5', OpenLaserNozzleType: 'double', OpenLaserManualFocus: '-2', OpenLaserLens: '150', ManuType: '3' };
+
+/** The summary of a recipe's values, from the keys the server's
+ *  `RecipeSummary` reads. */
+function summaryOf(values: Values, laser: LaserMode): SummarySource {
+  const get = (key: string): string | null => values[key] ?? null;
+  const [duty, other] = laser === 'co2' ? ['CutDuty', 'CutPower'] : ['CutPower', 'CutDuty'];
+  const gas = get('CutGasType');
+  const kind = get('OpenLaserNozzleType');
+  return {
+    laser,
+    gas: gas === null ? '' : gasName(gas),
+    summary: {
+      speed: get('CutSpeed'),
+      peak: get('CutPeakCurrent'),
+      duty: get(duty!) ?? get(other!),
+      frequency: get('CutFreq'),
+      gas,
+      pressure: laser === 'co2' ? null : get('CutAirPressure'),
+      height: get('CutHeight'),
+      setup: {
+        nozzle_diameter_mm: get('OpenLaserNozzleDiameter'),
+        nozzle: kind === 'single' || kind === 'double' ? kind : null,
+        focus_mm: get('OpenLaserManualFocus'),
+        lens_mm: get('OpenLaserLens'),
+      },
+      pierce_stages: stageCount(values),
+      smooth_pierce: isOn(values['EnableSmoothPierce']),
+    },
+  };
+}
 
 describe('the material summary', () => {
   it('lists every value in one order under one set of names', () => {

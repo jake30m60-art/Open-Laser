@@ -46,7 +46,7 @@
           <span class="order" aria-hidden="true">{i + 1}</span>
           <Preview outline={part.outline} label={part.name} small />
           <span class="name"><strong>{part.name}</strong><small>{size(part.bounds)} · {plural(part.contours, 'path')}</small></span>
-          <button class="btn btn-ghost icon-only" aria-label="Unpick {part.name}" onclick={() => (ui.partPicks = togglePick(picks, part.id))}><i class="ic ic-x"></i></button>
+          <button class="btn btn-ghost icon-only" aria-label={t("Unpick {0}", part.name)} onclick={() => (ui.partPicks = togglePick(picks, part.id))}><i class="ic ic-x"></i></button>
         </li>
       {/each}
     </ol>
@@ -54,7 +54,7 @@
   <div class="side-foot">
     {#if rest.length}<button class="btn btn-ghost lg block" disabled={busy} onclick={() => (ui.partPicks = [...picks, ...rest])}>{t('Pick all {0} here', plural(shown.length, 'part'))}</button>{/if}
     {#if draft}
-      <button class="btn btn-ghost lg block add" disabled={busy || !picks.length || inDraft.length > 0} onclick={add}>{t("Add to")} {draft.name}</button>
+      <button class="btn btn-ghost lg block add" disabled={busy || !picks.length || inDraft.length > 0} onclick={add}>{t('Add to {0}', draft.name)}</button>
       {#if inDraft.length}<p class="gate-reason">{t('{0} is already in {1}; copy it on the sheet for more.', inDraft[0]!.name, draft.name)}</p>{/if}
     {/if}
     <button class="btn btn-primary lg block" disabled={busy || !picks.length} onclick={setUp}>{picks.length > 1 ? t('Set up job with {0} →', count(picks.length)) : t('Set up job →')}</button>

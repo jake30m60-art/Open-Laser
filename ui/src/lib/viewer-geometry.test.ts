@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { axisAlignedBounds, boundsOfShapes, BoundsIndex, contourPath, drawingPath, groupPath, inverseBounds, marqueeContours, marqueeGroups, nearestShape, overlaps, pickLine, transformedBounds } from './viewer-geometry';
+import { axisAlignedBounds, boundsOfShapes, drawnBounds, drawnContours, BoundsIndex, contourPath, drawingPath, groupPath, inverseBounds, marqueeContours, marqueeGroups, nearestShape, overlaps, pickLine, transformedBounds } from './viewer-geometry';
 import { boxOf, pathOf } from './svg';
 import type { PreviewContour, Transform } from '../api';
 
@@ -27,6 +27,17 @@ describe('viewer bounds and cached paths', () => {
     const bounds = boundsOfShapes(new Map([[8, [contour]]]));
     expect(bounds.get(8)).toEqual({ minX: -25, minY: 0, maxX: 10, maxY: 10 });
     expect(new BoundsIndex(bounds).query({ minX: -26, minY: -1, maxX: -24, maxY: 1 })).toEqual([8]);
+  });
+
+  it('measures what is drawn, not the leads and run-ups around it', () => {
+    const contour = (points: [number, number][], sources: number[]) => ({ paths: [{ kind: 'cut', points }], sources }) as unknown as PreviewContour;
+    const drawn = [contour([[0, 0], [100, 60]], [0]), contour([[10, 10], [20, 20]], [1]), contour([[200, 0], [210, 5]], [2])];
+    const cut = [contour([[-3, -3], [103, 63]], [0])];
+    expect(drawnContours({ contours: cut, source_contours: drawn })).toBe(drawn);
+    expect(drawnContours({ contours: cut, source_contours: undefined })).toBe(cut);
+    const sizes = drawnBounds(drawn, new Map([[0, 0], [1, 0], [2, 1]]));
+    expect(sizes.get(0)).toEqual({ minX: 0, minY: 0, maxX: 100, maxY: 60 });
+    expect(sizes.get(1)).toEqual({ minX: 200, minY: 0, maxX: 210, maxY: 5 });
   });
 
   it('uses exact bounds for scale/reflection and actual vertices for rotation', () => {

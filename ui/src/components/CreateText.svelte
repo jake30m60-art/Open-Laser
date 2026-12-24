@@ -119,7 +119,7 @@
       {:else}<span class="muted">{pending ? t('Preparing text…') : t('Your text preview appears here.')}</span>{/if}
     </div>
     {#if error}<p class="warn-text" role="alert">{error}</p>{/if}
-    {#each preview?.warnings ?? [] as warning}<p class="warn-text" role="status">{warning}</p>{/each}
+    {#each preview?.warnings ?? [] as warning}<p class="warn-text" role="status">{explain(warning)}</p>{/each}
     <div class="text-footer"><span class="muted">{t("Overlapping letters are welded into cutting outlines.")}</span><button
       class="btn btn-primary" disabled={creating || importing || pending || !preview} onclick={create}>{creating ? t("Adding…") : editing ? t("Change text") : onplace ? t("Place in sketch") : t("Add text")}</button></div>
   </div>

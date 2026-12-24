@@ -1,5 +1,5 @@
 import type { Preview } from '../api';
-export type OrderRow = { sources: number[]; layer: string; depth: number; closed: boolean };
+export type OrderRow = { sources: number[]; layer: string; inner: boolean; closed: boolean };
 /** One row per physical contour; repeated scan chunks remain one operation. */
 export function orderRows(preview: Preview | null): OrderRow[] {
   const seen = new Set<number>(); const rows: OrderRow[] = [];
@@ -7,7 +7,7 @@ export function orderRows(preview: Preview | null): OrderRow[] {
     const sources = c.sources.filter(s => !seen.has(s));
     if (!sources.length) continue;
     sources.forEach(s => seen.add(s));
-    rows.push({ sources, layer: c.layer, depth: c.depth, closed: c.closed });
+    rows.push({ sources, layer: c.layer, inner: c.inner, closed: c.closed });
   }
   return rows;
 }

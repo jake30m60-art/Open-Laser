@@ -79,7 +79,7 @@
   });
   const value = (f: XmlField): string => draft?.edits[fieldId(f)]?.value ?? f.value;
   const effective = $derived((data?.fields ?? []).map(f => ({ ...f, value: value(f) })));
-  const number = (v: number): string => v.toLocaleString('en-US');
+  const number = (v: number): string => String(v);
   const status = $derived.by(() => {
     if (controllerWorking) return t('Updating controller…');
     if (!data?.connected) return t('Controller not read');
@@ -213,7 +213,7 @@
     <div>
       <h2>{t("Machine settings")}</h2>
       <div class="xml-meta">
-        <p>{data?.name ?? t('Machine backup')} · {t('{0} values', fields.length.toLocaleString())}</p>
+        <p>{data?.name ?? t('Machine backup')} · {t('{0} values', fields.length)}</p>
         <span
           class="status-pill"
           role="status"
@@ -258,7 +258,7 @@
       {/each}
     </nav>
     <div class="xml-values">
-      <div class="values-heading"><strong>{heading}</strong><span>{plural(shown.length, 'value')}</span></div>
+      <div class="values-heading"><strong>{tx(heading)}</strong><span>{plural(shown.length, 'value')}</span></div>
       {#each grouped as section}
         <section class="xml-group">
           <h3>{tx(section.title)}</h3>

@@ -22,13 +22,13 @@
       {
         id: 'start', title: t("Start work Segment"), status: start.enabled ? 'On' : 'Off',
         text: start.enabled
-          ? `${shown('UD_UpLen', start.length)} at ${shown('UD_UpSpeed', start.speed)}${start.legacy ? ' · legacy slow start' : ''}`
+          ? `${t('{0} at {1}', shown('UD_UpLen', start.length), shown('UD_UpSpeed', start.speed))}${start.legacy ? ` · ${t('legacy slow start')}` : ''}`
           : t('Use the main cutting settings'),
       },
       {
         id: 'end', title: t("End work Segment"), status: on('UD_DownEnable') ? 'On' : 'Off',
         text: on('UD_DownEnable')
-          ? `${mm('UD_DownLen')} at ${shown('UD_DownSpeed', v['UD_DownSpeed'] ?? '')}`
+          ? t('{0} at {1}', mm('UD_DownLen'), shown('UD_DownSpeed', v['UD_DownSpeed'] ?? ''))
           : t('Use the main cutting settings'),
       },
       {
@@ -41,8 +41,8 @@
           : head === 'absolute' ? t('Absolute height')
           : on('NoFollow') ? t('Following off')
           : t('Following'),
-        text: `${mm('UpHeight')} retract · ${on('ShortDistNoUp') ? 'keep height on short moves' : 'lift between contours'}`
-          + `${ed.a.gas && (on('ShortDistGasKeepOn') || on('NoCloseGasInManu')) ? ' · gas kept' : ''}`,
+        text: `${t('{0} retract', mm('UpHeight'))} · ${on('ShortDistNoUp') ? t('keep height on short moves') : t('lift between contours')}`
+          + `${ed.a.gas && (on('ShortDistGasKeepOn') || on('NoCloseGasInManu')) ? ` · ${t('gas kept')}` : ''}`,
       },
       {
         id: 'curves', title: t("Dynamic Power"),
@@ -53,16 +53,16 @@
         id: 'residue', title: t("Clean Residue"),
         status: on('CleanResidue_Enable') ? (m === 'staged' ? 'On' : 'Inactive') : 'Off',
         text: on('CleanResidue_Enable')
-          ? `${mm('CleanResidue_WorkR')} radius · ${bare('CleanResidue_SpiralTimes', v['CleanResidue_SpiralTimes'] ?? '')} turns`
-            + `${m === 'staged' ? '' : ' · runs only after staged piercing'}`
-          : 'A separate cleaning motion after piercing',
+          ? `${t('{0} radius', mm('CleanResidue_WorkR'))} · ${t('{0} turns', bare('CleanResidue_SpiralTimes', v['CleanResidue_SpiralTimes'] ?? ''))}`
+            + `${m === 'staged' ? '' : ` · ${t('runs only after staged piercing')}`}`
+          : t('A separate cleaning motion after piercing'),
       },
       {
         id: 'pre', title: t("PreDrill"),
         status: on('PreDrill') ? (m === 'staged' ? 'On' : 'Inactive') : 'Off',
         text: on('PreDrill')
-          ? `${caps?.pre_pierce_batch == null ? '? contours' : plural(caps.pre_pierce_batch, 'contour')} per batch`
-            + `${m === 'staged' ? '' : ' · needs staged piercing'}`
+          ? `${t('{0} per batch', caps?.pre_pierce_batch == null ? `? ${t('contours')}` : plural(caps.pre_pierce_batch, 'contour'))}`
+            + `${m === 'staged' ? '' : ` · ${t('needs staged piercing')}`}`
           : t('Pierce a batch of contours before cutting them'),
       },
       {

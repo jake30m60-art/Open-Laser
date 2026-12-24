@@ -31,7 +31,8 @@ impl Server {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let (stop, stopped) = tokio::sync::oneshot::channel();
-        let router = openlaser_server::api::router(shared.clone(), "ui/dist".into());
+        let router =
+            openlaser_server::api::router(shared.clone(), "ui/dist".into(), "no-sketcher".into());
         let task = tokio::spawn(async move {
             axum::serve(listener, router)
                 .with_graceful_shutdown(async {
@@ -248,6 +249,24 @@ async fn browser_commands_reject_foreign_origins_and_rebound_hostnames() {
     assert_eq!(status, 200, "{response}");
     assert!(response.to_ascii_lowercase().contains("x-frame-options: deny"));
     assert_eq!(server.request("POST", action, None, &[]).await.0, 200);
+    server.close().await;
+}
+
+/// The parametric sketcher alone may be shown in a frame, by OpenLaser's own
+/// page, and it reaches no server but this one.
+#[tokio::test]
+async fn only_the_sketcher_runs_in_a_frame_of_the_own_page() {
+    let server = Server::start().await;
+    let (status, sketcher) = server.request("GET", "/solidcraft/embed.html", None, &[]).await;
+    assert_eq!(status, 404, "not installed here");
+    let sketcher = sketcher.to_ascii_lowercase();
+    assert!(sketcher.contains("x-frame-options: sameorigin"), "{sketcher}");
+    assert!(sketcher.contains("frame-ancestors 'self'"), "{sketcher}");
+    assert!(sketcher.contains("connect-src 'self' data: blob:;"), "{sketcher}");
+    for path in ["/", "/solidcraft", "/api/state"] {
+        let page = server.request("GET", path, None, &[]).await.1.to_ascii_lowercase();
+        assert!(page.contains("x-frame-options: deny"), "{path}");
+    }
     server.close().await;
 }
 
@@ -915,14 +934,18 @@ async fn repairing_contours_saves_a_part_that_replaces_the_faulty_one() {
     assert_eq!(marked(&before["draft"]), vec![1, 2], "both are marked, not only the first");
 
     let path = format!("/api/parts/{original}/repair");
-    let ask = |save: bool| serde_json::json!({ "tolerance": 0.05, "save": save }).to_string();
+    let ask = |save: bool| {
+        let name = save.then_some("faulty repaired");
+        serde_json::json!({ "smoothing": 0, "name": name }).to_string()
+    };
     let (status, response) = server.request("POST", &path, Some(&ask(false)), &[]).await;
     assert_eq!(status, 200, "{response}");
     let preview = response_json(&response);
-    assert_eq!(preview["faulty"], serde_json::json!([1, 2]));
-    assert_eq!((preview["split"].as_u64(), preview["specks"].as_u64()), (Some(2), Some(2)));
+    assert_eq!(preview["removed"], serde_json::json!([1, 2]));
+    assert_eq!(preview["split"], 2);
+    assert_eq!(preview["specks"].as_array().unwrap().len(), 2);
     assert_eq!(preview["unresolved"], serde_json::json!([]));
-    assert_eq!(preview["contours_after"].as_u64(), Some(3));
+    assert_eq!(preview["contours"].as_array().unwrap().len(), 3);
     assert!(preview["part"].is_null());
     assert_eq!(server.shared.lock().await.library.parts().count(), 1, "a preview saves nothing");
 
@@ -970,21 +993,19 @@ async fn repairing_contours_saves_a_part_that_replaces_the_faulty_one() {
     server.close().await;
 }
 
-/// Simplifying a drawing shows what it would do, saves the result as a new
-/// part once, and leaves the part and its jobs as they are.
+/// Repairing a drawing of many short steps shows what it would do, keeps the
+/// result as a new part of the given name, and leaves the part and its jobs
+/// as they are. The lines of a sketch are repaired the same way.
 #[tokio::test]
-async fn simplifying_a_drawing_saves_a_new_part_and_keeps_the_original() {
+async fn repairing_a_stepped_drawing_saves_a_new_part_and_keeps_the_original() {
     use openlaser_core::geometry::{Contour, Curve, Drawing, Point};
     let server = Server::start().await;
-    let circle: Vec<Curve> = (0..120)
-        .map(|k| {
-            let at = |k: i32| {
-                Point::new(50., 50.)
-                    + Point::direction(std::f64::consts::TAU * f64::from(k) / 120.) * 20.
-            };
-            Curve::Line { start: at(k), end: at(k + 1) }
-        })
-        .collect();
+    let at = |k: i32| {
+        let radius = if k % 2 == 1 { 20.1 } else { 20. };
+        Point::new(50., 50.)
+            + Point::direction(std::f64::consts::TAU * f64::from(k % 120) / 120.) * radius
+    };
+    let ring = (0..120).map(|k| Curve::Line { start: at(k), end: at(k + 1) }).collect();
     let square = |x: f64| {
         let p = [[x, 0.], [x + 10., 0.], [x + 10., 10.], [x, 10.]];
         Contour {
@@ -995,64 +1016,66 @@ async fn simplifying_a_drawing_saves_a_new_part_and_keeps_the_original() {
         }
     };
     let drawing = Drawing {
-        contours: vec![Contour { layer: "Cut".into(), curves: circle }, square(100.), square(100.)],
+        contours: vec![Contour { layer: "Cut".into(), curves: ring }, square(100.), square(100.)],
     };
     let original = server
         .shared
         .lock()
         .await
         .library
-        .add_part("flattened.dxf", b"flat", drawing.clone())
+        .add_part("traced.dxf", b"traced", drawing.clone())
         .unwrap();
-    let path = format!("/api/parts/{}/simplify", original.id);
-    let ask = |save: bool| serde_json::json!({ "tolerance": 0.02, "save": save }).to_string();
-    let (status, response) = server.request("POST", &path, Some(&ask(false)), &[]).await;
+    let path = format!("/api/parts/{}/repair", original.id);
+    let (status, response) = server.request("POST", &path, Some("{}"), &[]).await;
     assert_eq!(status, 200, "{response}");
     let preview = response_json(&response);
     assert_eq!(
         (preview["curves_before"].as_u64(), preview["curves_after"].as_u64()),
-        (Some(128), Some(6))
+        (Some(128), Some(5))
     );
-    assert_eq!(
-        (preview["contours_after"].as_u64(), preview["repeats"].as_u64()),
-        (Some(2), Some(1))
-    );
+    assert_eq!(preview["smoothed"].as_u64(), Some(1));
+    assert_eq!(preview["duplicates"].as_array().unwrap().len(), 1);
+    assert_eq!(preview["removed"], serde_json::json!([0, 2]));
+    assert!(preview["suggested"].as_f64().unwrap() > 0.1);
     assert!(preview["part"].is_null());
     let count = server.shared.lock().await.library.parts().count();
     assert_eq!(count, 1, "a preview saves nothing");
-    let (status, response) = server.request("POST", &path, Some(&ask(true)), &[]).await;
+
+    let save = r#"{ "name": "traced repaired" }"#;
+    let (status, response) = server.request("POST", &path, Some(save), &[]).await;
     assert_eq!(status, 200, "{response}");
     let made = response_json(&response)["part"].as_str().unwrap().to_owned();
-    let (_, again) = server.request("POST", &path, Some(&ask(true)), &[]).await;
+    let (_, again) = server.request("POST", &path, Some(save), &[]).await;
     assert_eq!(response_json(&again)["part"], made.as_str(), "the same result is the same part");
+    // Without smoothing it is another part.
+    let less = r#"{ "smoothing": 0, "name": "traced not smoothed" }"#;
+    let (_, response) = server.request("POST", &path, Some(less), &[]).await;
+    let other = response_json(&response)["part"].as_str().unwrap().to_owned();
     {
         let c = server.shared.lock().await;
-        let simplified = c.library.part(&openlaser_library::Id::from(made.as_str())).unwrap();
-        assert_eq!(simplified.name, "flattened simplified");
-        assert_eq!(simplified.drawing.contours.len(), 2);
+        let part = |id: &str| c.library.part(&openlaser_library::Id::from(id)).unwrap();
+        assert_eq!(
+            (part(&made).name.as_str(), part(&other).name.as_str()),
+            ("traced repaired", "traced not smoothed")
+        );
+        assert_eq!(part(&made).drawing.contours.len(), 2);
+        assert!(part(&made).drawing.contours[0].is_circle());
         assert_eq!(*c.library.part(&original.id).unwrap().drawing, drawing, "the original is kept");
     }
-    // A wave simplifies further at a coarser tolerance: a second, numbered part.
-    let wave: Vec<Curve> = (0..200)
-        .map(|k| {
-            let at = |k: i32| Point::new(f64::from(k) * 0.5, 10. * (f64::from(k) / 30.).sin());
-            Curve::Line { start: at(k), end: at(k + 1) }
-        })
+
+    // A sketch asks with its lines one by one and learns which of them go.
+    let single: Vec<Contour> = drawing.contours[..2]
+        .iter()
+        .flat_map(|c| c.curves.iter().map(|&k| Contour { layer: c.layer.clone(), curves: vec![k] }))
         .collect();
-    let wave = Drawing { contours: vec![Contour { layer: "Cut".into(), curves: wave }] };
-    let wave = server.shared.lock().await.library.add_part("wave.dxf", b"wave", wave).unwrap();
-    let path = format!("/api/parts/{}/simplify", wave.id);
-    let mut names = Vec::new();
-    for tolerance in [0.01, 0.1] {
-        let ask = serde_json::json!({ "tolerance": tolerance, "save": true }).to_string();
-        let (status, response) = server.request("POST", &path, Some(&ask), &[]).await;
-        assert_eq!(status, 200, "{response}");
-        let id = openlaser_library::Id::from(response_json(&response)["part"].as_str().unwrap());
-        names.push(server.shared.lock().await.library.part(&id).unwrap().name.clone());
-    }
-    assert_eq!(names, ["wave simplified", "wave simplified 2"]);
-    let bad = serde_json::json!({ "tolerance": 5., "save": false }).to_string();
-    assert_eq!(server.request("POST", &path, Some(&bad), &[]).await.0, 409);
+    let ask = serde_json::json!({ "contours": single }).to_string();
+    let (status, response) = server.request("POST", "/api/drawings/repair", Some(&ask), &[]).await;
+    assert_eq!(status, 200, "{response}");
+    let view = response_json(&response);
+    assert_eq!(view["removed"], serde_json::json!((0..120).collect::<Vec<_>>()));
+    assert_eq!(view["added"].as_array().unwrap().len(), 1);
+    let bad = serde_json::json!({ "contours": single, "smoothing": 5. }).to_string();
+    assert_eq!(server.request("POST", "/api/drawings/repair", Some(&bad), &[]).await.0, 409);
     server.close().await;
 }
 

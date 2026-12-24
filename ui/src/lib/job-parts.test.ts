@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PartView } from '../api';
-import { hasAllParts, livePicks, onlyPart, partsOf, sourceLabel, togglePick } from './job-parts';
+import { hasAllParts, livePicks, onlyPart, partsOf, sizesIn, sourceLabel, togglePick } from './job-parts';
 
 const part = (id: string, layers: [string, number][] = [['0', 1]]): PartView => ({
   tags: [], notes: '', quantity: 1, id, name: id.toUpperCase(), folder: null, file_name: `${id}.dxf`, bounds: null,
@@ -18,6 +18,15 @@ describe('job parts', () => {
     expect(hasAllParts({ parts: ['a', 'b'] }, library)).toBe(true);
     expect(hasAllParts({ parts: ['a', 'gone'] }, library)).toBe(false);
     expect(partsOf(null, library)).toEqual([]);
+  });
+
+  it('tells in what size the job has a part', () => {
+    const at = (source: number, size: number, turn = 0) => ({ source, copy: 0, transform: [size * Math.cos(turn), size * Math.sin(turn), -size * Math.sin(turn), size * Math.cos(turn), 5, 9] as [number, number, number, number, number, number] });
+    const draft = { parts: [{ id: 'a', first: 0, contours: 2, name: 'A' }, { id: 'b', first: 2, contours: 1, name: 'B' }], placed: [at(0, 1), at(1, 1, 0.3), at(2, 6, 1.1), at(2, 0.5)] };
+    expect(sizesIn(draft, 'a')).toEqual([1]);
+    expect(sizesIn(draft, 'b')).toEqual([6, 0.5]);
+    expect(sizesIn(draft, 'gone')).toEqual([]);
+    expect(sizesIn(null, 'a')).toEqual([]);
   });
 
   it('labels the source files', () => {

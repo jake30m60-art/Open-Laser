@@ -5,7 +5,7 @@
 //! the compiled execution polyline, with the recovered strict 0.2 mm limit.
 
 use crate::coordinator::{Coordinator, Held};
-use crate::document::{ExecutionView, PassView};
+use crate::document::{ExecutionView, PassView, PathKind};
 use crate::{Error, Result};
 use openlaser_compiler::pass::PassKind;
 use openlaser_compiler::program::Job;
@@ -13,12 +13,16 @@ use openlaser_controller::session::Configuration;
 use openlaser_controller::state::ProgramState;
 use openlaser_core::geometry::Point;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How close, in millimetres, the stopped head must lie to the execution
 /// path for a continuation to find its place: the strict limit recovered
 /// from the vendor host (see the module documentation).
 const RESTART_MATCH_MM: f64 = 0.2;
+/// Places on the path no farther apart along it, in millimetres, are one to
+/// restart from, the first of them: beside a corner the stopped position is
+/// as near to one step of the path as to the next.
+const RESTART_SAME_PLACE_MM: f64 = 0.01;
 /// Longest step, in millimetres, the operator may move a restart point
 /// along the path at once; a bound on the request, not a machine limit.
 const MAX_RECOVERY_DISTANCE_MM: f64 = 10_000.;
@@ -81,7 +85,7 @@ pub fn locate(job: &Job, item: u32, position: [f64; 2]) -> Result<Checkpoint> {
     // as while piercing, it goes on from the start, cutting it whole,
     // never from the end, which would skip it. Any other place the path
     // passes twice, as a crossing, stays ambiguous.
-    let distance = if first <= 1e-7 || last - first <= 1e-7 {
+    let distance = if first <= 1e-7 || last - first <= RESTART_SAME_PLACE_MM {
         first
     } else {
         return Err(Error::Refused(
@@ -221,6 +225,38 @@ fn length(pass: &openlaser_compiler::program::Compiled) -> f64 {
         .flat_map(|p| p.plan.points.windows(2))
         .map(|p| Point::from(p[0]).distance(Point::from(p[1])))
         .sum()
+}
+
+/// What lies between two fractions of the way along `parts`, end to end.
+fn stretch(parts: &[&[[f64; 2]]], [from, to]: [f64; 2]) -> Vec<Vec<[f64; 2]>> {
+    let span = |pair: &[[f64; 2]]| Point::from(pair[0]).distance(Point::from(pair[1]));
+    let total: f64 = parts.iter().flat_map(|p| p.windows(2)).map(span).sum();
+    let (from, to) = (from * total, to * total);
+    let mut offset = 0.;
+    let mut paths = Vec::new();
+    for part in parts {
+        let mut path: Vec<[f64; 2]> = Vec::new();
+        for pair in part.windows(2) {
+            let length = span(pair);
+            let (low, high) = (from.max(offset), to.min(offset + length));
+            if high > low {
+                let at = |distance: f64| {
+                    let p = Point::from(pair[0])
+                        .lerp(Point::from(pair[1]), (distance - offset) / length);
+                    [p.x, p.y]
+                };
+                if path.is_empty() {
+                    path.push(at(low));
+                }
+                path.push(at(high));
+            }
+            offset += length;
+        }
+        if path.len() > 1 {
+            paths.push(path);
+        }
+    }
+    paths
 }
 
 impl Recovery {
@@ -646,6 +682,42 @@ impl Recovery {
         (self.selected.is_some() && self.selected == self.last_pause)
             .then_some(self.pause_position)
             .flatten()
+    }
+
+    /// Whether `execution` is this job or its running remainder.
+    pub(crate) fn follows(&self, execution: &ExecutionView) -> bool {
+        self.current_id == execution.id
+    }
+
+    /// Every path cut so far, before and after each pause, in machine
+    /// millimetres.
+    pub(crate) fn cut_paths(&self) -> Vec<Vec<[f64; 2]>> {
+        let zero = self.original.sheet_offset;
+        let mut passes: BTreeMap<usize, Vec<&[[f64; 2]]>> = BTreeMap::new();
+        let mut paths = Vec::new();
+        for m in &self.execution.compiled.moves {
+            let Some(pass) = m.pass else { continue };
+            match m.kind {
+                PathKind::Travel => {}
+                // Burned while piercing, before the pass itself.
+                PathKind::Cleaning => {
+                    if self.executed[pass].first().is_some_and(|r| r[0] <= 1e-8) {
+                        paths.push(m.points.clone());
+                    }
+                }
+                _ => passes.entry(pass).or_default().push(&m.points),
+            }
+        }
+        for (pass, parts) in passes {
+            for range in &self.executed[pass] {
+                paths.extend(stretch(&parts, *range));
+            }
+        }
+        paths.retain(|p| p.len() > 1);
+        for p in paths.iter_mut().flatten() {
+            *p = [p[0] + zero[0], p[1] + zero[1]];
+        }
+        paths
     }
 
     /// A compact view; callers retain it until the recovery revision changes.

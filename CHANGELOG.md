@@ -4,6 +4,93 @@ Versions use Semantic Versioning, with prerelease identifiers for alpha builds.
 
 ## Unreleased
 
+- **Parametric sketcher**, optional: with SolidCraft's web build in a folder
+  `solidcraft` beside the configuration file or the program, Sketch draws with
+  its engine inside OpenLaser: sketches hang on the origin, dimensions have names and
+  formulas, patterns and offsets follow. The tool bar, its icons, the colours
+  and the language are OpenLaser's, and only the flat sketch is reachable.
+  Switching to Prepare hands the drawing to the job. Without the folder, and
+  on phones, the built-in sketcher stays; the sketch menu switches between
+  them. The web build is not part of OpenLaser. Sketches of the built-in
+  sketcher bring their dimensions along, and copies, patterns and offsets stay
+  on the layer of what they came from. It does not load while the machine
+  moves, as that would hold up the screen for a moment.
+- A paused and resumed job stays grey on the sheet as a whole, not only from
+  the last pause on.
+- Setup has one quiet line above **Go to Run**: the material to choose, the
+  recipe a layer still needs, what is wrong, or that all is set. A tap goes
+  there.
+- A sketch says when its part is larger or smaller in the open job.
+- **Undo** and **Redo** are two large keys at the start of the tool bar in both
+  sketchers, with their names in a wide window, instead of two faint icons
+  among many. Bringing back a removed sketch is in the sketch menu, no longer a
+  link that stays on the page.
+- In a narrow window, such as half a screen, the steps at the top no longer run
+  under the buttons beside them.
+- A cut stopped or paused right beside a corner finds the place to go on from.
+  Two steps of the path a hair's breadth apart counted as two places, and the
+  restart point had to be chosen by hand.
+- Enlarging a part no longer opens gaps where its lines meet (*is not
+  continuous*): files keep a few decimals, and the job scaled what was missing.
+- An imported part edited as a sketch keeps the leads, starts, micro-joints
+  and other settings picked on contours that did not change, also where the
+  edited drawing starts them elsewhere or runs them the other way.
+- Only the open sketch and what the server does not have yet is kept in the
+  browser, so its storage no longer fills up with sketches.
+- **Repair drawing** puts a traced or carelessly exported drawing right in one
+  go: outlines made of short jagged strokes become the lines and arcs they
+  were meant to be, gaps close, lines drawn twice and the tiny loops of
+  overshot corners go, and contours that cross themselves are taken apart. It
+  is in both sketchers, in a part's menu and on the geometry error in Setup,
+  and is offered after importing a drawing that needs it. Before and after
+  show under a magnifier; one Undo takes it back in a sketch, and a part is
+  overwritten or saved as a copy. It replaces **Simplify drawing** and
+  **Repair contours**.
+- Messages about the geometry of a drawing are in German where the rest is.
+- A drawing imported again after its part was overwritten is listed again.
+- **Nesting** lays parts straight and as close as the set spacing. Copies of
+  one part lie in rows computed at once, turned or shifted where that saves
+  sheet; mixed parts are searched along their true outlines. Leads and the
+  circles of residue cleaning keep their room only where they lie. Curvy
+  outlines and grouped letters nest too, and *Across grain* counts from the
+  drawing, so nesting twice no longer turns the parts back.
+- The **simulation** plays on the Machine page, in the very view a cut is
+  watched in, with a colour of its own on the head, its player and the edge of
+  the drawing. The player takes the place of Start, Pause and Stop, and the run
+  time and the costs that of the machine's functions; once the machine moves,
+  its controls are back. A tap on a cut jumps to it.
+- **One button for one thing.** Prepare no longer has Simulation, Copy job, the
+  dry run, the zoom buttons or the sheet's place on the bed, which are on the
+  Machine page or on the wheel; the layers of the picture there are in one
+  menu, Display. A recipe shows its values once, tool panels have one Close,
+  and the tools are arranged from the settings.
+- What a file cuts plainly lies on **one layer** when it is opened. Bend and
+  engraving layers, by their names, stay apart and are marked rather than cut
+  through; the file's own layers come back with Take apart.
+- Saving a recipe says when the open job cuts with it from now on.
+- The head is small at cutting height and grows as it lifts, in the simulation
+  and while the machine runs, where the cut now grows with the head as well.
+  Run times, and the costs with them, count the lifts and pauses between cuts.
+- **Inside and outside**: within a part only the outermost outline is an outer
+  contour, and all that lies in it is cut from the inside, however deep it
+  lies. An outline whose edges lie on several layers is one contour, so the
+  holes in it are holes. Letters in rings and slots in such parts had their
+  leads, and with them the kerf, on the good side.
+- Tapping a contour in Prepare shows **all about this contour** on the right:
+  its size, whether it is an inner or an outer one, to change with one tap, and
+  its own lead, kerf, micro-joints, cooling and start. It applies to the same
+  contour of all identical parts, also through nesting, or to this one alone.
+  A side chosen here goes before one set in the lead or kerf settings.
+- What lies inside is always cut before what is around it. An order picked by
+  hand is kept, with a warning where it cuts an outline too early.
+- Leads keep to the waste: where an arc has no room in a corner, a straight
+  lead leads in along the middle of the corner.
+- Cutting **only a selection** leaves the origin where it is, so a contour cut
+  again lands in its place on the sheet. It used to move to the origin.
+- Undo, moving a part and any other change made while the server still
+  calculates are no longer refused or lost, and the result of a nesting search
+  stays valid.
+- The desktop window of a simulated machine says so in its title.
 - New sketch tool **Bend relief** (Modify group): click a straight bend
   line from edge to edge and it is cut into torsion slots for folding
   sheet by hand. Each slot ends in angled hooks; the diagonal webs left

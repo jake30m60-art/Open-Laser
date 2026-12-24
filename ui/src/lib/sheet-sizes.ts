@@ -30,7 +30,7 @@ export const fits = ([width, height]: [number, number], bed: { width: number; he
 
 /** A sheet side the way stock is sold: whole millimetres, or inches to 0.01. */
 export const side = (mm: number): string =>
-  Number(toDisplay(mm, 'mm').toFixed(units.system === 'imperial' ? 2 : 0)).toLocaleString('en-US');
+  Number(toDisplay(mm, 'mm').toFixed(units.system === 'imperial' ? 2 : 0)).toString();
 
 /** A sheet's width by height, with the unit. */
 export const sheetLabel = (width: number, height: number): string => `${side(width)} × ${side(height)} ${unitLabel('mm')}`;

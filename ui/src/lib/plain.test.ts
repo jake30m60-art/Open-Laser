@@ -1,3 +1,4 @@
+import { setLocale } from '../i18n/index';
 import { describe, expect, it } from 'vitest';
 import type { AlarmView } from '../api';
 import { alarmName, blockedControls, groupAlarms, plain } from './plain';
@@ -30,6 +31,20 @@ describe('plain', () => {
     expect(plain('alarms are active: Head fault; Head needs homing').text).toBe('2 alarms: Head fault and 1 more.');
     const head = [alarm('Head fault', 'Home the head. If it comes back…'), alarm('Head needs homing', 'Home the head.', true)];
     expect(plain('alarms are active: Head fault; Head needs homing', head).text).toBe('Head needs homing. Tap for details.');
+  });
+});
+
+describe('nesting messages', () => {
+  it('read in German, with their numbers', () => {
+    setLocale('de');
+    try {
+      expect(plain('the part of 90 × 58 mm fits on none of the sheets left; add a larger sheet').text)
+        .toBe('Das Teil mit 90 × 58 mm passt auf kein freies Blech. Ein größeres Blech hinzufügen oder Abstand und Rand verkleinern.');
+      expect(plain('the search time was enough for 12 of 40 parts; search longer').text)
+        .toBe('Die Suchzeit hat nur für 12 von 40 Teilen gereicht. Suchzeit erhöhen.');
+      expect(plain('nested machining paths: a part or machining path reaches the sheet edge margin').text)
+        .toBe('Schnittwege nach dem Nesten: Ein Teil oder Anfahrweg liegt zu nah am Blechrand.');
+    } finally { setLocale('en'); }
   });
 });
 

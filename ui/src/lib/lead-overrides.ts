@@ -27,10 +27,11 @@ export function setLeadOverrides(leads: Leads, targets: Spot[], role: LeadRole, 
   leads.overrides = overrides.sort((a, b) => a.location.contour - b.location.contour || a.location.fraction - b.location.fraction);
 }
 
-/** Resolve many visible handles without scanning every edit for every contour. */
-export function leadLookup(leads: Leads | null): (target: Spot, role: LeadRole) => Lead | null {
+/** Resolve many visible handles without scanning every edit for every contour.
+ *  A contour with leads of its own, or of its layer, gives them as `base`. */
+export function leadLookup(leads: Leads | null): (target: Spot, role: LeadRole, base?: Leads | null) => Lead | null {
   const overrides = new Map((leads?.overrides ?? []).map(edited => [key(edited.location), edited]));
-  return (target, role) => leads?.[role] ? overrides.get(key(target))?.[role] ?? leads[role] : null;
+  return (target, role, base = leads) => base?.[role] ? overrides.get(key(target))?.[role] ?? base[role] : null;
 }
 
 /** Clipboard locations index the pasted contour list, preserving copy identity. */

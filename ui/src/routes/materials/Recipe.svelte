@@ -3,11 +3,11 @@
   import { t as tr } from '../../i18n/index';
 
   import { inputValue, quantity, sourceInput, unitLabel, units } from '../../lib/units.svelte';
-  // The selected recipe: its picture, identity and touch actions on top,
-  // with the setup note under them, then Cutting,
-  // Piercing and Process options. Tapping a number opens the keypad, a
-  // flag flips in place, a gas is its chips, and text opens the keyboard.
-  // Everything stays staged until Save.
+  // The selected recipe: its picture and identity on top with the setup note
+  // under them, then Cutting, Piercing and Process options, and the price of
+  // the raw material last. Tapping a number opens the keypad, a flag flips in
+  // place, a gas is its chips, and text opens the keyboard. Everything stays
+  // staged until Save.
   import Cutting from './Cutting.svelte';
   import { airRecipeUsesNitrogen } from '../../lib/recipe-source';
   import { PRICE_PER_KG, PRICE_PER_M2, density, materialPrice, pricePerM2 } from '../../lib/costing';
@@ -18,15 +18,12 @@
   import Engraving from './Engraving.svelte';
   import { PROCESS, engravingAttributes } from '../../lib/engraving';
   import Sheets from './Sheets.svelte';
-  import MaterialSummary from '../../components/MaterialSummary.svelte';
   import Menu, { type MenuItem } from '../../components/Menu.svelte';
-  import { summaryOf, type SummaryKey } from '../../lib/summary';
   import { api } from '../../api/client';
   import { server } from '../../stores/server.svelte';
   import { ui } from '../../stores/ui.svelte';
   import { osk } from '../../lib/osk.svelte';
   import { ago, explain, laserLabel, plural } from '../../lib/format';
-  import { gasLabel } from '../../lib/gas-names';
   import { pictureOf, materialKey } from '../../lib/materials';
   import { available, field, num, numeric, refused, toggled, type Editor, type Values } from '../../lib/recipe';
   import type { RecipeView } from '../../api';
@@ -47,7 +44,7 @@
   } = $props();
 
   const doc = $derived(server.doc!);
-  let page = $state<'cutting' | 'piercing' | 'options' | 'engraving'>('cutting');
+  let page = $state<'cutting' | 'piercing' | 'options'>('cutting');
   /** An engraving recipe, as staged. */
   const engraving = $derived(values[PROCESS] === 'engrave');
   let openedRecipe: string | null = null;
@@ -57,15 +54,13 @@
     if (openedRecipe !== recipe.id) {
       openedRecipe = recipe.id;
       if (scroller) scroller.scrollTop = 0;
-      page = engraving ? 'engraving' : 'cutting';
+      page = 'cutting';
     }
   });
-  $effect(() => { if (!engraving && page === 'engraving') page = 'cutting'; });
   /** Marks the recipe for engraving, with a fill to start from, or back for cutting. */
   function toggleProcess(): void {
     if (engraving) { onset(PROCESS, 'cut'); return; }
     for (const [key, value] of Object.entries(engravingAttributes(recipe.laser))) if (key === PROCESS || values[key] === undefined) onset(key, value);
-    page = 'engraving';
   }
   let sheet = $state<string | null>(null);
   /** The visible piercing stage, counted from the first that runs. */
@@ -75,8 +70,6 @@
   $effect(() => { if (!osk.open) editing = null; });
   const pending = $derived(Object.keys(edits).length + ((film?.id ?? null) === (recipe.film ?? null) ? 0 : 1));
   const a = $derived(available(doc.files.capabilities, recipe.laser));
-  /** The summary as the recipe stands with its staged edits. */
-  const summary = $derived.by(() => { const s = summaryOf(values, recipe.laser); return 'CutGasType' in edits ? s : { ...s, gas: gasLabel(recipe.gas) }; });
 
   /** Opens the control for a key: a flip, the keyboard, or the keypad with the field's limits. */
   function tap(key: string, override?: { value: string; commit: (value: string) => void }): void {
@@ -99,18 +92,6 @@
       });
     };
     ask(numeric(current) ? inputValue(Number(current), f.unit ?? '', system) : '');
-  }
-  /** A summary tile opens its value: the field on its page, or the setup. */
-  function editSummary(key: SummaryKey): void {
-    const fields: Partial<Record<SummaryKey, string>> = {
-      speed: 'CutSpeed', power: 'CutPeakCurrent', duty: recipe.laser === 'co2' ? 'CutDuty' : 'CutPower',
-      frequency: 'CutFreq', height: 'CutHeight',
-    };
-    if (key === 'pierce') { page = 'piercing'; return; }
-    if (key === 'nozzle' || key === 'focus' || key === 'lens') { note(); return; }
-    page = 'cutting';
-    const field = fields[key];
-    if (field) tap(field);
   }
   const ed = $derived<Editor>({ values, edits, editing, laser: recipe.laser, a, set: onset, setMany: (many) => { for (const [key, value] of Object.entries(many)) onset(key, value); }, tap });
 
@@ -154,7 +135,7 @@
     if (pending || saving) { ui.say(tr("Save or discard this recipe’s edits before deleting it."), true); return; }
     const confirmed = await ui.confirm({
       title: tr("Delete this recipe?"),
-      body: tr("{0} leaves the material library. Saved jobs keep their own copy, and library history can undo it.", recipe.name),
+      body: tr("{0} leaves the material library. Saved jobs keep their own copy, and library history can undo it.", materialLabel(recipe.name)),
       confirm: tr("Delete recipe"),
       danger: true,
     });
@@ -163,12 +144,23 @@
   /** What is seldom needed, off the page and in one menu. */
   const more = $derived<MenuItem[]>([
     { label: tr("Rename"), icon: 'ic-edit', run: rename },
-    ...(engraving ? [] : [{ label: tr("Change thickness"), run: thickness }]),
+    ...(engraving ? [] : [
+      { label: tr("Change thickness"), run: thickness },
+      { label: tr("Copy to thickness"), icon: 'ic-copy', run: oncopy },
+    ]),
     { label: tr("Imported values"), icon: 'ic-layers', run: () => (sheet = 'inspector') },
     { label: engraving ? tr("Make it a cutting recipe") : tr("Make it an engraving recipe"), icon: 'ic-tool-engrave', run: toggleProcess },
     { label: tr("Delete recipe"), icon: 'ic-trash', danger: true, line: true, run: remove },
   ]);
-  const use = () => run(() => api.setRecipe(recipe.id), () => (ui.tab = 'setup'));
+  const use = () => run(() => api.setRecipe(recipe.id), () => { ui.recipeUsed(recipe.key); ui.tab = 'setup'; });
+  /** The open job cuts with the recipe as it is saved: a saved edit reaches
+   *  it by itself, so there is nothing left to do. */
+  const inJob = $derived.by(() => {
+    const own = doc.draft?.recipe;
+    if (own?.id !== recipe.id || (own.film ?? null) !== (recipe.film ?? null)) return false;
+    const keys = new Set([...Object.keys(own.attributes), ...Object.keys(recipe.attributes)]);
+    return [...keys].every((key) => own.attributes[key] === recipe.attributes[key]);
+  });
 </script>
 
 <section class="panel main recipe-page">
@@ -177,7 +169,7 @@
     <div class="recipe-identity">
       {#if art}<img class="art" src={art} alt={recipe.photo ? tr('Sample cut') : ''}>{:else}<div class="art blank"><i class="ic ic-layers"></i></div>{/if}
       <div class="recipe-details">
-        <div class="recipe-eyebrow"><h3>{tr("Material library")}</h3><span class="tag {recipe.laser}">{laserLabel(recipe.laser)}</span>{#if engraving}<span class="tag">{tr("Engraving")}</span>{/if}</div>
+        <div class="recipe-eyebrow"><span class="tag {recipe.laser}">{laserLabel(recipe.laser)}</span>{#if engraving}<span class="tag">{tr("Engraving")}</span>{/if}</div>
         <h1>{materialLabel(recipe.name)}</h1>
         {#if !engraving}<div class="recipe-spec"><strong>{recipe.thickness_mm > 0 ? quantity(recipe.thickness_mm, 'mm') : tr("No thickness set")}</strong><span>{tr("sheet thickness")}</span></div>{/if}
         <div class="recipe-source"><span title={recipe.file_name ?? tr('Bank {0}', recipe.layer)}>{recipe.file_name ?? tr('Bank {0}', recipe.layer)}</span>{#if recipe.updated}<span>{tr("Edited {0}", ago(recipe.updated))}</span>{/if}</div>
@@ -188,48 +180,41 @@
         class="btn btn-ghost icon-only star" class:on={recipe.favourite} onclick={star}
         aria-label={recipe.favourite ? tr('Remove from my recipes') : tr('Add to my recipes')} aria-pressed={recipe.favourite}
       ><i class="ic {recipe.favourite ? 'ic-star-fill' : 'ic-star'}"></i></button>
-      <button class="btn btn-primary" onclick={use} disabled={!doc.draft}>{doc.draft ? tr("Use in current job") : tr("Open a part to use it")}</button>
+      {#if inJob}<button class="btn btn-ghost" title={tr("Saved changes reach the open job by themselves.")} onclick={() => (ui.tab = 'setup')}><i class="ic ic-check"></i>{tr("Used in the open job")}</button>
+      {:else}<button class="btn btn-primary" onclick={use} disabled={!doc.draft}>{doc.draft ? tr("Use in current job") : tr("Open a part to use it")}</button>{/if}
       <Menu label={tr("More")} items={more} />
     </div>
-    {#if !engraving}<div class="recipe-actions" role="group" aria-label={tr("Recipe actions")}>
-      <button class="btn btn-ghost" onclick={calibrate}><i class="ic ic-target"></i>{tr("Calibrate cutting")}</button>
-      <button class="btn btn-ghost" onclick={oncopy}><i class="ic ic-copy"></i>{tr("Copy to thickness")}</button>
-    </div>{/if}
   </div>
   <div class="setup-strip">
     <span><b>{tr("Setup")}</b><span class="text">{noteLine || tr('No setup note yet')}</span></span>
     <button class="btn btn-ghost" onclick={note}>{tr("Edit setup")}</button>
   </div>
-  <div class="setup-strip">
-    <span><b>{tr("Raw material")}</b><span class="text">{priceLine || tr('No price yet')}</span></span>
-    <span class="price-buttons"><button class="btn btn-ghost" data-numpad onclick={pricePerKg}>{tr("Price per kg")}</button><button class="btn btn-ghost" data-numpad onclick={pricePerSquareMetre}>{tr("Price per m²")}</button></span>
-  </div>
   {#if airRecipeUsesNitrogen(recipe, values)}
     <p class="gas-source-warning" role="alert">{tr("Air recipe on the N₂ valve, as on the machine's own fiber layers: it cuts with whatever is connected to the N₂ inlet. Check the supply before cutting.")}</p>
   {/if}
-  {#if !engraving}<div class="recipe-summary"><MaterialSummary source={summary} ontap={editSummary} /></div>{/if}
   {#if !engraving}<div class="recipe-tabs">
     <div class="seg">
       <button class:on={page === 'cutting'} onclick={() => (page = 'cutting')}>{tr("Cutting")}</button>
       <button class:on={page === 'piercing'} onclick={() => (page = 'piercing')}>{tr("Piercing")}</button>
       <button class:on={page === 'options'} onclick={() => (page = 'options')}>{tr("Process options")}</button>
-      {#if engraving}<button class:on={page === 'engraving'} onclick={() => (page = 'engraving')}>{tr("Engraving")}</button>{/if}
     </div>
-    <span class="muted">{tr("Tap a value to edit it")}</span>
+    <button class="btn btn-ghost" onclick={calibrate}><i class="ic ic-target"></i>{tr("Calibrate cutting")}</button>
   </div>
   {/if}
   <div class="recipe-body">
     {#if engraving}
       <Engraving {ed} />
     {:else if page === 'cutting'}
-      <Cutting {ed} onpiercing={() => (page = 'piercing')} />
+      <Cutting {ed} />
     {:else if page === 'piercing'}
       <Piercing {ed} {visible} onvisible={(i) => (visible = i)} onmode={() => (sheet = 'mode')} onrefine={() => (sheet = 'refine')} />
-    {:else if page === 'engraving'}
-      <Engraving {ed} />
     {:else}
       <Options {ed} {film} onopen={(id) => (sheet = id)} />
     {/if}
+  </div>
+  <div class="setup-strip last">
+    <span><b>{tr("Raw material")}</b><span class="text">{priceLine || tr('No price yet')}</span></span>
+    <span class="price-buttons"><button class="btn btn-ghost" data-numpad onclick={pricePerKg}>{tr("Price per kg")}</button><button class="btn btn-ghost" data-numpad onclick={pricePerSquareMetre}>{tr("Price per m²")}</button></span>
   </div>
   </div>
   {#if pending || saving}<div class="panel-foot">

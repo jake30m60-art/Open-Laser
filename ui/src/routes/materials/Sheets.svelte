@@ -177,7 +177,7 @@
       {#if m === 'smooth'}<div class="notice warn">{t("Batch pre-piercing is unavailable with smooth piercing.")}</div>{/if}
       {#if m === 'none'}<div class="notice info">{tl("Needs staged piercing; the switch is kept as data until then.")}</div>{/if}
       <Field {ed} key="PreDrill" row note="Pierce a batch of contours before cutting them." />
-      <p><strong>{caps?.pre_pierce_batch ?? t('Not set')}</strong>{caps?.pre_pierce_batch != null ? ' contours per batch' : ''} <span class="muted">{tl("· from the machine's operating settings (PreDrillMaxNum)")}</span></p>
+      <p><strong>{caps?.pre_pierce_batch != null ? t('{0} contours per batch', caps.pre_pierce_batch) : t('Not set')}</strong> <span class="muted">{tl("· from the machine's operating settings (PreDrillMaxNum)")}</span></p>
       <Field {ed} key="AfterPreDrillMustDrillBeforeCut" row />
       <Field {ed} key="PreDrillIsNotUp" row note="Lifts at the batch boundary and after the final point." />
     {:else if which === 'film'}

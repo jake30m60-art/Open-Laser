@@ -5,6 +5,7 @@
 //! part's exact extent is computed at once and repeated across sheets. At
 //! zero spacing the copies touch, so straight edges can be cut once.
 
+use crate::polygon::{CHECK_REACH, EDGE_TOLERANCE};
 use crate::{Error, Item, Placement, Request, Sheet, SheetSolution, Solution};
 use openlaser_core::geometry::{Bounds, Point, Transform};
 use openlaser_core::nesting::NestRotation;
@@ -20,8 +21,7 @@ pub(crate) const TILE_FROM_IRREGULAR: usize = 150;
 const SQUARE: f64 = 0.85;
 /// Share of its extent a rectangle fills, allowing for rounding.
 const RECTANGULAR: f64 = 0.9999;
-/// Keeps a copy at the margin from failing the containment check by a
-/// rounding error.
+/// Keeps copies from failing a distance check by a rounding error.
 const EDGE: f64 = 1e-6;
 
 /// One copy's place in a grid: its extent's lower corner and quarter turns.
@@ -57,6 +57,21 @@ fn turn(turns: u8) -> Transform {
 fn extent(item: &Item, turns: u8) -> Option<Bounds> {
     let rotate = turn(turns);
     item.contours.iter().filter_map(|c| rotate.contour(c).bounds()).reduce(Bounds::union)
+}
+
+/// The same with its leads, which another copy keeps clear of too.
+fn reach(item: &Item, turns: u8) -> Option<Bounds> {
+    let rotate = turn(turns);
+    let leads = item.leads.iter().filter_map(|c| rotate.contour(c).bounds());
+    extent(item, turns).into_iter().chain(leads).reduce(Bounds::union)
+}
+
+/// How far leads reach beyond the part's extent on any side.
+fn overhang(item: &Item) -> f64 {
+    let (Some(own), Some(all)) = (extent(item, 0), reach(item, 0)) else { return 0. };
+    [own.min.x - all.min.x, own.min.y - all.min.y, all.max.x - own.max.x, all.max.y - own.max.y]
+        .into_iter()
+        .fold(0., f64::max)
 }
 
 /// The outer area of a part: its largest closed contour.
@@ -116,19 +131,27 @@ impl Grid {
             return None;
         }
         let bounds = sheet.stock.bounds()?;
-        let inset = sheet.margin + request.machining_clearance + crate::polygon::CHECK_REACH + EDGE;
+        // At zero spacing the copies touch: a common cut runs between them,
+        // leads lie over it and only keep the sheet's margin.
+        let touching = request.settings.spacing <= 0.;
+        // Parts that fit to the tenth keep their last row or column.
+        let margin = (sheet.margin - EDGE_TOLERANCE).max(0.) + CHECK_REACH + EDGE;
+        let leads = if touching { overhang(item) } else { 0. };
+        let inset = margin + request.machining_clearance + leads;
         let min = Point::new(bounds.min.x + inset, bounds.min.y + inset);
         let size =
             [bounds.max.x - bounds.min.x - 2. * inset, bounds.max.y - bounds.min.y - 2. * inset];
-        // At zero spacing the copies touch: a common cut runs between them.
-        let gap = if request.settings.spacing > 0. {
-            request.settings.spacing + 2. * request.machining_clearance + EDGE
-        } else {
+        let gap = if touching {
             0.
+        } else {
+            request.settings.spacing + 2. * request.machining_clearance + EDGE
         };
         let shapes: Vec<_> = turns(request.settings.rotation)
             .iter()
-            .filter_map(|&t| Some((t, extent(item, t)?)))
+            .filter_map(|&t| {
+                let shape = if touching { extent(item, t) } else { reach(item, t) };
+                Some((t, shape?))
+            })
             .collect();
         let grid = Self { min, size, shapes, gap };
         (grid.capacity() > 0).then_some(grid)
@@ -220,14 +243,13 @@ impl Grid {
     }
 
     /// The first `count` copies of item `id`, from the sheet's start.
-    pub(crate) fn place(&self, item: &Item, id: usize, count: usize) -> Vec<Placement> {
+    pub(crate) fn place(&self, id: usize, count: usize) -> Vec<Placement> {
         self.cells()
             .into_iter()
             .take(count)
             .filter_map(|cell| {
-                let rotate = turn(cell.turns);
-                let b = extent(item, cell.turns)?;
-                let mut transform = rotate;
+                let (_, b) = self.shapes.iter().find(|(t, _)| *t == cell.turns)?;
+                let mut transform = turn(cell.turns);
                 transform.0[4] = cell.x - b.min.x;
                 transform.0[5] = cell.y - b.min.y;
                 Some(Placement { item: id, transform })
@@ -245,7 +267,10 @@ pub(crate) fn sheet(
 ) -> Result<SheetSolution, Error> {
     let moved: Vec<_> = placements
         .iter()
-        .flat_map(|p| request.items[p.item].contours.iter().map(|c| p.transform.contour(c)))
+        .flat_map(|p| {
+            let item = &request.items[p.item];
+            item.contours.iter().chain(&item.leads).map(|c| p.transform.contour(c))
+        })
         .collect();
     crate::check_region(&sheet.stock, &sheet.cutouts, &moved, sheet.margin)?;
     let parts: f64 = placements.iter().map(|p| area(&request.items[p.item])).sum();

@@ -92,6 +92,11 @@
   function editComputerAddress(): void {
     osk.text(t("This computer's address"), link.computer, (v) => route('host', v, link.computer));
   }
+  /** Seldom done, so it starts here and not on the bars themselves. */
+  function arrangeTools(): void {
+    ui.tab = 'setup';
+    ui.arranging = true;
+  }
   function openPage(id: typeof ui.machinePage): void {
     ui.settingsQuery = '';
     ui.machinePage = id;
@@ -211,6 +216,10 @@
         <div class="lbl">{compact ? t("Full interface") : t("Phone interface")}<small>{t("The layout also follows the window size")}</small></div>
         <a class="btn btn-ghost" href={compact ? '/app' : '/mobile'} onclick={() => rememberLayout(compact ? 'full' : 'mobile')}>{t("Open")}</a>
       </div>
+      {#if !compact}<div class="setting">
+        <div class="lbl">{t("Tool bars in Setup")}<small>{t("Drag the tools into your own order")}</small></div>
+        <button class="btn btn-ghost" onclick={arrangeTools}>{t("Arrange")}</button>
+      </div>{/if}
       <div class="setting"><div class="lbl">{t("Version")}</div><div class="val">{APP_VERSION}</div></div>
     </div>
   {:else if name === 'controller'}
@@ -229,7 +238,7 @@
   {:else if name === 'laser'}
     <div class="setting-group"><h3>{t("Laser and head")}</h3>
       <div class="setting">
-        <div class="lbl">{t("Operating mode")}<small>{t("Switch it in Machine tests")}</small></div>
+        <div class="lbl">{t("Operating mode")}<small>{compact ? t("Switch it in Machine tests") : t("Switch it at the top of the screen")}</small></div>
         <div class="val">{laserLabel(doc.mode)}</div>
       </div>
       <div class="setting">
@@ -243,7 +252,7 @@
     </div>
   {:else if name === 'tests'}
     <div class="setting-group"><h3>{t("Machine tests")}</h3>
-      <div class="setting"><div class="lbl">{t("Laser, gas and outputs")}<small>{t("Pulse the laser, test a gas valve, hold an output, switch Fiber / CO₂")}</small></div><button class="btn btn-ghost" onclick={() => (testing = true)}>{t("Open")}</button></div>
+      <div class="setting"><div class="lbl">{t("Laser, gas and outputs")}<small>{compact ? t("Pulse the laser, test a gas valve, hold an output, switch Fiber / CO₂") : t("Pulse the laser, test a gas valve, hold an output")}</small></div><button class="btn btn-ghost" onclick={() => (testing = true)}>{t("Open")}</button></div>
     </div>
   {:else if name === 'axes'}
     <div class="setting-group"><h3>{t("Axes and travel")}</h3>
@@ -269,13 +278,6 @@
       {:else}
         <div class="setting"><div class="lbl">{t("No input rules")}<small>{doc.bindings_error ?? t('Load the machine backup and connect')}</small></div></div>
       {/each}
-    </div>
-  {:else if name === 'materials'}
-    <div class="setting-group"><h3>{t("Material library")}</h3>
-      <div class="setting">
-        <div class="lbl">{t("Recipes")}<small>{t("{0} saved", doc.library.recipes.length)}</small></div>
-        <button class="btn btn-ghost" onclick={() => (ui.tab = 'materials')}>{t("Open library")}</button>
-      </div>
     </div>
   {:else if name === 'backup'}
     <div class="setting-group"><h3>{t("Backup")}</h3>
@@ -341,7 +343,7 @@
 <section class="panel main settings-page" class:section-only={sectionOnly}>
   {#if !sectionOnly}
     <nav class="settings-sidebar" aria-label={t("Settings sections")}>
-      <div class="settings-title"><h1>{t("Settings")}</h1><span>v{APP_VERSION}</span></div>
+      <div class="settings-title"><h1>{t("Settings")}</h1></div>
       <label class="search settings-search"><i class="ic ic-search"></i><input
         type="search"
         aria-label={t("Search settings")}
@@ -377,7 +379,7 @@
   </div>
 </section>
 
-{#if testing}<MachineTools onclose={() => (testing = false)} />{/if}
+{#if testing}<MachineTools laser={compact} onclose={() => (testing = false)} />{/if}
 {#if ui.checklistEditor}<PreflightEditor scope={ui.checklistEditor} onclose={() => (ui.checklistEditor = null)} />{/if}
 
 <style>
@@ -388,7 +390,6 @@
   .settings-sidebar { display: flex; flex-direction: column; gap: 4px; padding: 16px 12px; border-right: 1px solid var(--line); overflow-y: auto; }
   .settings-save { flex: none; position: sticky; bottom: 0; margin-top: auto; }
   .settings-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; padding: 0 8px 8px; }
-  .settings-title span { font-size: var(--t-sm); color: var(--ink-3); }
   .settings-search :global(input) { min-width: 0; width: 100%; }
   .settings-sidebar { min-width: 0; overflow-x: hidden; }
   .settings-link { hyphens: auto; overflow-wrap: normal; height: auto; padding-top: 10px; padding-bottom: 10px; }

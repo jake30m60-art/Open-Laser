@@ -1,7 +1,7 @@
 // The library parts a job cuts. A job's drawing is its parts' drawings
 // joined in order; the server lays them out side by side and keeps each
 // part's contours in one range of that drawing (DraftView.parts).
-import type { PartView } from '../api';
+import type { DraftView, PartView } from '../api';
 
 /** What a job refers to its parts by. */
 type Parts = { parts: ReadonlyArray<string | { id: string }> } | null | undefined;
@@ -22,6 +22,15 @@ export function onlyPart(job: Parts, library: readonly PartView[]): PartView | u
 /** Whether every part a saved job cuts is still in the library. */
 export function hasAllParts(job: Parts, library: readonly PartView[]): boolean {
   return ids(job).every((id) => library.some((part) => part.id === id));
+}
+
+/** The sizes the open job has part `id` in, against how it is drawn: 2 is
+ *  twice as large. None when the job does not cut it. */
+export function sizesIn(draft: Pick<DraftView, 'parts' | 'placed'> | null | undefined, id: string | undefined): number[] {
+  const part = draft?.parts.find((p) => p.id === id);
+  if (!draft || !part) return [];
+  const its = draft.placed.filter((p) => p.source >= part.first && p.source < part.first + part.contours);
+  return [...new Set(its.map(({ transform: [a, b] }) => +Math.hypot(a, b).toFixed(5)))];
 }
 
 /** The files a job's parts came from, for a header: one file, or the first and a count. */

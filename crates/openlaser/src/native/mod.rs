@@ -36,8 +36,10 @@ pub fn run(arguments: &crate::Arguments, runtime: &tokio::runtime::Runtime) -> R
     let mut events = EventLoopBuilder::<Update>::with_user_event().build();
     #[cfg(target_os = "macos")]
     let _menu = menu::install(events.create_proxy())?;
+    // Two windows open side by side must not be taken for each other.
+    let title = if arguments.simulate { "OpenLaser – Simulator" } else { "OpenLaser" };
     let window = WindowBuilder::new()
-        .with_title("OpenLaser")
+        .with_title(title)
         .with_inner_size(LogicalSize::new(1400.0, 960.0))
         .with_min_inner_size(LogicalSize::new(960.0, 640.0))
         .with_visible(false)

@@ -5,7 +5,8 @@
 use crate::geometry::{Bounds, Contour, Placed};
 use serde::{Deserialize, Serialize};
 
-/// Allowed rotations relative to each part's current orientation.
+/// Allowed rotations relative to each part's current orientation, or to the
+/// drawing where parts lie across the grain.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -15,7 +16,8 @@ pub enum NestRotation {
     Any,
     /// Zero or 180 degrees, keeping the current grain axis.
     HalfTurn,
-    /// 90 or 270 degrees, turning the current grain axis across the sheet.
+    /// 90 or 270 degrees from the drawing, laying its grain across the sheet
+    /// however the part lies now.
     Across,
     /// No rotation.
     Fixed,

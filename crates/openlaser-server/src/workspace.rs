@@ -214,6 +214,27 @@ impl Coordinator {
         }
     }
 
+    /// Clears the sheet: nothing is open afterwards. What was not saved of the
+    /// job goes with it; saved jobs and parts stay as they are.
+    pub fn close_draft(&mut self) -> Result<()> {
+        use openlaser_controller::state::ProgramState;
+        let live = self.machine.state().program.as_ref().is_some_and(|p| {
+            matches!(p.state, ProgramState::Running | ProgramState::Finishing | ProgramState::Held)
+        });
+        if live || self.held.is_some() {
+            return Err(Error::Refused(
+                "a job is running or paused; let it finish or stop it first".into(),
+            ));
+        }
+        let Some(draft) = self.draft.take() else { return Ok(()) };
+        self.queued_draft = None;
+        self.draft_store.remove(&key(&draft));
+        self.draft_store.clear_active();
+        self.opened_another_draft();
+        self.draft_changed();
+        Ok(())
+    }
+
     /// Queues only changed authoring state. Encoding and durable writes happen
     /// on the ordered writer, after the coordinator transaction has ended.
     pub(crate) fn queue_draft(&mut self) {

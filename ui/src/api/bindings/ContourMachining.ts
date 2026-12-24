@@ -19,4 +19,11 @@ own: Array<MachiningPart>,
 /**
  * Its settings for those parts; the others are ignored.
  */
-machining: Machining, };
+machining: Machining,
+/**
+ * Cuts these as inner contours, their waste inside, or as outer ones,
+ * their waste outside, whatever side the leads and the kerf are set to.
+ * None goes by what lies around them. Left out of the file unless
+ * chosen.
+ */
+inner?: boolean, };

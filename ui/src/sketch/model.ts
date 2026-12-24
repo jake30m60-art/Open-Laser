@@ -3,6 +3,8 @@
 // over both. Coordinates are millimetres with Y up. A point two curves
 // share is their coincidence; nothing else records it.
 
+import type { CadDocument } from './cad';
+
 export type Id = number;
 
 export interface Point {
@@ -107,6 +109,9 @@ export interface Sketch {
   constraints: Constraint[];
   /** Texts, each kept editable; absent in sketches without text. */
   texts?: SketchText[];
+  /** The parametric sketcher's document this drawing comes from. A copy to
+   *  be changed goes without: it would no longer be what is drawn. */
+  cad?: CadDocument;
   /** The next unused id, shared by points, entities and constraints. */
   next: Id;
 }

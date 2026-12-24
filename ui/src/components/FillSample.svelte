@@ -25,7 +25,7 @@
 </script>
 
 <figure class="sample">
-  <svg viewBox="0 0 {size} {size}" role="img" aria-label="A {size} mm square of the fill">
+  <svg viewBox="0 0 {size} {size}" role="img" aria-label={t('A {0} mm square of the fill', size)}>
     <defs><clipPath {id}><rect width={size} height={size} /></clipPath></defs>
     <rect class="sheet" width={size} height={size} />
     <g clip-path="url(#{id})">

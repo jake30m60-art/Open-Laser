@@ -44,10 +44,10 @@ export interface Picking {
 }
 
 /** The drawing bar's default order: view tools, then editing tools, then history. */
-const DRAW_BAR = ['fit', 'zoom-in', 'zoom-out', 'snap', 'grid', 'origin', 'layer', 'mirror-x', 'mirror-y', 'turn', 'scale', 'center', 'reset', 'group', 'ungroup', 'copy', 'paste', 'delete', 'whole-part', 'deselect', 'undo', 'redo'];
+const DRAW_BAR = ['fit', 'snap', 'grid', 'origin', 'layer', 'mirror-x', 'mirror-y', 'turn', 'center', 'reset', 'group', 'ungroup', 'copy', 'paste', 'delete', 'deselect', 'undo', 'redo'];
 
-/** The machining bar's default order: every machining tool, then nesting and copying. */
-const MACHINING_BAR = ['sheet', 'measure', ...FEATURE_IDS.flatMap((id) => (id === 'leads' ? ['leads', 'leadout'] : [id])), 'engrave', 'nest', 'bend', 'simulation', 'copy'];
+/** The machining bar's default order: the sheet, every machining tool, then nesting and bend lines. */
+const MACHINING_BAR = ['sheet', ...FEATURE_IDS.flatMap((id) => (id === 'leads' ? ['leads', 'leadout'] : [id])), 'engrave', 'nest', 'bend'];
 
 /** A saved order keeps only known tools and gains tools added since it was saved. */
 function withAll(order: string[], all: string[]): string[] {
@@ -77,7 +77,7 @@ function returningTab(): Tab {
     sessionStorage.removeItem('ol-tab-return');
     if (tab === 'parts' || tab === 'setup' || tab === 'run' || tab === 'materials' || tab === 'machine' || tab === 'sketch') return tab;
   } catch { /* Opening a layout does not require browser storage. */ }
-  return 'parts';
+  return 'setup';
 }
 
 function returningSettingsPage(): number {
@@ -103,7 +103,12 @@ class Ui {
   calibrationOpen = $state(false);
   /** The recipe the calibration assistant starts from, before a run. */
   calibrationRecipe = $state<string | null>(null);
-  setupPanel = $state<FeatureId | 'leadout' | 'copy' | 'clipboard' | 'nest' | 'bend' | 'engrave' | 'simulation' | 'sheet' | 'measure' | null>(null);
+  /** A change to the contours chosen on the drawing also goes to the same
+   *  ones on every identical part of the sheet. */
+  same = $state(true);
+  /** Each tap on the drawing takes one more contour. */
+  pickMore = $state(false);
+  setupPanel = $state<FeatureId | 'leadout' | 'clipboard' | 'nest' | 'bend' | 'engrave' | 'sheet' | null>(null);
   /** The layer the machining panels edit; none edits the job's own. */
   machiningLayer = $state<string | null>(null);
   /** The layer whose settings sheet is open. */
@@ -129,10 +134,16 @@ class Ui {
   hiddenDrawingLayers = $state<string[]>([]);
   /** The machining bar's tools in the operator's order, every one shown. */
   bar = $state<string[]>(withAll(remembered('ol-bar', MACHINING_BAR), MACHINING_BAR));
-  editBar = $state(false);
+  /** The tools of both bars are being dragged into another order. */
+  arranging = $state(false);
   /** The drawing bar's tools in the operator's order; see Canvas.svelte. */
   drawBar = $state<string[]>(withAll(remembered('ol-draw-bar', DRAW_BAR), DRAW_BAR));
-  editDrawBar = $state(false);
+  /** The recipes chosen for a job, by key, the last one first. */
+  usedRecipes = $state<string[]>(remembered('ol-used-recipes', []));
+  recipeUsed(key: string): void {
+    this.usedRecipes = [key, ...this.usedRecipes.filter((k) => k !== key)].slice(0, 20);
+    remember('ol-used-recipes', this.usedRecipes);
+  }
   jogFast = $state(false);
   /** A Start pressed on the pendant, waiting for the Run page to answer it. */
   pendantStart = $state(false);
@@ -147,7 +158,10 @@ class Ui {
   /** The settings search; while set, Settings lists every matching setting. */
   settingsQuery = $state('');
   theme = $state<'light' | 'dark'>(remembered('ol-theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
-  toast = $state<{ text: string; error: boolean; stay?: boolean; at: number } | null>(null);
+  toast = $state<{ text: string; error: boolean; stay?: boolean; at: number; offer?: { label: string; run: () => void; meant?: () => boolean } } | null>(null);
+  /** The repair window: over the open sketch, on the way from Setup and back,
+   *  or for a part of the lists. */
+  repair = $state<'sketch' | 'setup' | { part: string } | null>(null);
   /** The confirmation on screen, if one is asked. */
   confirmation = $state<Confirmation | null>(null);
   modal = $state<'pending' | 'merge' | 'alarms' | 'material' | 'recipe' | 'outputs' | null>(null);
@@ -212,6 +226,13 @@ class Ui {
     logUi(error ? 'error' : 'message', t(text));
     if (this.toastTimer) clearTimeout(this.toastTimer);
     this.toastTimer = error || stay ? null : setTimeout(() => { this.toast = null; }, 2600);
+  }
+
+  /** Shows a note with something to do about it; it stays until answered, or
+   *  until `meant` says that what it is about is no longer in front. */
+  offer(text: string, label: string, run: () => void, meant?: () => boolean): void {
+    this.say(text, false, true);
+    this.toast = { ...this.toast!, offer: { label, meant, run: () => { this.dismissToast(); run(); } } };
   }
 
   dismissToast(): void {

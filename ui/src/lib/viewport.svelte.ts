@@ -100,6 +100,19 @@ export class Viewport {
     this.changed();
   }
 
+  /** Notes what it shows now; the function returned comes back to it. */
+  note(): () => void {
+    const cx = this.x + this.w / 2, cy = this.y + this.h / 2, w = this.w;
+    return () => {
+      this.request = null;
+      this.w = w;
+      this.h = w / this.aspect;
+      this.x = cx - this.w / 2;
+      this.y = cy - this.h / 2;
+      this.changed();
+    };
+  }
+
   /** The element measures `width` by `height` pixels. */
   resize(width: number, height: number): void {
     if (!(width > 0 && height > 0)) return;

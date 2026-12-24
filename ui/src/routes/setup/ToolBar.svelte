@@ -23,9 +23,9 @@
 </script>
 
 <script lang="ts">
-  // One row of tools, shared by Setup's machining bar and the drawing bar:
-  // Order lets the operator drag the tools into their own order, the same
-  // way on both. `icons` tiles show an icon over the label; `names` tiles
+  // One row of tools, shared by Setup's machining bar and the drawing bar.
+  // While `editing`, started in the settings, the operator drags the tools of
+  // both into an order of their own. `icons` tiles show an icon over the label; `names` tiles
   // show the label over the tool's state. A `corner` bar shows every tool:
   // those that do not fit along the top continue down a column, placed by
   // the parent grid's `top` and `side` areas.
@@ -106,16 +106,15 @@
 
 <div class="tool-bar {variant} {className}" class:corner role="toolbar" aria-label={t(label)}>
   <div class="tool-row" class:editing>
-    <!-- The tools scroll; Order stays in reach at the end. -->
+    <!-- The tools scroll; Done stays in reach at the end. -->
     <div class="tiles" bind:this={row}>
       {#each top as id (id)}
         <div class="slot" animate:flip={{ duration: 180 }}>{@render tile(id)}</div>
       {/each}
     </div>
-    {#if editing || !selected}
-      <button class="tile arrange" class:on={editing}
-        title={editing ? t('Finish arranging') : t('Drag the tools into your order')} aria-label={editing ? t('Finish arranging') : t('Drag the tools into your order')} onclick={() => (editing = !editing)}>
-        <i class="ic {editing ? 'ic-check' : 'ic-grip'}"></i>{#if editing}<small>{t("Done")}</small>{/if}
+    {#if editing}
+      <button class="tile arrange on" title={t('Finish arranging')} aria-label={t('Finish arranging')} onclick={() => (editing = false)}>
+        <i class="ic ic-check"></i><small>{t("Done")}</small>
       </button>
     {/if}
   </div>

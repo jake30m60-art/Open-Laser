@@ -19,9 +19,14 @@ matching_contour: number | null,
  */
 closed: boolean,
 /**
- * The nesting depth: zero for an outer contour.
+ * How many closed contours enclose it.
  */
 depth: number,
+/**
+ * Whether it is cut out of a part, its waste inside it, rather than
+ * being the outline of one.
+ */
+inner: boolean,
 /**
  * The drawing layer it came from.
  */

@@ -595,7 +595,7 @@ class BendRelief extends Action {
   }
 }
 
-const fmt = (v: number): string => (Math.round(v * 100) / 100).toLocaleString();
+const fmt = (v: number): string => String(Math.round(v * 100) / 100);
 
 /** Whether two lines run the same way, within half a degree. */
 function parallel(s: Sketch, a: Entity & { kind: 'line' }, b: Entity & { kind: 'line' }): boolean {

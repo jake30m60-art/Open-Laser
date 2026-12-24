@@ -7,9 +7,12 @@
   // While a feature asks for places on the drawing: what to tap, and the
   // way out. The canvas takes the taps.
   import { ui, type Picking } from '../../stores/ui.svelte';
+  import SameSwitch from './SameSwitch.svelte';
 
-  let { picking, picked, total, busy, onfinish }: {
+  let { picking, picked, total, busy, copied = false, onfinish }: {
     picking: Picking;
+    /** Whether the sheet holds identical parts, so a place can go to each. */
+    copied?: boolean;
     /** Groups tapped so far while picking a cutting order, of `total`. */
     picked: number;
     total: number;
@@ -43,11 +46,12 @@
 
 <div class="pick-bar">
   <span>{t(hint)}</span>
-  {#if picking.error && picking.error !== draftError}<span role="alert">{picking.error}</span>{/if}
+  {#if copied && ['joints', 'cooling', 'start'].includes(picking.feature)}<SameSwitch />{/if}
+  {#if picking.error && picking.error !== draftError}<span role="alert">{explain(picking.error)}</span>{/if}
   {#if picking.feature === 'bridges' && picking.first}
     <button class="btn btn-ghost" onclick={cancelBridgeEnd}>{t("Cancel end")}</button>
   {/if}
   {#if picking.feature === 'bridges' && picking.features.bridges?.connections.length}<button class="btn btn-ghost" disabled={busy} onclick={undoBridge}>{t("Undo last bridge")}</button>{/if}
-  <button class="btn btn-ghost" onclick={cancel}>{t("Cancel")}</button>
+  <button class="btn btn-ghost" onclick={cancel}>{picking.feature === 'bridges' ? t("End bridge mode") : t("Cancel")}</button>
   {#if picking.feature !== 'bridges'}<button class="btn btn-primary" disabled={busy || picking.previewPending || !!picking.first || !!picking.error && picking.error !== draftError} onclick={onfinish}>{t("Apply")}</button>{/if}
 </div>

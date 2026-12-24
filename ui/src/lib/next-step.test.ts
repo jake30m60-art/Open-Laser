@@ -4,7 +4,7 @@ import { nextStep } from './next-step';
 
 type State = { program?: string; recovery?: string; resumable?: boolean; connected?: boolean; age?: number; homed?: boolean; head?: boolean;
   headHomed?: boolean; calibrated?: boolean; quality?: string | null; stale?: string | null; draft?: boolean; captured?: boolean;
-  mode?: 'head' | 'fixed' };
+  mode?: 'head' | 'fixed'; zero?: [number, number] };
 
 // Only the fields nextStep reads; the rest of the document is irrelevant here.
 function doc(s: State = {}): Document {
@@ -16,11 +16,13 @@ function doc(s: State = {}): Document {
       session: { homed: s.homed ?? true },
       program: s.program ? { state: s.program } : null,
     },
-    bindings: { head_enabled: s.head ?? true },
+    files: {},
+    bindings: { head_enabled: s.head ?? true, extent: [[0, 100], [0, 100]] },
     can_resume: s.resumable ?? false,
     recovery: s.recovery ? { state: s.recovery } : null,
     calibration: { current: s.calibrated ?? true, quality: s.quality ?? null, stale: s.stale ?? null },
-    draft: s.draft === false ? null : { placement: { mode: s.mode ?? 'head', captured: s.captured ?? true, correction_pending: false, saved: false } },
+    draft: s.draft === false ? null : { zero: s.zero ?? [10, 10], preview: { bounds: { min: { x: 0, y: 0 }, max: { x: 50, y: 50 } },
+      contours: [{ paths: [{ kind: 'lead_in', points: [[-2, -2], [0, 0]] }, { kind: 'cut', points: [[0, 0], [50, 50], [0, 0]] }] }] }, placement: { mode: s.mode ?? 'head', captured: s.captured ?? true, correction_pending: false, saved: false } },
   } as unknown as Document;
 }
 
@@ -40,6 +42,14 @@ describe('nextStep', () => {
   it('skips the origin when a loaded job carries an absolute one', () => {
     expect(nextStep(doc({ mode: 'fixed', captured: true }))).toBeNull();
     expect(nextStep(doc({ mode: 'fixed', captured: false }))).toBe('Next: set origin');
+  });
+
+  it('says when the cut, leads included, would leave the travel', () => {
+    expect(nextStep(doc({ zero: [2, 2] }))).toBeNull();
+    expect(nextStep(doc({ zero: [0, 10] }))).toBe('Next: move the origin, the cut leaves the travel');
+    expect(nextStep(doc({ zero: [10, 60] }))).toBe('Next: move the origin, the cut leaves the travel');
+    expect(nextStep(doc({ zero: [0, 0], captured: false }))).toBe('Next: set origin');
+    expect(nextStep(doc({ zero: [0, 0], program: 'running' }))).toBeNull();
   });
 
   it('stays quiet while a program runs or is paused', () => {

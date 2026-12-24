@@ -5,7 +5,8 @@
 
 use openlaser_core::LaserMode;
 use openlaser_core::features::Features;
-use openlaser_core::geometry::{Bounds, Placed};
+use openlaser_core::geometry::{Bounds, Contour, Placed};
+use openlaser_core::repair::Repair;
 use openlaser_library::{Anchor, Folder, Id, Job, JobDrawing, Part, Recipe};
 use serde::Serialize;
 use std::sync::Arc;
@@ -106,12 +107,16 @@ pub struct Revisions {
     /// open or close. Bumped by `Coordinator::draft_changed`, and seeded at
     /// start-up from the wall clock in milliseconds so a client holding a
     /// number from an earlier server run never matches a new draft. Read by
-    /// `Patch`; sent as [`Document::draft_revision`] and
-    /// [`DraftView::revision`]; checked by `Coordinator::check_draft` to
-    /// refuse edits made against an older draft; part of the compile stamp
-    /// that discards superseded compiles; and carried by background
+    /// `Patch`; sent as [`Document::draft_revision`]; part of the compile
+    /// stamp that discards superseded compiles; and carried by background
     /// preparation so its result is dropped if the draft moved on.
     pub draft: u64,
+    /// The draft counter at the last edit, open or close: working out the
+    /// paths or the program leaves it, so an edit made meanwhile still fits.
+    /// Set by `Coordinator::draft_changed`; sent as [`DraftView::revision`];
+    /// checked by `Coordinator::check_draft` to refuse edits made against an
+    /// older draft.
+    pub edited: u64,
     /// Counts changes of the bound controller settings. Bumped by
     /// `Coordinator::bindings_changed` on connect, disconnect and import.
     /// Read by `Patch` and part of the compile stamp, so a compile made
@@ -846,7 +851,8 @@ pub struct DraftView {
     pub preflight: openlaser_library::preflight::JobPreflight,
     /// Identifies this opening of a part or saved job, across its edits.
     pub generation: u64,
-    /// Identity required when editing or picking geometry.
+    /// Identity required when editing or picking geometry. It stays while
+    /// the paths and the program are worked out.
     pub revision: u64,
     /// The saved job's name, or the name of what it cuts.
     pub name: String,
@@ -903,50 +909,64 @@ pub struct DraftView {
     pub layers: Vec<crate::layers::DraftLayer>,
 }
 
-/// What simplifying a part's drawing does, and the part it made once saved.
+/// What repairing a drawing does, and the part it made once saved.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct SimplifyView {
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RepairView {
+    /// The repaired contours.
+    pub contours: Vec<Contour>,
+    /// The contours given that are no longer among them, by index.
+    pub removed: Vec<usize>,
+    /// The lines and arcs that take their place.
+    pub added: Vec<Contour>,
+    /// How far smoothing could leave the drawn lines, in millimetres; zero
+    /// when it was off.
+    pub smoothing: f64,
+    /// The smoothing that suits the drawing, in millimetres.
+    pub suggested: f64,
+    /// Contours smoothed.
+    pub smoothed: usize,
     /// Lines and arcs before.
     pub curves_before: usize,
     /// Lines and arcs after.
     pub curves_after: usize,
-    /// Contours before.
-    pub contours_before: usize,
-    /// Contours after.
-    pub contours_after: usize,
-    /// Contours dropped for repeating another on the same layer.
-    pub repeats: usize,
-    /// Contours dropped for being smaller than the tolerance.
-    pub specks: usize,
-    /// The simplified part, once saved.
-    pub part: Option<Id>,
-}
-
-/// What repairing a part's contours does, and the part it made once saved.
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct RepairView {
-    /// Contours before.
-    pub contours_before: usize,
-    /// Contours after.
-    pub contours_after: usize,
     /// Gaps closed between ends that nearly met.
-    pub gaps: usize,
-    /// Contours dropped for repeating another on the same layer.
-    pub duplicates: usize,
+    pub gaps: Vec<Repair>,
+    /// Lines, arcs and contours dropped because another cuts the same path.
+    pub duplicates: Vec<Repair>,
     /// Contours that crossed themselves and were split into simple loops.
     pub split: usize,
-    /// Loops dropped for being smaller than the tolerance.
-    pub specks: usize,
+    /// Loops dropped for being specks, and how large they were.
+    pub specks: Vec<Repair>,
+    /// Wide gaps between open ends that are left.
+    pub wide: Vec<Repair>,
     /// Contours of the result that still cross themselves, or cross or touch
     /// another contour, by index.
     pub unresolved: Vec<usize>,
-    /// Contours of the part that cross themselves, or cross or touch another
-    /// contour, by index.
-    pub faulty: Vec<usize>,
     /// The repaired part, once saved.
     pub part: Option<Id>,
+}
+
+impl From<openlaser_prep::mend::Mended> for RepairView {
+    fn from(done: openlaser_prep::mend::Mended) -> Self {
+        Self {
+            curves_after: done.drawing.contours.iter().map(|c| c.curves.len()).sum(),
+            contours: done.drawing.contours,
+            removed: done.removed,
+            added: done.added,
+            smoothing: done.smoothing,
+            suggested: done.suggested,
+            smoothed: done.smoothed,
+            curves_before: done.curves_before,
+            gaps: done.gaps,
+            duplicates: done.duplicates,
+            split: done.split,
+            specks: done.specks,
+            wide: done.wide,
+            unresolved: done.unresolved,
+            part: None,
+        }
+    }
 }
 
 /// One part of the job being set up and its contours in the job's drawing.
@@ -1011,8 +1031,11 @@ pub struct PreviewContour {
     pub matching_contour: Option<usize>,
     /// Whether it is closed.
     pub closed: bool,
-    /// The nesting depth: zero for an outer contour.
+    /// How many closed contours enclose it.
     pub depth: usize,
+    /// Whether it is cut out of a part, its waste inside it, rather than
+    /// being the outline of one.
+    pub inner: bool,
     /// The drawing layer it came from.
     pub layer: String,
     /// The drawing contours it was made from.
@@ -1075,7 +1098,7 @@ pub struct Compiled {
     pub engraving_regions: Vec<PreviewContour>,
     /// Whether it is a dry run.
     pub dry_run: bool,
-    /// The predictable duration in seconds.
+    /// The predictable duration in seconds, the head going up and down included.
     pub seconds: f64,
     /// Every pass, including its original identity after a continuation.
     pub plan: Vec<PassView>,
@@ -1106,7 +1129,7 @@ pub struct CompiledSummary<'a> {
     pub engraving_regions: &'a [PreviewContour],
     /// Whether it is a dry run.
     pub dry_run: bool,
-    /// The predictable duration in seconds.
+    /// The predictable duration in seconds, the head going up and down included.
     pub seconds: f64,
     /// Every pass, including its original identity after a continuation.
     pub plan: &'a [PassView],
@@ -1155,7 +1178,7 @@ pub struct InstanceView {
 
 /// One process in the admitted pass plan.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PassView {
     /// Its ordinal in the original job, preserved through continuation.
     pub ordinal: usize,
@@ -1165,6 +1188,15 @@ pub struct PassView {
     pub instances: Vec<InstanceView>,
     /// Requested cooling points omitted by the native endpoint tolerance.
     pub omitted_cooling: usize,
+    /// The prepared contour it runs over.
+    pub contour: usize,
+    /// How far the head lifts on the way here, in millimetres; it stays down
+    /// at zero.
+    pub lift_mm: f64,
+    /// How long the head takes to go up before that way and down after it, in
+    /// seconds; nothing when it does so while it travels. It comes down for
+    /// the first pass, and for that goes up after the last.
+    pub lift_seconds: f64,
 }
 
 /// The processes counted separately by execution progress.
@@ -1283,6 +1315,10 @@ pub struct Move {
     pub kind: PathKind,
     /// The pass, for progress.
     pub pass: Option<usize>,
+    /// How long the machine stands before it, such as to pierce, in seconds.
+    pub wait_seconds: f64,
+    /// The predictable duration of the motion, in seconds.
+    pub seconds: f64,
     /// The polyline.
     #[serde(serialize_with = "crate::display_path::micrometres")]
     pub points: Vec<[f64; 2]>,
@@ -1324,6 +1360,8 @@ mod tests {
             moves: vec![Move {
                 kind: PathKind::Cut,
                 pass: Some(0),
+                wait_seconds: 0.,
+                seconds: 1.,
                 points: vec![[12.345, 67.890]; 100_000],
             }],
             usage: crate::gas::Usage::default(),

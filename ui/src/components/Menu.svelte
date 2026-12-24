@@ -6,7 +6,10 @@
 <script lang="ts">
   // A button that opens a short list of actions: the rare ones, kept out of
   // the way of those used every day. A tap beside it or Escape closes it.
-  let { label, icon, text = label, primary = false, up = false, items }: {
+  // Switches come as children: the list stays open while they are set.
+  import type { Snippet } from 'svelte';
+
+  let { label, icon, text = label, primary = false, up = false, left = false, items = [], children }: {
     label: string;
     icon?: string;
     /** What the button says; empty for the icon alone. */
@@ -14,7 +17,10 @@
     primary?: boolean;
     /** Opens above the button, at the foot of a panel. */
     up?: boolean;
-    items: MenuItem[];
+    /** Opens toward the right, from a button at the left edge. */
+    left?: boolean;
+    items?: MenuItem[];
+    children?: Snippet;
   } = $props();
   let open = $state(false);
   let root = $state<HTMLDivElement | null>(null);
@@ -41,12 +47,13 @@
     {#if icon}<i class="ic {icon}"></i>{/if}{text}{#if text}<i class="ic ic-chev-down"></i>{/if}
   </button>
   {#if open}
-    <div class="menu-pop" class:up role="menu">
+    <div class="menu-pop" class:up class:left role="menu">
       {#each items as item (item.label)}
         <button role="menuitem" class:danger={item.danger} class:line={item.line} disabled={item.disabled} onclick={() => pick(item)}>
           <i class="ic {item.icon ?? ''}" class:blank={!item.icon}></i>{item.label}
         </button>
       {/each}
+      {@render children?.()}
     </div>
   {/if}
 </div>
@@ -58,12 +65,13 @@
   .menu > .btn .ic-chev-down { width: 16px; height: 16px; }
   .menu-pop { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; min-width: 250px; padding: 6px; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); }
   .menu-pop.up { top: auto; bottom: calc(100% + 6px); }
-  .menu-pop button { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; border: 0; border-radius: 10px; background: none; color: var(--ink); font: inherit; font-weight: 600; text-align: left; white-space: nowrap; cursor: pointer; }
-  .menu-pop button:hover { background: var(--panel-2); }
-  .menu-pop button:disabled { opacity: .42; cursor: not-allowed; }
-  .menu-pop .ic { width: 20px; height: 20px; color: var(--ink-3); flex: none; }
-  .menu-pop .blank { visibility: hidden; }
-  .menu-pop .line { margin-top: 13px; }
-  .menu-pop .line::before { content: ''; position: absolute; left: 14px; right: 14px; margin-top: -61px; border-top: 1px solid var(--line); }
+  .menu-pop.left { right: auto; left: 0; }
+  .menu-pop :global(button) { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; border: 0; border-radius: 10px; background: none; color: var(--ink); font: inherit; font-weight: 600; text-align: left; white-space: nowrap; cursor: pointer; }
+  .menu-pop :global(button:hover) { background: var(--panel-2); }
+  .menu-pop :global(button:disabled) { opacity: .42; cursor: not-allowed; }
+  .menu-pop :global(.ic) { width: 20px; height: 20px; color: var(--ink-3); flex: none; }
+  .menu-pop :global(.blank) { visibility: hidden; }
+  .menu-pop :global(.line) { margin-top: 13px; }
+  .menu-pop :global(.line)::before { content: ''; position: absolute; left: 14px; right: 14px; margin-top: -61px; border-top: 1px solid var(--line); }
   .menu-pop .danger, .menu-pop .danger .ic { color: var(--danger); }
 </style>

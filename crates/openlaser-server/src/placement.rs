@@ -87,7 +87,10 @@ pub(crate) fn reference_bounds(draft: &Draft) -> Option<Bounds> {
         }
         // A rectangular sheet has its own origin on the bed: the job's
         // origin stands for the parts, never for the sheet.
-        Some(NestStock::Rectangle { .. }) | None => draft.preview.as_ref()?.bounds,
+        Some(NestStock::Rectangle { .. }) | None => {
+            let preview = draft.preview.as_ref()?;
+            draft.layout.or(preview.bounds)
+        }
     }
 }
 
@@ -261,13 +264,7 @@ pub async fn change(shared: &Shared, change: PlacementChange, revision: u64) -> 
         (c.preparation()?, c.document().draft_revision)
     };
     crate::workspace::flush(shared).await?;
-    let revision = if let Some(input) = input {
-        crate::machine::prepare_input(shared, input).await?.revision
-    } else {
-        revision
-    };
-    crate::machine::compile_automatically(shared, revision).await?;
-    Ok(())
+    crate::machine::work_out(shared, input, revision).await
 }
 
 /// Capture and finish any location-dependent compilation before review or motion.

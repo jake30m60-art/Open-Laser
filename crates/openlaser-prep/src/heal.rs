@@ -4,15 +4,16 @@
 //! has small gaps where contours should meet, contours drawn twice, and
 //! contours that cross themselves. Gaps up to the tolerance are closed and
 //! repeats dropped, as import does; a contour that crosses itself is split at
-//! its crossings into simple loops, and a loop smaller than the tolerance, a
-//! glitch of the tracing, is dropped. A contour this cannot make simple is
-//! kept as drawn and reported, so nothing is repaired by guessing.
+//! its crossings into simple loops, and a loop that is a speck beside the
+//! rest, where a corner was overshot or a tracing slipped, is dropped. A
+//! contour this cannot make simple is kept as drawn and reported, so nothing
+//! is repaired by guessing.
 
 use crate::{Result, feature, topology};
 use openlaser_core::fit::{MAX_TOLERANCE, MIN_TOLERANCE};
 use openlaser_core::geometry::{Bounds, CONTINUITY_TOLERANCE, Contour, Curve, Drawing, Point};
-use openlaser_core::repair::{chain, without_duplicates};
-use std::collections::HashMap;
+use openlaser_core::repair::{Repair, chain, without_duplicates};
+use std::collections::{BTreeSet, HashMap};
 use std::f64::consts::TAU;
 
 /// The most curves in a crossing contour that are searched for crossings.
@@ -21,6 +22,10 @@ const MAX_SEARCHED: usize = 4000;
 /// The most crossings one contour may have to be split; a contour that
 /// crosses itself more often is a scribble, not a glitch, and is reported.
 const MAX_HITS: usize = 2000;
+
+/// The largest loop, in millimetres, that is a slip of the pen where a
+/// contour crosses itself or touches another. It is about as wide as a cut.
+const SPECK: f64 = 0.5;
 
 /// A parameter within this of an end of a curve is that end.
 const EPS_T: f64 = 1e-9;
@@ -33,13 +38,13 @@ pub struct Healed {
     /// Whether it differs from the drawing given.
     pub changed: bool,
     /// Gaps closed between ends that nearly met.
-    pub gaps: usize,
+    pub gaps: Vec<Repair>,
     /// Contours dropped because another on the same layer cuts the same path.
-    pub duplicates: usize,
+    pub duplicates: Vec<Repair>,
     /// Contours that crossed themselves and were split into simple loops.
     pub split: usize,
-    /// Loops dropped for being smaller than the tolerance.
-    pub specks: usize,
+    /// Loops dropped for being specks, and how large they were.
+    pub specks: Vec<Repair>,
     /// Contours of the repaired drawing that still cross themselves, or
     /// cross or touch another contour.
     pub unresolved: Vec<usize>,
@@ -62,7 +67,8 @@ pub fn faulty(drawing: &Drawing) -> Vec<usize> {
     found
 }
 
-/// Repairs `drawing`, moving no path further than `tolerance`.
+/// Repairs `drawing`, moving no path further than `tolerance`. Loops that are
+/// specks beside the contour they meet are dropped, wherever they lie.
 pub fn heal(drawing: &Drawing, tolerance: f64) -> Result<Healed> {
     if !(MIN_TOLERANCE..=MAX_TOLERANCE).contains(&tolerance) {
         return Err(feature(
@@ -70,9 +76,15 @@ pub fn heal(drawing: &Drawing, tolerance: f64) -> Result<Healed> {
             format!("the tolerance must be {MIN_TOLERANCE} to {MAX_TOLERANCE} mm"),
         ));
     }
-    let (chained, joins) = chain(&drawing.contours, tolerance);
-    let (kept, repeats) = without_duplicates(chained, tolerance);
-    let (mut split, mut specks) = (0, 0);
+    let (chained, mut joins) = chain(&drawing.contours, tolerance);
+    let (mut kept, repeats) = without_duplicates(chained, tolerance);
+    if !repeats.is_empty() {
+        // Where a repeat met the others, only one end is left to join.
+        let (again, more) = chain(&kept, tolerance);
+        kept = again;
+        joins.extend(more);
+    }
+    let (mut split, mut specks) = (0, Vec::new());
     let mut contours = Vec::with_capacity(kept.len());
     for contour in kept {
         if !crate::crosses_itself(&contour) {
@@ -82,7 +94,7 @@ pub fn heal(drawing: &Drawing, tolerance: f64) -> Result<Healed> {
         match loops(&contour, tolerance) {
             Some((simple, dropped)) => {
                 split += 1;
-                specks += dropped;
+                specks.extend(dropped);
                 contours.extend(simple);
             }
             None => contours.push(contour),
@@ -90,11 +102,14 @@ pub fn heal(drawing: &Drawing, tolerance: f64) -> Result<Healed> {
     }
     // An import splits a tracing glitch off as its own tiny loop that touches
     // the contour it came from; that loop is no part of the shape.
-    let tiny: Vec<usize> = topology::tangled(&contours)
+    let extent = |i: usize| contours[i].bounds().map_or(0., |b| b.extent());
+    let tiny: BTreeSet<usize> = topology::tangles(&contours)
         .into_iter()
-        .filter(|&i| contours[i].bounds().is_some_and(|b| b.extent() <= tolerance))
+        .flat_map(|[i, j]| [(i, j), (j, i)])
+        .filter(|&(one, other)| speck(extent(one), extent(other), tolerance))
+        .map(|(one, _)| one)
         .collect();
-    specks += tiny.len();
+    specks.extend(tiny.iter().filter_map(|&i| dropped(&contours[i])));
     let contours: Vec<Contour> = contours
         .into_iter()
         .enumerate()
@@ -106,11 +121,23 @@ pub fn heal(drawing: &Drawing, tolerance: f64) -> Result<Healed> {
         changed: &repaired != drawing,
         unresolved: faulty(&repaired),
         drawing: repaired,
-        gaps: joins.len(),
-        duplicates: repeats.len(),
+        gaps: joins,
+        duplicates: repeats,
         split,
         specks,
     })
+}
+
+/// What is reported of a loop that was dropped.
+fn dropped(lap: &Contour) -> Option<Repair> {
+    let bounds = lap.bounds()?;
+    Some(Repair { at: bounds.center(), size: bounds.extent(), layer: lap.layer.clone() })
+}
+
+/// Whether a loop is too small to be meant beside one it meets, both by
+/// their extent.
+fn speck(lap: f64, beside: f64, tolerance: f64) -> bool {
+    lap <= tolerance || (lap <= SPECK && lap <= 0.1 * beside)
 }
 
 // Splitting ----------------------------------------------------------------------
@@ -128,10 +155,10 @@ enum Token {
     Node(usize),
 }
 
-/// The simple closed loops a self-crossing contour falls apart into, and how
-/// many of them were smaller than `tolerance` and dropped; `None` when the
-/// crossings cannot be resolved into closed, simple loops.
-fn loops(contour: &Contour, tolerance: f64) -> Option<(Vec<Contour>, usize)> {
+/// The simple closed loops a self-crossing contour falls apart into, and the
+/// specks among them that were dropped; `None` when the crossings cannot be
+/// resolved into closed, simple loops.
+fn loops(contour: &Contour, tolerance: f64) -> Option<(Vec<Contour>, Vec<Repair>)> {
     if !contour.is_closed() || contour.curves.len() > MAX_SEARCHED {
         return None;
     }
@@ -198,15 +225,16 @@ fn loops(contour: &Contour, tolerance: f64) -> Option<(Vec<Contour>, usize)> {
     if !path.is_empty() {
         found.push(path);
     }
+    let whole = contour.bounds().map_or(0., |b| b.extent());
     let mut simple = Vec::new();
-    let mut specks = 0;
+    let mut specks = Vec::new();
     for curves in found {
         let lap = Contour { layer: contour.layer.clone(), curves };
         if !lap.is_closed() {
             return None;
         }
-        if lap.bounds().is_none_or(|b| b.extent() <= tolerance) {
-            specks += 1;
+        if lap.bounds().is_none_or(|b| speck(b.extent(), whole, tolerance)) {
+            specks.extend(dropped(&lap));
         } else if topology::polyline(&lap).is_ok() {
             simple.push(lap);
         } else {
@@ -214,6 +242,11 @@ fn loops(contour: &Contour, tolerance: f64) -> Option<(Vec<Contour>, usize)> {
         }
     }
     (!simple.is_empty()).then_some((simple, specks))
+}
+
+/// The pairs of curves of a closed contour that cross or touch.
+pub(crate) fn crossing(curves: &[Curve]) -> Vec<(usize, usize)> {
+    hits(curves).into_iter().flatten().map(|hit| (hit.first.0, hit.second.0)).collect()
 }
 
 /// Every place two curves of a closed contour cross or touch, not counting
@@ -384,7 +417,7 @@ mod tests {
     fn a_bow_tie_falls_apart_into_two_triangles() {
         let result = healed(vec![polygon(&[(0., 0.), (10., 10.), (10., 0.), (0., 10.)])]);
         assert!(result.changed);
-        assert_eq!((result.split, result.specks), (1, 0));
+        assert_eq!((result.split, result.specks.len()), (1, 0));
         // The triangles meet in a point, which preparation still refuses.
         assert_eq!(result.unresolved, vec![0, 1]);
         assert_eq!(result.drawing.contours.len(), 2);
@@ -410,19 +443,38 @@ mod tests {
         // The loop touches itself at (4, 0); it is the speck.
         assert!(result.unresolved.is_empty(), "{:?}", result.unresolved);
         assert_eq!(result.drawing.contours.len(), 1);
-        assert_eq!(result.specks, 1);
+        assert_eq!(result.specks.len(), 1);
         assert!((result.drawing.contours[0].signed_area().abs() - 100.).abs() < 1e-6);
     }
 
     #[test]
-    fn a_tiny_loop_touching_the_outline_is_dropped() {
+    fn a_corner_drawn_past_loses_its_overshoot() {
+        // The top edge runs a quarter of a millimetre past the corner and
+        // comes back across itself.
+        let drawn = [(0., 0.), (150., 0.), (150., 100.), (-0.25, 100.), (0., 100.25), (0., 99.)];
+        let result = healed(vec![polygon(&drawn)]);
+        assert_eq!((result.split, result.specks.len()), (1, 1));
+        assert!((result.specks[0].size - 0.25).abs() < 1e-9);
+        assert!(result.specks[0].at.distance(at(-0.125, 100.125)) < 1e-9);
+        assert!(result.unresolved.is_empty(), "{:?}", result.unresolved);
+        assert_eq!(result.drawing.contours.len(), 1);
+        assert!((result.drawing.contours[0].signed_area().abs() - 15000.).abs() < 1e-6);
+        // Beside a small outline the same loop is a shape of its own.
+        let small = [(0., 0.), (3., 0.), (3., 2.), (-0.4, 2.), (0., 2.4), (0., 1.9)];
+        assert_eq!(healed(vec![polygon(&small)]).drawing.contours.len(), 2);
+        let bow = [(0., 0.), (0.4, 0.4), (0.4, 0.), (0., 0.4)];
+        assert_eq!(healed(vec![polygon(&bow)]).drawing.contours.len(), 2);
+    }
+
+    #[test]
+    fn a_tiny_laptouching_the_outline_is_dropped() {
         // As an import leaves it: the outline, and its glitch as a loop of its own.
         let outline = polygon(&[(0., 0.), (4., 0.), (10., 0.), (10., 10.), (0., 10.)]);
         let glitch = polygon(&[(4., 0.), (4.02, 0.02), (4.02, -0.02)]);
         let big_touching = polygon(&[(10., 0.), (14., 0.), (14., 4.)]);
         let result = healed(vec![outline, glitch, big_touching]);
         // The glitch goes; a real shape touching the outline is left for the operator.
-        assert_eq!(result.specks, 1);
+        assert_eq!(result.specks.len(), 1);
         assert_eq!(result.drawing.contours.len(), 2);
         assert_eq!(result.unresolved, vec![0, 1]);
     }
@@ -473,18 +525,19 @@ mod tests {
             ],
         };
         let result = healed(vec![open]);
-        assert!(result.changed && result.gaps == 1);
+        assert!(result.changed && result.gaps.len() == 1);
         assert!(result.drawing.contours[0].is_closed());
         let clean = healed(vec![polygon(&[(0., 0.), (10., 0.), (10., 10.), (0., 10.)])]);
         assert!(!clean.changed);
-        assert_eq!((clean.gaps, clean.duplicates, clean.split, clean.specks), (0, 0, 0, 0));
+        assert!(clean.gaps.is_empty() && clean.duplicates.is_empty());
+        assert_eq!((clean.split, clean.specks.len()), (0, 0));
     }
 
     #[test]
     fn a_copy_is_dropped() {
         let square = polygon(&[(0., 0.), (10., 0.), (10., 10.), (0., 10.)]);
         let result = healed(vec![square.clone(), square]);
-        assert_eq!((result.duplicates, result.drawing.contours.len()), (1, 1));
+        assert_eq!((result.duplicates.len(), result.drawing.contours.len()), (1, 1));
     }
 
     #[test]

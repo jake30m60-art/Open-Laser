@@ -1,5 +1,5 @@
 import { boxOf, pathOf, type Box, type Polyline } from './svg';
-import type { PreviewContour, Transform } from '../api';
+import type { Preview, PreviewContour, Transform } from '../api';
 
 // Preview arrays are immutable snapshots from the server. The weak caches
 // disappear with the snapshot; cut geometry is never rounded or modified here.
@@ -187,6 +187,22 @@ export function boundsOfShapes(shapes: Map<number, PreviewContour[]>): Map<numbe
     // Include entry and exit paths as well as the part itself.
     const box = unionBounds(contours.map(c => boundsOfContour(c) ?? undefined));
     if (box) bounds.set(g, box);
+  }
+  return bounds;
+}
+/** The contours as they are drawn, without leads, kerf or run-ups: what a
+ *  size means to the operator, and what typing a new one changes. */
+export function drawnContours(preview: Pick<Preview, 'contours' | 'source_contours'> | null | undefined): readonly PreviewContour[] {
+  return preview?.source_contours?.length ? preview.source_contours : preview?.contours ?? [];
+}
+/** The bounds of what is drawn, by the group each contour belongs to. */
+export function drawnBounds(contours: readonly PreviewContour[], groupOf: ReadonlyMap<number, number>): Map<number, Box> {
+  const bounds = new Map<number, Box>();
+  for (const contour of contours) {
+    const box = boundsOfContour(contour);
+    for (const g of new Set(contour.sources.map((s) => groupOf.get(s)))) {
+      if (g !== undefined && box) bounds.set(g, unionBounds([bounds.get(g), box])!);
+    }
   }
   return bounds;
 }

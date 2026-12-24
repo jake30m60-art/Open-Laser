@@ -14,7 +14,7 @@
   } = $props();
 </script>
 
-<div class="param"><div class="lbl">{plural(count, what)} {t("on the drawing")}</div>
+<div class="param"><div class="lbl">{t('{0} on the drawing', plural(count, what))}</div>
   <div class="row">
     <button class="btn btn-ghost" onclick={onclear} disabled={disabled || count === 0}>{t("Clear")}</button>
     <button class="btn btn-soft" onclick={onpick} {disabled}>{t("Pick")}</button>
@@ -25,4 +25,5 @@
   /* A long label pushes the buttons onto their own line instead of off the panel. */
   .param { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+  .row .btn { flex: none; white-space: nowrap; }
 </style>

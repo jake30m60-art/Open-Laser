@@ -9,6 +9,10 @@ pub(crate) const CHORD: f64 = 0.005;
 pub(crate) const GUARD: f64 = 0.05;
 /// What the containment check adds to the edge margin for chord error.
 pub(crate) const CHECK_REACH: f64 = 2. * CHORD;
+/// How far short of the edge margin a path may fall, in millimetres: parts
+/// that fit a sheet to the tenth must not lose a row to rounding. Without a
+/// margin nothing may cross the edge.
+pub(crate) const EDGE_TOLERANCE: f64 = 0.05;
 
 /// Smallest outline area, in square millimetres, that counts as an outline
 /// rather than a degenerate sliver.
@@ -22,9 +26,11 @@ const MAX_COORDINATE: f64 = 100_000.;
 /// Most vertices of all remnant cutouts together; the same bound as all
 /// nesting geometry together in the search.
 pub(crate) const MAX_TOTAL_VERTICES: usize = 50_000;
-/// Extra clearance, in millimetres, when checking compiled moves, which the
-/// compiler has already rounded to the controller's resolution.
-const COMPILED_ROUNDING: f64 = 0.001;
+/// How far, in millimetres, compiled moves may stray from the paths a sheet
+/// was nested by: the compiler follows those within its spline accuracy and
+/// rounds to the controller's resolution. A part lying right at the margin
+/// must still compile.
+const COMPILED_STRAY: f64 = 0.02;
 
 /// Tessellate a closed contour without replacing any original cutting curves.
 pub fn polygon(contour: &Contour) -> Result<Vec<[f64; 2]>, Error> {
@@ -52,7 +58,7 @@ pub fn polygon(contour: &Contour) -> Result<Vec<[f64; 2]>, Error> {
     clippy::cast_precision_loss,
     reason = "sample counts are checked and bounded before conversion"
 )]
-fn sample(curve: &Curve) -> Result<Vec<Point>, Error> {
+pub(crate) fn sample(curve: &Curve) -> Result<Vec<Point>, Error> {
     if !curve.is_valid()
         || [curve.bounds().min, curve.bounds().max].iter().any(|p| {
             !p.x.is_finite()
@@ -155,7 +161,7 @@ impl PathKind {
 }
 
 /// Shared work budget, containment and edge-clearance checks for authoring
-/// curves and compiled polylines. The latter include their extra 0.001 mm error.
+/// curves and compiled polylines, the latter with room to stray a little.
 struct Containment {
     boundary: Vec<Point>,
     cutouts: Vec<Vec<Point>>,
@@ -175,12 +181,11 @@ impl Containment {
             return Err(Error::new("the sheet edge margin must be finite and nonnegative".into()));
         }
         let boundary = polygon(stock)?.into_iter().map(Into::into).collect();
-        let margin = margin
-            + CHECK_REACH
-            + match kind {
-                PathKind::Machining => 0.,
-                PathKind::Compiled => COMPILED_ROUNDING,
-            };
+        let margin = (margin - EDGE_TOLERANCE).max(0.) + CHECK_REACH;
+        let margin = match kind {
+            PathKind::Machining => margin,
+            PathKind::Compiled => (margin - COMPILED_STRAY).max(0.),
+        };
         let cutouts = cutouts
             .iter()
             .map(|c| polygon(c).map(|p| p.into_iter().map(Into::into).collect()))
@@ -252,6 +257,24 @@ pub(crate) fn contains(poly: &[Point], p: Point) -> bool {
         }
     }
     inside
+}
+
+/// How far a point lies from a closed boundary, inside or out.
+pub(crate) fn distance(boundary: &[Point], p: Point) -> f64 {
+    boundary
+        .iter()
+        .zip(boundary.iter().cycle().skip(1))
+        .map(|(&a, &b)| {
+            let d = b - a;
+            let length = d.x * d.x + d.y * d.y;
+            let t = if length > 0. {
+                (((p.x - a.x) * d.x + (p.y - a.y) * d.y) / length).clamp(0., 1.)
+            } else {
+                0.
+            };
+            p.distance(a.lerp(b, t))
+        })
+        .fold(f64::INFINITY, f64::min)
 }
 
 fn point_distance(p: Point, a: Point, b: Point) -> f64 {

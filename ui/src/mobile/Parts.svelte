@@ -187,7 +187,7 @@
   <div class="phone-picks-bar">
     <p>{picksNote}</p>
     {#if doc.draft}
-      <button class="btn btn-ghost" disabled={busy || blocked || !picks.length || inDraft} onclick={() => finish(true)}>{t("Add to")} {doc.draft.name}</button>
+      <button class="btn btn-ghost" disabled={busy || blocked || !picks.length || inDraft} onclick={() => finish(true)}>{t('Add to {0}', doc.draft.name)}</button>
       {#if inDraft}<p class="gate-reason">{t('A picked part is already in {0}.', doc.draft.name)}</p>{/if}
     {/if}
     <button class="phone-primary" disabled={busy || blocked || !picks.length} onclick={() => finish(false)}>

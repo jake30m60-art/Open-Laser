@@ -2,14 +2,16 @@
   import { t as tl } from '../i18n/index';
   import { t } from '../i18n/index';
 
+  import { untrack } from 'svelte';
   import { setupAlarms } from '../lib/setup-alarms';
   import { api } from '../api/client';
   import { access } from '../lib/access.svelte';
   import { confirmDisconnect, connectionLabel } from '../lib/connection';
   import { WORKFLOW, SETTINGS, SETTINGS_PAGES } from '../lib/navigation';
-  import { TOOLS } from '../lib/features';
+  import { LEADOUT, TOOLS } from '../lib/features';
   import { recipeEdits } from '../lib/recipe-edits.svelte';
   import { settingsEdits } from '../lib/settings-edits.svelte';
+  import { simulation } from '../lib/simulation.svelte';
   import { server } from '../stores/server.svelte';
   import { ui, type FeatureId, type Tab } from '../stores/ui.svelte';
   import { explain } from '../lib/format';
@@ -27,6 +29,8 @@
   import './mobile.css';
 
   const doc = $derived(server.doc);
+  // A phone has no room to start drawing: without a job it opens on the parts.
+  if (ui.tab === 'setup' && !server.doc?.draft) ui.tab = 'parts';
   const connected = $derived(doc?.machine.connection.state === 'connected');
   const linkBusy = $derived(!!doc && doc.link.phase !== 'idle' && doc.link.phase !== 'failed');
   const done = $derived({ parts: !!doc?.draft, setup: !!doc?.draft?.compiled, run: false });
@@ -44,6 +48,12 @@
   );
   $effect(() => { if (section?.kind === 'setup' && !ui.setupPanel) back(); });
   $effect(() => { if (ui.tab === 'machine' && ui.checklistEditor) setting(1); });
+  // The simulation plays on the run preview, wherever it was started, and leaves it when it ends.
+  let forSimulation = false;
+  $effect(() => {
+    if (simulation.open && ui.tab === 'run') untrack(() => { if (section?.kind !== 'recovery') { forSimulation = true; showReview(); } });
+    else if (forSimulation) untrack(() => { forSimulation = false; if (section?.kind === 'recovery') detail = null; });
+  });
 
   function back(): void {
     if (section?.tab === 'setup') {
@@ -57,11 +67,11 @@
     if (ui.tab === 'materials') ui.tab = 'machine';
   }
   function go(tab:Tab): void { back(); ui.tab = tab; }
-  function edit(tool:FeatureId | 'copy' | 'nest' | 'layout'): void {
+  function edit(tool:FeatureId | 'leadout' | 'nest' | 'layout'): void {
     ui.setupPanel = tool === 'layout' ? null : tool;
     const title = tool === 'layout' ? t('Edit layout')
-      : tool === 'copy' ? t('Copy machining')
       : tool === 'nest' ? t('Nest parts')
+      : tool === 'leadout' ? LEADOUT.name
       : TOOLS.find(t => t.id === tool)!.name;
     detail = { tab:'setup',kind:tool === 'layout' ? 'layout' : 'setup',title };
   }
@@ -147,4 +157,6 @@
   .phone-sketch :global(.sketch-side) { width:100%; max-height:none; overflow:visible; }
   .phone-sketch :global(.sketch-bar) { flex-wrap:nowrap; overflow-x:auto; flex:none; }
   .phone-sketch :global(.sk-group) { flex:none; }
+  /* The tools go by under the thumb, one step back stays in reach. */
+  .phone-sketch :global(.undo-redo) { position:sticky; left:0; z-index:2; background:var(--panel-2); box-shadow:0 0 0 8px var(--panel-2); }
 </style>

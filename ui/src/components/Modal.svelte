@@ -6,7 +6,7 @@
 
   // A dialog closes on its button or a completed tap on the backdrop, never
   // on a press that merely lands there; one that owns motion cannot close.
-  let { title, wide = false, dismissable = true, onclose, actions, children }: { title: string; wide?: boolean; dismissable?: boolean; onclose: () => void; actions?: Snippet; children: Snippet } = $props();
+  let { title, wide = false, full = false, dismissable = true, onclose, actions, children }: { title: string; wide?: boolean; full?: boolean; dismissable?: boolean; onclose: () => void; actions?: Snippet; children: Snippet } = $props();
   let pressed = false;
   let backdrop: HTMLDivElement;
 
@@ -28,7 +28,7 @@
 <div class="modal-backdrop" role="presentation" bind:this={backdrop}
   onpointerdown={(e) => { pressed = e.target === e.currentTarget; }}
   onpointerup={(e) => { if (pressed && dismissable && e.target === e.currentTarget) onclose(); pressed = false; }}>
-  <div class="modal" class:wide role="dialog">
+  <div class="modal" class:wide class:full role="dialog">
     <div class="modal-head"><h2>{title}</h2><div class="modal-head-actions">{#if actions}{@render actions()}{/if}<button
       class="btn btn-ghost icon-only" onclick={onclose} disabled={!dismissable} aria-label={t("Close")}><i class="ic ic-x"></i></button></div></div>
     <div class="modal-body">{@render children()}</div>

@@ -145,10 +145,23 @@ async fn configure(arguments: &Arguments) -> Result<(Config, Option<Simulator>),
         co2_manual_focus: file.co2_manual_focus.unwrap_or(true),
         gas_names,
         ui_dir: file.ui.as_ref().map_or_else(|| beside.join("ui/dist"), relative),
+        cad_dir: cad_dir(&beside),
         network: (!arguments.simulate)
             .then(|| Arc::new(openlaser_network::os::Live) as Arc<dyn openlaser_network::os::Os>),
     };
     Ok((config, simulator))
+}
+
+/// Where the parametric sketcher is: beside the configuration file, or
+/// beside the program, so a simulator set up in a folder of its own draws
+/// with it too.
+fn cad_dir(beside: &Path) -> PathBuf {
+    let own = beside.join("solidcraft");
+    std::env::current_exe()
+        .ok()
+        .and_then(|program| Some(program.parent()?.join("solidcraft")))
+        .filter(|shared| !own.is_dir() && shared.is_dir())
+        .unwrap_or(own)
 }
 
 fn main() {

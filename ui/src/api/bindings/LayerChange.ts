@@ -57,4 +57,4 @@ color: [number, number, number] | null, } | { "kind": "order",
 /**
  * Every layer, first to last.
  */
-layers: Array<string>, };
+layers: Array<string>, } | { "kind": "join", } | { "kind": "split", };

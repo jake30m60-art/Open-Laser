@@ -26,7 +26,7 @@ engraving_regions: Array<PreviewContour>,
  */
 dry_run: boolean,
 /**
- * The predictable duration in seconds.
+ * The predictable duration in seconds, the head going up and down included.
  */
 seconds: number,
 /**

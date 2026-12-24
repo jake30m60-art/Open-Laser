@@ -7,7 +7,7 @@
   import { ui } from '../../stores/ui.svelte';
   import { osk } from '../../lib/osk.svelte';
   import { explain, plural } from '../../lib/format';
-  import { swatchColor } from '../../lib/drawing-layers';
+  import { layerLabel, swatchColor } from '../../lib/drawing-layers';
   import type { DraftLayer } from '../../api';
 
   let { contours, layers, onclose }: { contours: number[]; layers: DraftLayer[]; onclose: () => void } = $props();
@@ -18,7 +18,7 @@
     busy = true;
     try {
       await api.changeLayers({ kind: 'assign', contours, layer });
-      ui.say(t('{0} on {1} · Undo moves them back', plural(contours.length, 'shape'), layer));
+      ui.say(t('{0} on {1} · Undo moves them back', plural(contours.length, 'shape'), layerLabel(layer)));
       onclose();
       if (fresh) ui.layerSheet = layer;
     } catch (error) { ui.say(explain(error), true); } finally { busy = false; }
@@ -28,11 +28,11 @@
   }
 </script>
 
-<Modal title="Move {plural(contours.length, 'shape')} to" onclose={() => { if (!busy) onclose(); }}>
+<Modal title={t('Move {0} to', plural(contours.length, 'shape'))} onclose={() => { if (!busy) onclose(); }}>
   <div class="targets">
     {#each layers as layer (layer.name)}
       <button class="chip" disabled={busy} onclick={() => assign(layer.name)}>
-        <span class="swatch" style:--layer={swatchColor(layers, layer.name)}></span>{layer.name}
+        <span class="swatch" style:--layer={swatchColor(layers, layer.name)}></span>{layerLabel(layer.name)}
       </button>
     {/each}
     <button class="chip new" disabled={busy} onclick={create}><i class="ic ic-plus"></i>{t("New layer…")}</button>

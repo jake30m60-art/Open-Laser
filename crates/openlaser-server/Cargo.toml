@@ -40,6 +40,7 @@ tokio.workspace = true
 tracing.workspace = true
 axum.workspace = true
 tokio-stream.workspace = true
+tokio-util.workspace = true
 mdns-sd.workspace = true
 
 [target.'cfg(windows)'.dependencies]

@@ -121,7 +121,7 @@ class BendSession {
     const { name, drawing, sketch } = await api.partDrawing(part);
     this.part = part;
     this.name = name;
-    this.base = isSketch(sketch) ? structuredClone(sketch) : fromDrawing(drawing);
+    this.base = isSketch(sketch) ? structuredClone({ ...sketch, cad: undefined }) : fromDrawing(drawing);
     this.lines = [];
     this.first = null;
     return this.base;

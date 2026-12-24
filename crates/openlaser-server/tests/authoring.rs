@@ -135,6 +135,45 @@ async fn legacy_part_drafts_remain_recoverable_without_attaching_to_reopened_par
 }
 
 #[tokio::test]
+async fn an_open_job_stays_until_it_is_cleared() {
+    let (_simulator, shared) = start("clear-sheet").await;
+    let mut c = shared.lock().await;
+    let bytes = std::fs::read(fixture("dxf/minimal-line.dxf")).unwrap();
+    let part = c.import_part("line.dxf", &bytes).unwrap();
+    c.open_part(&part.id).unwrap();
+    let config = c.config.clone();
+    drop(c);
+    openlaser_server::shutdown(&shared).await.unwrap();
+
+    // Never saved and never changed: still open after a restart.
+    let shared = Coordinator::start(config.clone()).unwrap();
+    {
+        let mut c = shared.lock().await;
+        assert!(c.draft.is_some());
+        c.transform(&[0], Some(openlaser_core::geometry::Transform([1., 0., 0., 1., 5., 7.])))
+            .unwrap();
+    }
+    openlaser_server::shutdown(&shared).await.unwrap();
+
+    let shared = Coordinator::start(config.clone()).unwrap();
+    {
+        let mut c = shared.lock().await;
+        assert!(c.draft.as_ref().unwrap().dirty());
+        // Clearing the sheet leaves nothing open and nothing to go on with.
+        c.close_draft().unwrap();
+        assert!(c.draft.is_none());
+        assert!(c.pending_drafts().unwrap().is_empty());
+        assert!(c.library.part(&part.id).is_ok());
+        c.close_draft().unwrap();
+    }
+    openlaser_server::shutdown(&shared).await.unwrap();
+
+    let shared = Coordinator::start(config).unwrap();
+    assert!(shared.lock().await.draft.is_none());
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_failed_discard_keeps_the_working_copy_and_retained_file() {
     let (_simulator, shared) = start("discard-write-failure").await;
     let mut c = shared.lock().await;

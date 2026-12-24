@@ -6,7 +6,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests build known drawings")]
 
-use openlaser_core::features::{Features, Kerf, Layer, LayerMode, Machining, Side};
+use openlaser_core::features::{
+    CutOrder, Features, Kerf, Layer, LayerMode, Machining, OrderStrategy, Side,
+};
 use openlaser_core::geometry::{Contour, Curve, Drawing, Point};
 use openlaser_core::units::Millimeters;
 
@@ -97,9 +99,17 @@ fn layers_run_in_the_tables_order_and_holes_on_their_own_layer_stay_holes() {
         ],
         ..Features::default()
     };
-    let toolpath = openlaser_prep::prepare(&drawing, &dragged).unwrap();
-    let layers: Vec<_> = toolpath.contours.iter().map(|c| c.layer.as_str()).collect();
-    assert_eq!(layers, ["Outer", "Etch", "Inner"]);
+    let layers = |features: &Features| -> Vec<String> {
+        let toolpath = openlaser_prep::prepare(&drawing, features).unwrap();
+        toolpath.contours.into_iter().map(|c| c.layer).collect()
+    };
+    assert_eq!(layers(&dragged), ["Etch", "Inner", "Outer"], "an outline waits for its holes");
+    // Picked by hand, the order is the operator's.
+    let picked = Features {
+        order: CutOrder { strategy: OrderStrategy::Manual(vec![0, 1, 2]), ..CutOrder::default() },
+        ..dragged
+    };
+    assert_eq!(layers(&picked), ["Outer", "Etch", "Inner"]);
 }
 
 /// An engraved logo: the marked layer's closed shapes become one zigzag

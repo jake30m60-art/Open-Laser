@@ -49,18 +49,21 @@ fn check_lead(name: &'static str, lead: Lead) -> Result<()> {
     Ok(())
 }
 
-/// The contour with its leads attached and tagged. `counterclockwise` is
-/// the winding of the contour as it runs; with it and the side, the leads
-/// know which way is into the waste.
+/// The contour with its leads attached and tagged. `whole` is the contour
+/// before its seam was treated: a gap or an overcut ends the cut somewhere
+/// else, but leaves the corners and the waste where they are.
+/// `counterclockwise` is the winding of the contour as it runs; with it and
+/// the side, the leads know which way is into the waste.
 pub(crate) fn attached(
     segments: Vec<PreparedSegment>,
+    whole: &[Curve],
     leads: Option<&Leads>,
     closed: bool,
     hole: bool,
     counterclockwise: bool,
 ) -> Vec<PreparedSegment> {
     let Some(leads) = leads else { return segments };
-    if (leads.closed_only && !closed) || segments.is_empty() {
+    if (leads.closed_only && !closed) || segments.is_empty() || whole.is_empty() {
         return segments;
     }
     let inside = match leads.side {
@@ -72,44 +75,57 @@ pub(crate) fn attached(
     let side = if counterclockwise == inside { 1. } else { -1. };
     let first = segments[0].curve;
     let last = segments[segments.len() - 1].curve;
-    // Inside a closed contour a lead longer than the hole allows would cut
-    // into the part on the far side: shrink it until it fits.
-    let fit = if closed && inside { Some(outline(&segments)) } else { None };
+    // A lead longer than a hole or a notch allows would cut into the part on
+    // the far side: shrink it until it fits.
     let clearance = leads.clearance.map_or(LEAD_CLEARANCE_MM, |c| c.0.max(0.));
-    let fit_lead =
-        |lead: Lead, anchor: Point, tangent: Point, entry: bool, line_along: Option<Point>| {
-            let Some(polygon) = fit.as_deref() else { return lead };
-            fitted(lead, polygon, clearance, |l| match line_along {
-                Some(b) if l.shape == LeadShape::Line => {
-                    let far = anchor + b * l.length.0;
-                    vec![if entry {
-                        Curve::Line { start: far, end: anchor }
-                    } else {
-                        Curve::Line { start: anchor, end: far }
-                    }]
-                }
-                _ => shape(l, anchor, tangent, side, entry),
-            })
-        };
+    let waste = closed.then(|| Waste { polygon: outline(whole), inside, clearance });
     // A closed contour starting in a corner: a straight lead comes in along
     // the bisector of the corner on the waste side, so it lies in a hole and
     // outside an outline whichever way the corner turns.
-    let bisector = if closed { corner(last.tangent(1.), first.tangent(0.), side) } else { None };
-    let entry =
-        leads.entry.map(|lead| fit_lead(lead, first.start(), first.tangent(0.), true, bisector));
-    let exit = leads.exit.map(|lead| fit_lead(lead, last.end(), last.tangent(1.), false, bisector));
-    let entry = entry.map_or_else(Vec::new, |lead| match bisector {
-        Some(b) if lead.shape == LeadShape::Line => {
-            vec![Curve::Line { start: first.start() + b * lead.length.0, end: first.start() }]
+    let turn = if closed {
+        corner(whole[whole.len() - 1].tangent(1.), whole[0].tangent(0.), side)
+    } else {
+        None
+    };
+    let placed = |lead: Lead, anchor: Point, tangent: Point, entry: bool| {
+        // Only what meets the contour in that corner takes its bisector: a
+        // gap or an overcut ends beside it.
+        let bisector = turn.filter(|_| anchor.distance(whole[0].start()) < AT_THE_START_MM);
+        let straight = |b: Point, length: f64| {
+            let far = anchor + b * length;
+            let (start, end) = if entry { (far, anchor) } else { (anchor, far) };
+            vec![Curve::Line { start, end }]
+        };
+        let asked = |k: f64| match bisector {
+            Some(b) if lead.shape == LeadShape::Line => straight(b, lead.length.0 * k),
+            _ => shape(scaled(lead, k), anchor, tangent, side, entry),
+        };
+        let Some(waste) = &waste else { return asked(1.) };
+        let away = match bisector {
+            Some(b) if lead.shape == LeadShape::Line => b,
+            _ => tangent.rotated(FRAC_PI_2) * (1. / tangent.norm().max(f64::MIN_POSITIVE)),
+        };
+        let place = Place { anchor, away, entry };
+        let scale = waste.fit(place, asked);
+        let mut curves = asked(scale);
+        // An arc runs in alongside the edge, which a narrow corner has no
+        // room for: there a straight lead comes in between the edges.
+        if let Some(b) = bisector.filter(|_| lead.shape != LeadShape::Line && scale < 0.5) {
+            let reach = if lead.shape == LeadShape::Arc { lead.radius.0 } else { lead.length.0 };
+            let between = |k: f64| straight(b, reach * k);
+            let other = between(waste.fit(Place { away: b, ..place }, between));
+            if waste.pierce(place, &other) > waste.pierce(place, &curves) {
+                curves = other;
+            }
         }
-        _ => shape(lead, first.start(), first.tangent(0.), side, true),
-    });
-    let exit = exit.map_or_else(Vec::new, |lead| match bisector {
-        Some(b) if lead.shape == LeadShape::Line => {
-            vec![Curve::Line { start: last.end(), end: last.end() + b * lead.length.0 }]
-        }
-        _ => shape(lead, last.end(), last.tangent(1.), side, false),
-    });
+        let length: f64 = curves.iter().map(Curve::length).sum();
+        if length < SHORTEST_LEAD_MM { Vec::new() } else { curves }
+    };
+    let entry = leads
+        .entry
+        .map_or_else(Vec::new, |lead| placed(lead, first.start(), first.tangent(0.), true));
+    let exit =
+        leads.exit.map_or_else(Vec::new, |lead| placed(lead, last.end(), last.tangent(1.), false));
     let tag = |role| SegmentProcess { lead: Some(role), ..SegmentProcess::default() };
     let mut all: Vec<_> =
         entry.into_iter().map(|curve| PreparedSegment::new(curve, tag(LeadRole::Entry))).collect();
@@ -118,19 +134,22 @@ pub(crate) fn attached(
     all
 }
 
+/// How near its start a cut must end to end in the same corner.
+const AT_THE_START_MM: f64 = 0.01;
+
 /// The closed contour as a polygon, a few points per curve.
-fn outline(segments: &[PreparedSegment]) -> Vec<Point> {
-    segments
+fn outline(curves: &[Curve]) -> Vec<Point> {
+    curves
         .iter()
-        .flat_map(|s| {
+        .flat_map(|curve| {
             // About every half millimetre, so an arc stays within a few
             // microns of its chords.
-            let steps = if matches!(s.curve, Curve::Line { .. }) {
+            let steps = if matches!(curve, Curve::Line { .. }) {
                 1
             } else {
-                (16..512u32).find(|n| f64::from(*n) * 0.5 >= s.curve.length()).unwrap_or(512)
+                (16..512u32).find(|n| f64::from(*n) * 0.5 >= curve.length()).unwrap_or(512)
             };
-            (0..steps).map(move |i| s.curve.point(f64::from(i) / f64::from(steps)))
+            (0..steps).map(move |i| curve.point(f64::from(i) / f64::from(steps)))
         })
         .collect()
 }
@@ -160,60 +179,105 @@ fn distance_to_polygon(polygon: &[Point], p: Point) -> f64 {
 /// How far a lead's free end stays off a hole's contour unless the job says.
 const LEAD_CLEARANCE_MM: f64 = 0.5;
 
-/// `lead`, scaled down until every point of it lies in `polygon` and its
-/// free end keeps clear of the contour; unchanged when it already fits.
-fn fitted(
-    lead: Lead,
-    polygon: &[Point],
-    clearance: f64,
-    curves: impl Fn(Lead) -> Vec<Curve>,
-) -> Lead {
-    if polygon.len() < 3 {
-        return lead;
+/// A lead shorter than this pierces on the edge as if it were not there, and
+/// its arcs are too small to run.
+const SHORTEST_LEAD_MM: f64 = 0.05;
+
+fn scaled(lead: Lead, k: f64) -> Lead {
+    Lead { length: Millimeters(lead.length.0 * k), radius: Millimeters(lead.radius.0 * k), ..lead }
+}
+
+/// Where one lead meets its contour.
+#[derive(Clone, Copy)]
+struct Place {
+    anchor: Point,
+    /// The direction straight off the edge there.
+    away: Point,
+    entry: bool,
+}
+
+impl Place {
+    /// The end of the lead away from the contour.
+    fn free_end(self, lead: &[Curve]) -> Point {
+        let end =
+            if self.entry { lead.first().map(Curve::start) } else { lead.last().map(Curve::end) };
+        end.unwrap_or(self.anchor)
     }
-    let scaled = |k: f64| Lead {
-        length: Millimeters(lead.length.0 * k),
-        radius: Millimeters(lead.radius.0 * k),
-        ..lead
-    };
-    let fits = |k: f64| {
-        let all = curves(scaled(k));
-        let points: Vec<Point> = all
-            .iter()
+}
+
+/// Where the leads of a closed contour may run.
+struct Waste {
+    polygon: Vec<Point>,
+    /// Whether the waste is inside the contour rather than around it.
+    inside: bool,
+    /// How far a lead's free end stays off the contour.
+    clearance: f64,
+}
+
+impl Waste {
+    /// How far off the contour a lead pierces, or stops.
+    fn pierce(&self, place: Place, lead: &[Curve]) -> f64 {
+        distance_to_polygon(&self.polygon, place.free_end(lead))
+    }
+
+    /// Whether every point of a lead lies in the waste.
+    fn holds(&self, lead: &[Curve]) -> bool {
+        lead.iter()
             .flat_map(|c| {
                 (1..8).map(move |i| c.point(f64::from(i) / 8.)).chain([c.start(), c.end()])
             })
-            .collect();
-        // The free end keeps `clearance` from the contour, or as much as the
-        // lead holds off a straight edge where it is shorter: an arc lead
-        // runs alongside the contour on purpose.
-        let anchor = polygon[0];
-        // The tangent at the anchor, across it so a curve does not tilt it.
-        let along = polygon[1] - polygon[polygon.len() - 1];
-        let free = all.first().map(Curve::start).zip(all.last().map(Curve::end));
-        let clear = free.is_none_or(|(a, b)| {
-            let far = if (a - anchor).norm() > (b - anchor).norm() { a } else { b };
-            let off_edge = if along.norm() > 1e-9 {
-                (far - anchor).cross(along).abs() / along.norm()
-            } else {
-                0.
-            };
-            distance_to_polygon(polygon, far) >= clearance.min(off_edge * 0.5)
-        });
-        clear
-            && points
-                .iter()
-                .all(|p| inside_polygon(polygon, *p) || distance_to_polygon(polygon, *p) < 0.02)
-    };
-    if fits(1.) {
-        return lead;
+            .all(|p| {
+                inside_polygon(&self.polygon, p) == self.inside
+                    || distance_to_polygon(&self.polygon, p) < 0.02
+            })
     }
-    let (mut lo, mut hi) = (0., 1.);
-    for _ in 0..20 {
-        let mid = f64::midpoint(lo, hi);
-        if fits(mid) { lo = mid } else { hi = mid }
+
+    /// Whether the free end keeps the clearance from the contour, or as much
+    /// as the lead holds off a straight edge where it is shorter: an arc
+    /// lead runs alongside the contour on purpose.
+    fn clear(&self, place: Place, lead: &[Curve]) -> bool {
+        let off_edge = (place.free_end(lead) - place.anchor).dot(place.away).abs();
+        self.pierce(place, lead) >= self.clearance.min(off_edge * 0.5)
     }
-    scaled(lo)
+
+    /// The largest scale up to one at which the `lead` lies in the waste
+    /// with its free end clear of the contour. Where no size is clear, as in
+    /// a sharp corner, the one whose free end keeps farthest off it.
+    fn fit(&self, place: Place, lead: impl Fn(f64) -> Vec<Curve>) -> f64 {
+        const STEPS: u32 = 20;
+        let step = |i: u32| f64::from(i) / f64::from(STEPS);
+        let fits = |k: f64| {
+            let curves = lead(k);
+            self.clear(place, &curves) && self.holds(&curves)
+        };
+        if self.polygon.len() < 3 || fits(1.) {
+            return 1.;
+        }
+        // Next to the tip of a corner there is less room than farther in, so
+        // the sizes are tried from the largest down.
+        let (mut lo, mut hi) = (1..STEPS)
+            .rev()
+            .find(|&i| fits(step(i)))
+            .map_or((0., step(1)), |i| (step(i), step(i + 1)));
+        for _ in 0..16 {
+            let mid = f64::midpoint(lo, hi);
+            if fits(mid) { lo = mid } else { hi = mid }
+        }
+        if lo >= step(1) {
+            return lo;
+        }
+        (1..=STEPS)
+            .map(|i| (step(i), lead(step(i))))
+            .filter(|(_, curves)| self.holds(curves))
+            .map(|(k, curves)| (k, self.pierce(place, &curves)))
+            .fold(
+                (lo, self.pierce(place, &lead(lo))),
+                |best, next| {
+                    if next.1 > best.1 { next } else { best }
+                },
+            )
+            .0
+    }
 }
 
 /// The unit bisector into the waste of a corner where travel turns from
@@ -276,9 +340,10 @@ mod tests {
         hole: bool,
         counterclockwise: bool,
     ) -> (Vec<Curve>, Vec<SegmentProcess>) {
+        let whole = curves.clone();
         let segments =
             curves.into_iter().zip(processes).map(|(c, p)| PreparedSegment::new(c, p)).collect();
-        super::attached(segments, leads, closed, hole, counterclockwise)
+        super::attached(segments, &whole, leads, closed, hole, counterclockwise)
             .into_iter()
             .map(|s| (s.curve, s.process))
             .unzip()
@@ -425,6 +490,156 @@ mod tests {
             }
             let entry = curves.first().unwrap();
             assert!(entry.start().norm() > 0.1, "{shape:?} lead is not collapsed to nothing");
+        }
+    }
+
+    /// The leads of a contour starting in its first corner, as cut: a hole,
+    /// or the outline of a part.
+    fn round(points: &[[f64; 2]], shape: LeadShape, hole: bool) -> (Vec<Point>, Vec<Vec<Curve>>) {
+        let ring: Vec<Point> = points.iter().map(|p| Point::new(p[0], p[1])).collect();
+        let segments: Vec<PreparedSegment> = (0..ring.len())
+            .map(|i| Curve::Line { start: ring[i], end: ring[(i + 1) % ring.len()] })
+            .map(|curve| PreparedSegment::new(curve, SegmentProcess::default()))
+            .collect();
+        let turning: f64 =
+            (0..ring.len()).map(|i| ring[i].cross(ring[(i + 1) % ring.len()])).sum::<f64>();
+        let whole: Vec<Curve> = segments.iter().map(|s| s.curve).collect();
+        let cut = super::attached(segments, &whole, Some(&leads(shape)), true, hole, turning > 0.);
+        let of = |role| {
+            cut.iter().filter(|s| s.process.lead == Some(role)).map(|s| s.curve).collect::<Vec<_>>()
+        };
+        (ring, vec![of(LeadRole::Entry), of(LeadRole::Exit)])
+    }
+
+    fn on_side(ring: &[Point], lead: &[Curve], inside: bool) -> bool {
+        lead.iter()
+            .flat_map(|c| (0..=16).map(|i| c.point(f64::from(i) / 16.)))
+            .all(|p| inside_polygon(ring, p) == inside || distance_to_polygon(ring, p) < 0.021)
+    }
+
+    /// In the corner of a small cut-out an arc finds no room: the lead comes
+    /// in between the edges instead, and still pierces well off both.
+    #[test]
+    fn leads_from_a_corner_pierce_off_the_edges() {
+        // Each with how far off its edges a lead as long as asked can pierce.
+        let shapes: [(&[[f64; 2]], f64); 5] = [
+            (&[[0., 0.], [6., 0.], [3., 5.2]], 0.49),
+            (&[[0., 0.], [3., 5.2], [6., 0.]], 0.49),
+            (&[[0., 0.], [7., 1.], [7., -1.]], 0.28),
+            (&[[0., 0.], [5., 0.], [5., 5.], [0., 5.]], 0.49),
+            (&[[0., 0.], [1.2, 0.], [0.6, 1.]], 0.25),
+        ];
+        for (ring, room) in shapes {
+            for kind in [LeadShape::Line, LeadShape::LineArc, LeadShape::Arc] {
+                let (ring, leads) = round(ring, kind, true);
+                for (lead, entry) in leads.iter().zip([true, false]) {
+                    let free = if entry { lead[0].start() } else { lead[lead.len() - 1].end() };
+                    let off = distance_to_polygon(&ring, free);
+                    assert!(on_side(&ring, lead, true), "{kind:?} runs into the part: {ring:?}");
+                    // An arc of 1 mm reaches half as far as a line of 2 mm.
+                    let asked = if kind == LeadShape::Arc { room * 0.5 } else { room };
+                    assert!(off >= asked, "{kind:?} pierces {off} off {ring:?}");
+                }
+            }
+        }
+    }
+
+    /// An outline starting in a notch has no more room there than a hole.
+    #[test]
+    fn leads_of_an_outline_stay_out_of_the_part() {
+        let notch = [[5., 2.], [6., 0.], [10., 0.], [10., 10.], [0., 10.], [0., 0.], [4., 0.]];
+        for kind in [LeadShape::Line, LeadShape::LineArc, LeadShape::Arc] {
+            let (ring, leads) = round(&notch, kind, false);
+            for lead in &leads {
+                assert!(!lead.is_empty());
+                assert!(on_side(&ring, lead, false), "{kind:?} runs into the part");
+            }
+        }
+        // Anywhere else it is cut as asked.
+        let square = [[0., 0.], [10., 0.], [10., 10.], [0., 10.]];
+        let (_, leads) = round(&square, LeadShape::LineArc, false);
+        assert_eq!(leads[0].len(), 2);
+        assert!((leads[0][0].length() - 2.).abs() < 1e-9);
+    }
+
+    /// A gap ends the cut before the start and an overcut after it. Neither
+    /// makes a corner where the contour runs on smoothly, nor hides one.
+    #[test]
+    fn a_gap_or_an_overcut_leaves_the_leads_where_they_are() {
+        use openlaser_core::features::Seam;
+        let slot = |from: usize| {
+            let line = |a: [f64; 2], b: [f64; 2]| Curve::Line {
+                start: Point::new(a[0], a[1]),
+                end: Point::new(b[0], b[1]),
+            };
+            let end = |x: f64, start_angle: f64| Curve::Arc {
+                center: Point::new(x, 0.),
+                radius: 4.,
+                start_angle,
+                sweep: std::f64::consts::PI,
+            };
+            // A slot starting where its round end runs into the straight,
+            // and a square starting in a corner.
+            [
+                vec![
+                    line([0., -4.], [20., -4.]),
+                    end(20., -FRAC_PI_2),
+                    line([20., 4.], [0., 4.]),
+                    end(0., FRAC_PI_2),
+                ],
+                vec![
+                    line([0., 0.], [20., 0.]),
+                    line([20., 0.], [20., 20.]),
+                    line([20., 20.], [0., 20.]),
+                    line([0., 20.], [0., 0.]),
+                ],
+            ][from]
+                .clone()
+        };
+        let leads = Leads {
+            entry: Some(Lead { angle: Degrees(45.), ..lead(LeadShape::Line) }),
+            exit: Some(Lead { angle: Degrees(45.), ..lead(LeadShape::Line) }),
+            ..leads(LeadShape::Line)
+        };
+        for which in 0..2 {
+            let whole = slot(which);
+            let ring = outline(&whole);
+            let cut = |seam: Seam| {
+                let plain: Vec<_> = whole
+                    .iter()
+                    .map(|c| PreparedSegment::new(*c, SegmentProcess::default()))
+                    .collect();
+                let seamed = crate::shape::seamed(&plain, seam, true).unwrap();
+                let all = super::attached(seamed, &whole, Some(&leads), true, true, true);
+                let of = |role| {
+                    all.iter().find(|s| s.process.lead == Some(role)).map(|s| s.curve).unwrap()
+                };
+                (of(LeadRole::Entry), of(LeadRole::Exit))
+            };
+            let (sealed, _) = cut(Seam::Seal);
+            for seam in [
+                Seam::Gap(Millimeters(1.)),
+                Seam::Overcut(Millimeters(1.)),
+                Seam::Overcut(Millimeters(23.)),
+            ] {
+                let (entry, exit) = cut(seam);
+                assert!(
+                    entry.start().distance(sealed.start()) < 1e-9,
+                    "{which} {seam:?}: {entry:?}"
+                );
+                assert!(on_side(&ring, &[exit], true), "{which} {seam:?} runs into the part");
+                assert!(exit.length() > 0.5, "{which} {seam:?} loses its exit: {exit:?}");
+            }
+        }
+    }
+
+    /// A cut-out too small for any lead gets none, rather than one of no
+    /// length that the machine refuses.
+    #[test]
+    fn a_speck_has_no_leads() {
+        for kind in [LeadShape::Line, LeadShape::LineArc, LeadShape::Arc] {
+            let (_, leads) = round(&[[0., 0.], [0.05, 0.], [0.025, 0.05]], kind, true);
+            assert!(leads.iter().all(Vec::is_empty), "{kind:?}: {leads:?}");
         }
     }
 

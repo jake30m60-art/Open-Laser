@@ -10,8 +10,11 @@
   import { server } from '../stores/server.svelte';
   import { ui } from '../stores/ui.svelte';
   import { explain } from '../lib/format';
+  import { notice } from '../lib/notice';
   import { needsReview } from '../lib/import-review';
   import { macMetadata } from '../lib/files';
+  import { listed, shownTags } from '../lib/library-parts';
+  import { offerPartRepair } from '../lib/part-repair';
 
   /** With `more`, the rarer imports sit in a menu with those actions. */
   let { more }: { more?: MenuItem[] } = $props();
@@ -70,7 +73,7 @@
     let added = 0, existing = 0, skipped = 0;
     const errors: string[] = [];
     const warnings: string[] = [];
-    const known = new Set(server.doc?.library.parts.map((p) => p.id));
+    const known = new Set(server.doc?.library.parts.filter(listed).map((p) => p.id));
     for (const file of files) {
       if (cancelled) break;
       try {
@@ -82,7 +85,10 @@
         } else {
           const { id, warnings: messages = [] } = await api.importPart(file.name, bytes, options);
           // A reviewed file's notices were read in its review.
-          if (!needsReview(review)) warnings.push(...messages.map((message) => `${file.name}: ${message}`));
+          if (!needsReview(review)) warnings.push(...messages.map((message) => `${file.name}: ${notice(message)}`));
+          // Taken off the lists when it was overwritten, it is wanted again.
+          const before = server.doc?.library.parts.find((p) => p.id === id);
+          if (before && !listed(before)) await api.updatePart(id, { tags: shownTags(before.tags, true) });
           if (known.has(id)) existing += 1; else { added += 1; known.add(id); }
           ui.selected = id;
         }
@@ -93,6 +99,8 @@
     importing = null;
     failed = errors;
     notes = warnings;
+    // A single drawing with something wrong in it can be put right at once.
+    if (files.length === 1 && added + existing === 1 && await offerPartRepair(ui.selected!)) return;
     ui.say(t("{0} added · {1} already in library{2}{3}{4}", added, existing, skipped ? ` · ${t('{0} skipped', skipped)}` : '', errors.length ? ` · ${t('{0} failed', errors.length)}` : '', remaining ? ` · ${t('{0} not imported', remaining)}` : ''));
   }
 </script>

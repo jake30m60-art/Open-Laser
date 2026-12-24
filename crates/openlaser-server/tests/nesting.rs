@@ -6,11 +6,14 @@ mod common;
 
 use common::start;
 use openlaser_core::LaserMode;
-use openlaser_core::features::Features;
-use openlaser_core::geometry::{Contour, Curve, Drawing, Point, Transform};
+use openlaser_core::features::{Features, Lead, LeadShape, Leads, StartPosition};
+use openlaser_core::geometry::{Bounds, Contour, Curve, Drawing, Point, Transform};
 use openlaser_core::nesting::{NestRotation, NestSettings};
+use openlaser_core::units::{Degrees, Millimeters};
 use openlaser_library::placement::Placement;
-use openlaser_server::coordinator::{NewRecipe, Shared, Values};
+use openlaser_server::coordinator::{NewRecipe, RecipeChange, Shared, Values};
+use openlaser_server::document::PathKind;
+use openlaser_server::draft::Draft;
 use openlaser_server::nesting::{
     self, NestRequest, NestView, PartQuantity, StockChoice, StockSource,
 };
@@ -499,6 +502,7 @@ async fn a_parts_own_machining_follows_every_copy() {
             contours: part.clone(),
             own: vec![openlaser_core::features::MachiningPart::Start],
             machining: openlaser_core::features::Machining::default(),
+            inner: None,
         }];
         c.set_features(features).unwrap();
     }
@@ -514,6 +518,213 @@ async fn a_parts_own_machining_follows_every_copy() {
     let own = &draft.current.features.contour_machining;
     assert_eq!(own.len(), 1);
     assert_eq!(own[0].contours.len(), 6, "both contours of all three copies");
+    drop(c);
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
+
+/// Across the grain means across the drawing's: nested once more, parts stay
+/// as they lie instead of turning lengthwise again.
+#[tokio::test]
+async fn parts_laid_across_the_grain_stay_across() {
+    let (_sim, shared) = start("nest-across").await;
+    setup(&shared).await;
+    for round in 1..=3 {
+        let revision = shared.lock().await.document().draft_revision;
+        let settings = NestSettings { rotation: NestRotation::Across, ..request().settings };
+        let wanted = NestRequest { contours: Vec::new(), quantity: 1, settings, ..request() };
+        let task = nesting::start(&shared, revision, wanted).await.unwrap();
+        let view = finished(&shared, task.id).await;
+        assert!(view.error.is_none(), "{:?}", view.error);
+        nesting::apply(&shared, task.id).await.unwrap();
+        machine::prepare(&shared).await.unwrap();
+        let c = shared.lock().await;
+        let sizes: Vec<_> = parts(c.draft.as_ref().unwrap())
+            .iter()
+            .map(|b| [(b.max.x - b.min.x).round(), (b.max.y - b.min.y).round()])
+            .collect();
+        assert!(sizes.contains(&[20., 30.]) && !sizes.contains(&[30., 20.]), "{round}: {sizes:?}");
+    }
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
+
+/// How far the parts of a draft reach.
+fn parts(draft: &Draft) -> Vec<Bounds> {
+    let placed = openlaser_server::draft::place(draft.drawing().unwrap(), &draft.current.placed);
+    let mut parts = Vec::new();
+    for group in &draft.groups {
+        let bounds = group.iter().filter_map(|&i| placed.contours[i].bounds());
+        parts.push(bounds.reduce(Bounds::union).unwrap());
+    }
+    parts
+}
+
+/// How far a point lies beside a part's extent.
+fn gap(part: &Bounds, [x, y]: [f64; 2]) -> f64 {
+    let dx = (part.min.x - x).max(x - part.max.x).max(0.);
+    dx.hypot((part.min.y - y).max(y - part.max.y).max(0.))
+}
+
+/// Leads take room only where they lie: parts keep the set spacing from
+/// each other and from every other part's leads, no more.
+#[tokio::test]
+async fn copies_lie_at_the_set_spacing_with_room_for_their_leads() {
+    let (_sim, shared) = start("nest-leads").await;
+    setup(&shared).await;
+    let groups = shared.lock().await.draft.as_ref().unwrap().groups.clone();
+    let part = groups.iter().find(|g| g.len() == 1).unwrap().clone();
+    {
+        let mut c = shared.lock().await;
+        let mut features = c.draft.as_ref().unwrap().current.features.clone();
+        features.leads = Some(Leads {
+            entry: Some(Lead {
+                shape: LeadShape::Line,
+                length: Millimeters(6.),
+                radius: Millimeters(0.),
+                angle: Degrees(60.),
+            }),
+            ..Leads::default()
+        });
+        features.start.position = StartPosition::Automatic;
+        c.set_features(features).unwrap();
+    }
+    machine::prepare(&shared).await.unwrap();
+    let revision = shared.lock().await.document().draft_revision;
+    let wanted = NestRequest {
+        contours: part,
+        quantity: 20,
+        settings: NestSettings { spacing: 2., rotation: NestRotation::Any, ..request().settings },
+        ..request()
+    };
+    let task = nesting::start(&shared, revision, wanted).await.unwrap();
+    let view = finished(&shared, task.id).await;
+    assert!(view.error.is_none(), "{:?}", view.error);
+    nesting::apply(&shared, task.id).await.unwrap();
+    machine::prepare(&shared).await.unwrap();
+    machine::compile(&shared, false).await.unwrap();
+    let c = shared.lock().await;
+    let draft = c.draft.as_ref().unwrap();
+    assert!(draft.error.is_none() && draft.compiled.is_some(), "{:?}", draft.error);
+    let bounds = parts(draft);
+    let mut nearest = f64::INFINITY;
+    for (i, a) in bounds.iter().enumerate() {
+        for b in &bounds[i + 1..] {
+            let dx = (b.min.x - a.max.x).max(a.min.x - b.max.x).max(0.);
+            let dy = (b.min.y - a.max.y).max(a.min.y - b.max.y).max(0.);
+            nearest = nearest.min(dx.hypot(dy));
+        }
+    }
+    assert!((2. - 1e-3..2.3).contains(&nearest), "{nearest}");
+    let mut leads = 0;
+    for path in &draft.preview.as_ref().unwrap().contours {
+        let own = draft.groups.iter().position(|g| g.contains(&path.sources[0])).unwrap();
+        for lead in path.paths.iter().filter(|p| p.kind == PathKind::LeadIn) {
+            leads += 1;
+            for point in &lead.points {
+                for (i, other) in bounds.iter().enumerate().filter(|(i, _)| *i != own) {
+                    assert!(gap(other, *point) >= 2. - 1e-3, "lead of {own} beside {i}");
+                }
+            }
+        }
+    }
+    assert!(leads >= 20, "{leads}");
+    drop(c);
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
+
+/// A material that cleans its pierces burns a circle round each of them,
+/// wide enough here to leave the part even from the hole: the circles keep
+/// their distance from the other parts and from the edge of the sheet.
+#[tokio::test]
+async fn cleaned_pierces_keep_off_other_parts_and_the_edge() {
+    let (_sim, shared) = start("nest-cleaning").await;
+    setup(&shared).await;
+    {
+        let mut c = shared.lock().await;
+        let recipe = c.draft.as_ref().unwrap().current.recipe.as_ref().unwrap().id.clone();
+        let attributes = [
+            ("ManuType", "2"),
+            ("EnableSmoothPierce", "0"),
+            ("CleanResidue_Enable", "1"),
+            ("CleanResidue_WorkR", "12"),
+            ("CleanResidue_WorkH", "8"),
+            ("CleanResidue_WorkV", "10"),
+            ("CleanResidue_WorkFocus", "0"),
+            ("CleanResidue_SpiralTimes", "2"),
+            ("CleanResidue_Power", "20"),
+            ("CleanResidue_Freq", "5000"),
+            ("CleanResidue_PeakCurrent", "50"),
+            ("CleanResidue_GasType", "5"),
+            ("CleanResidue_GasP", "5"),
+        ];
+        let stages = (0..3).flat_map(|i| {
+            [
+                ("DrillHeight", "2"),
+                ("DrillPower", "60"),
+                ("DrillFreq", "1000"),
+                ("BeforeLaserOffDelay", "200"),
+                ("GradualTime", "300"),
+                ("EnableGradualDrill", "0"),
+                ("DrillGasType", "5"),
+                ("DrillGasPressure", "5"),
+                ("DrillPeakCurrent", "100"),
+                ("AfterLaserOffDelay", "100"),
+            ]
+            .map(|(k, v)| (format!("{k}{i}"), v.to_owned()))
+        });
+        let attributes = attributes.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned()));
+        let attributes = attributes.chain(stages).collect();
+        c.update_recipe(&recipe, RecipeChange { attributes, ..Default::default() }).unwrap();
+        c.set_recipe(&recipe).unwrap();
+        let mut features = c.draft.as_ref().unwrap().current.features.clone();
+        let entry = Lead {
+            shape: LeadShape::Line,
+            length: Millimeters(3.),
+            radius: Millimeters(0.),
+            angle: Degrees(90.),
+        };
+        features.leads = Some(Leads { entry: Some(entry), ..Leads::default() });
+        c.set_features(features).unwrap();
+    }
+    machine::prepare(&shared).await.unwrap();
+    let (part, revision) = {
+        let c = shared.lock().await;
+        let groups = &c.draft.as_ref().unwrap().groups;
+        (groups.iter().find(|g| g.len() == 2).unwrap().clone(), c.document().draft_revision)
+    };
+    let wanted = NestRequest {
+        contours: part,
+        quantity: 6,
+        settings: NestSettings { spacing: 2., margin: 5., ..request().settings },
+        ..request()
+    };
+    let task = nesting::start(&shared, revision, wanted).await.unwrap();
+    let view = finished(&shared, task.id).await;
+    assert!(view.error.is_none(), "{:?}", view.error);
+    nesting::apply(&shared, task.id).await.unwrap();
+    machine::prepare(&shared).await.unwrap();
+    machine::compile(&shared, false).await.unwrap();
+    let c = shared.lock().await;
+    let draft = c.draft.as_ref().unwrap();
+    assert!(draft.error.is_none(), "{:?}", draft.error);
+    let parts = parts(draft);
+    let sheet = rect(0., 0., 240., 160.).bounds().unwrap();
+    let mut circles = 0;
+    for circle in &draft.compiled.as_ref().unwrap().view.moves {
+        if circle.kind != PathKind::Cleaning {
+            continue;
+        }
+        circles += 1;
+        let points = &circle.points;
+        let to = |part| points.iter().map(|p| gap(part, *p)).fold(f64::INFINITY, f64::min);
+        let mut near: Vec<f64> = parts.iter().map(to).collect();
+        near.sort_by(f64::total_cmp);
+        assert!(near[1] >= 2. - 1e-2, "a circle {near:?} from the parts");
+        for &[x, y] in points {
+            let edge = (x - sheet.min.x).min(sheet.max.x - x).min(y - sheet.min.y);
+            assert!(edge.min(sheet.max.y - y) >= 5. - 1e-2, "a circle by the edge at {x} {y}");
+        }
+    }
+    assert!(circles >= 12, "{circles}");
     drop(c);
     openlaser_server::shutdown(&shared).await.unwrap();
 }

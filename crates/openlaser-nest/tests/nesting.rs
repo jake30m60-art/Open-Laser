@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "known geometry fixtures")]
 
-use openlaser_core::geometry::{Contour, Curve, Point};
+use openlaser_core::geometry::{Contour, Curve, Point, Transform};
 use openlaser_core::nesting::{NestRotation, NestSettings, NestStock, Nesting};
 use openlaser_nest::{Item, Request, Sheet, SheetLimit, nest};
 use std::sync::atomic::AtomicBool;
@@ -41,7 +41,8 @@ fn remnant_overflow_uses_fresh_stock_and_preserves_every_copy() {
     input.stock = rect(0., 0., 100., 60.);
     input.cutouts = vec![rect(0., 0., 75., 60.)];
     input.rectangular = false;
-    input.items = vec![Item { contours: vec![rect(0., 0., 15., 15.)], quantity: 16 }];
+    input.items =
+        vec![Item { contours: vec![rect(0., 0., 15., 15.)], leads: Vec::new(), quantity: 16 }];
     input.settings = NestSettings {
         remnant_clearance: 0.,
         spacing: 2.,
@@ -164,6 +165,7 @@ fn request() -> Request {
                     }],
                 },
             ],
+            leads: Vec::new(),
             quantity: 6,
         }],
         settings: NestSettings {
@@ -184,7 +186,8 @@ fn request() -> Request {
 #[test]
 fn copies_beyond_the_preparation_limit_start_a_new_sheet() {
     let mut input = request();
-    input.items = vec![Item { contours: vec![rect(0., 0., 10., 10.)], quantity: 5 }];
+    input.items =
+        vec![Item { contours: vec![rect(0., 0., 10., 10.)], leads: Vec::new(), quantity: 5 }];
     input.sheet_limit = SheetLimit { contours: 2, curves: 100_000 };
     let sheets = openlaser_nest::nest_sheets(
         &input,
@@ -227,7 +230,8 @@ fn copies_beyond_the_preparation_limit_start_a_new_sheet() {
 fn compaction_never_loosens_the_first_fit() {
     let mut input = request();
     input.stock = rect(0., 0., 600., 400.);
-    input.items = vec![Item { contours: vec![rect(0., 0., 120., 70.)], quantity: 8 }];
+    input.items =
+        vec![Item { contours: vec![rect(0., 0., 120., 70.)], leads: Vec::new(), quantity: 8 }];
     input.settings = NestSettings {
         spacing: 3.,
         margin: 3.,
@@ -260,8 +264,8 @@ fn a_single_column_sheet_keeps_its_first_fit() {
     let mut input = request();
     input.stock = rect(0., 0., 120., 80.);
     input.items = vec![
-        Item { contours: vec![rect(0., 0., 40., 20.)], quantity: 1 },
-        Item { contours: vec![rect(0., 0., 30., 30.)], quantity: 1 },
+        Item { contours: vec![rect(0., 0., 40., 20.)], leads: Vec::new(), quantity: 1 },
+        Item { contours: vec![rect(0., 0., 30., 30.)], leads: Vec::new(), quantity: 1 },
     ];
     input.settings = NestSettings {
         spacing: 3.,
@@ -286,8 +290,11 @@ fn a_single_column_sheet_keeps_its_first_fit() {
 #[test]
 fn a_running_search_shows_each_sheet_as_it_stands() {
     let mut input = request();
-    input.items = vec![Item { contours: vec![rect(0., 0., 20., 12.)], quantity: 30 }];
-    input.time_limit = Duration::from_secs(2);
+    input.items = vec![
+        Item { contours: vec![rect(0., 0., 20., 12.)], leads: Vec::new(), quantity: 28 },
+        Item { contours: vec![rect(0., 0., 37., 23.)], leads: Vec::new(), quantity: 2 },
+    ];
+    input.time_limit = Duration::from_secs(3);
     let shown = std::sync::Mutex::new(Vec::new());
     let sheets = openlaser_nest::nest_sheets(
         &input,
@@ -313,7 +320,7 @@ fn a_running_search_shows_each_sheet_as_it_stands() {
                 .layout
                 .placements
                 .iter()
-                .map(|p| p.transform.contour(&input.items[0].contours[0]).bounds().unwrap())
+                .map(|p| p.transform.contour(&input.items[p.item].contours[0]).bounds().unwrap())
                 .collect();
             for (i, a) in copies.iter().enumerate() {
                 assert!(a.min.x >= stock.min.x - 1e-6 && a.max.x <= stock.max.x + 1e-6);
@@ -364,7 +371,8 @@ fn concave_stock_is_used_as_an_outline() {
     let mut input = request();
     input.stock = shape(&[[0., 0.], [100., 0.], [100., 35.], [35., 35.], [35., 100.], [0., 100.]]);
     input.rectangular = false;
-    input.items = vec![Item { contours: vec![rect(0., 0., 20., 20.)], quantity: 4 }];
+    input.items =
+        vec![Item { contours: vec![rect(0., 0., 20., 20.)], leads: Vec::new(), quantity: 4 }];
     let result = nest(&input, &AtomicBool::new(false), |_, _| {}).unwrap();
     assert_eq!(result.placements.len(), 4);
     for p in result.placements {
@@ -385,6 +393,7 @@ fn a_finished_layout_can_be_nested_again_with_individual_parts() {
         .iter()
         .map(|p| Item {
             contours: input.items[p.item].contours.iter().map(|c| p.transform.contour(c)).collect(),
+            leads: Vec::new(),
             quantity: 1,
         })
         .collect();
@@ -422,7 +431,11 @@ fn impossible_and_cancelled_searches_return_no_partial_solution() {
 fn quantities_cannot_overflow_and_containment_requires_a_valid_margin() {
     let mut input = request();
     input.items[0].quantity = usize::MAX;
-    input.items.push(Item { contours: input.items[0].contours.clone(), quantity: 1 });
+    input.items.push(Item {
+        contours: input.items[0].contours.clone(),
+        leads: Vec::new(),
+        quantity: 1,
+    });
     assert!(
         nest(&input, &AtomicBool::new(false), |_, _| {})
             .unwrap_err()
@@ -435,6 +448,22 @@ fn quantities_cannot_overflow_and_containment_requires_a_valid_margin() {
     for margin in [f64::NAN, f64::INFINITY, -1.] {
         assert!(openlaser_nest::check_inside(&stock, std::slice::from_ref(&path), margin).is_err());
         assert!(openlaser_nest::check_polylines(&stock, [compiled.as_slice()], margin).is_err());
+    }
+}
+
+/// Rows fill a sheet right to its margin. The controller's path strays a
+/// hundredth of a millimetre from the drawn one and must still pass there.
+#[test]
+fn a_compiled_path_may_stray_a_little_from_a_part_at_the_margin() {
+    let stock = rect(0., 0., 100., 100.);
+    let compiled = |x: f64, margin: f64| {
+        let line = [[x, 10.], [x, 90.]];
+        openlaser_nest::check_polylines(&stock, [line.as_slice()], margin).is_ok()
+    };
+    for (margin, at) in [(4., 3.961), (0., 0.011)] {
+        openlaser_nest::check_inside(&stock, &[rect(at, 10., 20., 80.)], margin).unwrap();
+        assert!(compiled(at, margin) && compiled(at - 0.011, margin), "{margin}");
+        assert!(!compiled(at - 0.05, margin), "{margin}");
     }
 }
 
@@ -454,8 +483,8 @@ fn concave_crossing_is_rejected_even_when_segment_ends_are_inside() {
 fn chosen_sheets_fill_in_order_within_their_counts() {
     let mut input = request();
     input.items = vec![
-        Item { contours: vec![rect(0., 0., 70., 40.)], quantity: 1 },
-        Item { contours: vec![rect(0., 0., 15., 15.)], quantity: 3 },
+        Item { contours: vec![rect(0., 0., 70., 40.)], leads: Vec::new(), quantity: 1 },
+        Item { contours: vec![rect(0., 0., 15., 15.)], leads: Vec::new(), quantity: 3 },
     ];
     input.settings.rotation = NestRotation::Fixed;
     input.settings.spacing = 1.;
@@ -537,7 +566,7 @@ fn overlapping(boxes: &[[f64; 4]]) -> bool {
 fn thousands_of_copies_touch_in_a_grid_at_zero_spacing() {
     let mut input = request();
     input.stock = rect(0., 0., 1250., 625.);
-    let item = Item { contours: vec![rect(30., 40., 20., 10.)], quantity: 3000 };
+    let item = Item { contours: vec![rect(30., 40., 20., 10.)], leads: Vec::new(), quantity: 3000 };
     input.items = vec![item.clone()];
     input.settings = NestSettings {
         remnant_clearance: 0.,
@@ -565,7 +594,10 @@ fn thousands_of_copies_touch_in_a_grid_at_zero_spacing() {
         .filter(|a| boxes.iter().any(|b| (b[0] - a[2]).abs() < 1e-9 && (b[1] - a[1]).abs() < 1e-9))
         .count();
     assert!(touching > 2500, "{touching} copies touch their right neighbour");
-    assert!(boxes.iter().all(|b| b[0] >= 5. && b[1] >= 5. && b[2] <= 1245. && b[3] <= 620.));
+    // Within the margin, to a twentieth of a millimetre.
+    let edge = 5. - 0.05;
+    assert!(boxes.iter().all(|b| b[0] >= edge && b[1] >= edge));
+    assert!(boxes.iter().all(|b| b[2] <= 1250. - edge && b[3] <= 625. - edge));
     // A part-filled sheet fills columns from its start.
     assert!(boxes.iter().all(|b| b[2] <= 5.1 + 50. * 20.), "3000 copies take 50 columns");
 }
@@ -576,8 +608,8 @@ fn thousands_of_copies_touch_in_a_grid_at_zero_spacing() {
 fn grids_fill_whole_sheets_and_the_rest_is_searched_with_other_parts() {
     let mut input = request();
     input.stock = rect(0., 0., 211., 111.);
-    let small = Item { contours: vec![rect(0., 0., 20., 10.)], quantity: 190 };
-    let other = Item { contours: vec![rect(0., 0., 30., 30.)], quantity: 1 };
+    let small = Item { contours: vec![rect(0., 0., 20., 10.)], leads: Vec::new(), quantity: 190 };
+    let other = Item { contours: vec![rect(0., 0., 30., 30.)], leads: Vec::new(), quantity: 1 };
     input.items = vec![small.clone(), other];
     input.settings = NestSettings {
         remnant_clearance: 0.,
@@ -623,7 +655,8 @@ fn grids_fill_whole_sheets_and_the_rest_is_searched_with_other_parts() {
 #[test]
 fn many_copies_need_a_plain_rectangular_sheet() {
     let mut input = request();
-    input.items = vec![Item { contours: vec![rect(0., 0., 5., 5.)], quantity: 600 }];
+    input.items =
+        vec![Item { contours: vec![rect(0., 0., 5., 5.)], leads: Vec::new(), quantity: 600 }];
     input.rectangular = false;
     let error = openlaser_nest::nest_sheets(
         &input,
@@ -648,4 +681,295 @@ fn a_zero_length_path_piece_is_checked_where_it_lies() {
     };
     openlaser_nest::check_region(&stock, &[], &[dot(20.)], 1.).unwrap();
     assert!(openlaser_nest::check_region(&stock, &[], &[dot(99.5)], 1.).is_err());
+}
+
+/// Points along a path, close enough to measure distances by.
+fn trace(contour: &Contour) -> Vec<Point> {
+    contour.curves.iter().flat_map(|c| (0..=24).map(|i| c.point(f64::from(i) / 24.))).collect()
+}
+
+fn to_segment(p: Point, a: Point, b: Point) -> f64 {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let length = dx * dx + dy * dy;
+    let t = if length > 0. {
+        (((p.x - a.x) * dx + (p.y - a.y) * dy) / length).clamp(0., 1.)
+    } else {
+        0.
+    };
+    p.distance(Point::new(a.x + t * dx, a.y + t * dy))
+}
+
+fn gap(a: &[Point], b: &[Point]) -> f64 {
+    let one = |a: &[Point], b: &[Point]| {
+        a.iter()
+            .flat_map(|p| b.windows(2).map(|s| to_segment(*p, s[0], s[1])))
+            .fold(f64::INFINITY, f64::min)
+    };
+    one(a, b).min(one(b, a))
+}
+
+/// Every copy on a sheet: its item, its outline and its leads.
+fn laid(items: &[Item], sheet: &openlaser_nest::SheetSolution) -> Vec<(usize, Vec<Vec<Point>>)> {
+    sheet
+        .layout
+        .placements
+        .iter()
+        .map(|p| {
+            let item = &items[p.item];
+            let paths = item.contours.iter().take(1).chain(&item.leads);
+            (p.item, paths.map(|c| trace(&p.transform.contour(c))).collect())
+        })
+        .collect()
+}
+
+/// The least distance between any two copies, leads included, and how far
+/// to the right they reach.
+fn measured(copies: &[(usize, Vec<Vec<Point>>)]) -> (f64, f64) {
+    let mut least = f64::INFINITY;
+    for (i, (_, a)) in copies.iter().enumerate() {
+        for (_, b) in &copies[i + 1..] {
+            for a in a {
+                for b in b {
+                    least = least.min(gap(a, b));
+                }
+            }
+        }
+    }
+    let end = copies.iter().flat_map(|(_, p)| p.iter().flatten()).map(|p| p.x).fold(0., f64::max);
+    (least, end)
+}
+
+fn nested(input: &Request) -> Vec<openlaser_nest::SheetSolution> {
+    openlaser_nest::nest_sheets(
+        input,
+        &repeated(input),
+        &AtomicBool::new(false),
+        |_, _| {},
+        |_, _| {},
+    )
+    .unwrap()
+}
+
+fn dense(items: Vec<Item>, width: f64, height: f64, spacing: f64, margin: f64) -> Request {
+    Request {
+        stock: rect(0., 0., width, height),
+        items,
+        settings: NestSettings {
+            remnant_clearance: 0.,
+            spacing,
+            margin,
+            rotation: NestRotation::Any,
+        },
+        ..request()
+    }
+}
+
+/// Room for a lead is kept where the lead lies, and nowhere else.
+#[test]
+fn copies_keep_the_set_spacing_and_a_lead_takes_room_only_where_it_lies() {
+    let lead = Contour {
+        layer: String::new(),
+        curves: vec![Curve::Line { start: Point::new(46., 19.), end: Point::new(40., 19.) }],
+    };
+    let plate = Item { contours: vec![rect(0., 0., 40., 20.)], leads: vec![lead], quantity: 12 };
+    let mut input = dense(vec![plate], 400., 92., 2., 3.);
+    input.settings.rotation = NestRotation::Fixed;
+    let sheets = nested(&input);
+    assert_eq!(sheets.len(), 1);
+    let copies = laid(&input.items, &sheets[0]);
+    let (least, end) = measured(&copies);
+    assert!((2.0 - 1e-6..2.3).contains(&least), "{least}");
+    // Three columns of four rows: 3 + 3 * 46 + 2 * 2 with the last lead.
+    assert!(end < 146., "{end}");
+    let low = copies.iter().flat_map(|(_, p)| &p[0]).map(|p| p.x.min(p.y)).fold(9., f64::min);
+    assert!((2.94..3.2).contains(&low), "the margin is kept, not {low}");
+}
+
+/// Free rotation lines parts up with the sheet, also one drawn or laid
+/// crooked, and a last column turns where that saves sheet.
+#[test]
+fn copies_of_one_part_lie_straight_and_leave_the_offcut_whole() {
+    let (sin, cos) = 0.7f64.to_radians().sin_cos();
+    let crooked = Transform([cos, sin, -sin, cos, 30., 60.]);
+    let plate = Item {
+        contours: vec![crooked.contour(&rect(0., 0., 148., 78.))],
+        leads: Vec::new(),
+        quantity: 17,
+    };
+    let input = dense(vec![plate], 900., 410., 1., 2.);
+    let begun = std::time::Instant::now();
+    let sheets = nested(&input);
+    assert!(begun.elapsed() < Duration::from_secs(1), "rows need no search");
+    assert_eq!(sheets.len(), 1);
+    let copies = laid(&input.items, &sheets[0]);
+    for (_, paths) in &copies {
+        for side in paths[0].windows(2).filter(|s| s[0].distance(s[1]) > 1.) {
+            let slope = (side[1].x - side[0].x).abs().min((side[1].y - side[0].y).abs());
+            assert!(slope < 1e-6, "{side:?}");
+        }
+    }
+    let (least, end) = measured(&copies);
+    assert!(least >= 1. - 1e-6, "{least}");
+    // Three columns of five and two upright, not a fourth column of two.
+    assert!(end < 2. + 3. * 149.2 + 78. + 1., "{end}");
+    let beyond = copies.iter().filter(|(_, p)| p[0].iter().any(|q| q.x > 460.)).count();
+    assert_eq!(beyond, 2, "the smaller block lies last");
+}
+
+/// Rows shifted to interlock hold more, but two copies in them would leave
+/// the row between empty: they lie right above each other instead.
+#[test]
+fn a_few_copies_lie_together_in_the_corner() {
+    let tee = [
+        [0., 0.],
+        [40., 0.],
+        [40., 25.],
+        [150., 25.],
+        [150., 75.],
+        [40., 75.],
+        [40., 100.],
+        [0., 100.],
+    ];
+    for rotation in [NestRotation::Fixed, NestRotation::HalfTurn] {
+        let part = Item { contours: vec![shape(&tee)], leads: Vec::new(), quantity: 2 };
+        let mut input = dense(vec![part], 800., 350., 1., 3.);
+        input.settings.rotation = rotation;
+        let sheets = nested(&input);
+        let copies = laid(&input.items, &sheets[0]);
+        let (least, end) = measured(&copies);
+        assert!((1. - 1e-6..1.2).contains(&least), "{rotation:?} {least}");
+        let ys = copies.iter().flat_map(|(_, p)| p[0].iter().map(|q| q.y));
+        let (low, high) = ys.fold((f64::MAX, f64::MIN), |(l, h), y| (l.min(y), h.max(y)));
+        assert!(low < 3.2 && high < 3.2 + 201.2 && end < 153.3, "{rotation:?} {low} {high} {end}");
+    }
+}
+
+/// Copies already on the sheet, each turned its own way, are still one part.
+#[test]
+fn copies_laid_out_before_nest_as_the_one_part_they_are() {
+    let part = shape(&[[0., 0.], [60., 0.], [60., 20.], [20., 20.], [20., 50.], [0., 50.]]);
+    let once = dense(
+        vec![Item { contours: vec![part.clone()], leads: Vec::new(), quantity: 12 }],
+        600.,
+        300.,
+        2.,
+        3.,
+    );
+    let turned = (0..12)
+        .map(|i| {
+            let (sin, cos) = (f64::from(i) * 0.5).sin_cos();
+            let at = Transform([cos, sin, -sin, cos, 70. * f64::from(i), 400.]);
+            Item { contours: vec![at.contour(&part)], leads: Vec::new(), quantity: 1 }
+        })
+        .collect();
+    let again = Request { items: turned, ..once.clone() };
+    let (first, second) = (nested(&once), nested(&again));
+    let copies = laid(&again.items, &second[0]);
+    let mut used: Vec<usize> = copies.iter().map(|(item, _)| *item).collect();
+    used.sort_unstable();
+    assert_eq!(used, (0..12).collect::<Vec<_>>());
+    let (least, end) = measured(&copies);
+    assert!(least >= 2. - 1e-6, "{least}");
+    let (_, before) = measured(&laid(&once.items, &first[0]));
+    assert!((end - before).abs() < 30., "{end} against {before}");
+}
+
+/// Outlines of arcs, curving in and out, are ordinary parts.
+#[test]
+fn an_outline_of_arcs_nests() {
+    let petals = 10;
+    let step = std::f64::consts::TAU / f64::from(petals * 2);
+    let point = |i: u32| {
+        let (sin, cos) = (step * f64::from(i)).sin_cos();
+        Point::new(20. * cos, 20. * sin)
+    };
+    let radius = point(0).distance(point(1)) / 2.;
+    let half_turn = std::f64::consts::PI;
+    let curves = (0..petals * 2)
+        .map(|i| {
+            let (a, b) = (point(i), point(i + 1));
+            let center = Point::new(f64::midpoint(a.x, b.x), f64::midpoint(a.y, b.y));
+            let start_angle = (a.y - center.y).atan2(a.x - center.x);
+            let sweep = if i % 2 == 0 { half_turn } else { -half_turn };
+            Curve::Arc { center, radius, start_angle, sweep }
+        })
+        .collect();
+    let flower = Contour { layer: "Cut".into(), curves };
+    let item = Item { contours: vec![flower], leads: Vec::new(), quantity: 15 };
+    let input = dense(vec![item], 500., 300., 2., 5.);
+    let sheets = nested(&input);
+    let copies = laid(&input.items, &sheets[0]);
+    assert_eq!(copies.len(), 15);
+    assert!(measured(&copies).0 >= 2. - 0.02);
+}
+
+/// A few parts wanted several times each lie the same way, and copies fill
+/// earlier sheets before a later one takes them.
+#[test]
+fn different_parts_keep_apart_and_lie_the_same_way() {
+    let items = vec![
+        Item { contours: vec![rect(0., 0., 120., 100.)], leads: Vec::new(), quantity: 1 },
+        Item { contours: vec![rect(0., 0., 60., 44.)], leads: Vec::new(), quantity: 5 },
+    ];
+    let input = dense(items, 600., 350., 2., 3.);
+    let sheets = nested(&input);
+    assert_eq!(sheets.len(), 1);
+    let copies = laid(&input.items, &sheets[0]);
+    let (least, end) = measured(&copies);
+    assert!(least >= 2. - 1e-3, "{least}");
+    assert!(end < 240., "{end}");
+    let level = |paths: &Vec<Vec<Point>>| {
+        let xs = paths[0].iter().map(|p| p.x);
+        xs.clone().fold(f64::MIN, f64::max) - xs.fold(f64::MAX, f64::min) > 50.
+    };
+    let small: Vec<bool> = copies.iter().filter(|(i, _)| *i == 1).map(|(_, p)| level(p)).collect();
+    assert!(small.iter().all(|l| *l == small[0]), "{small:?}");
+}
+
+/// Letters grouped as one part nest as one rigid piece with nothing between
+/// them, and a line drawn beyond an outline takes its own room only.
+#[test]
+fn grouped_shapes_nest_in_one_piece() {
+    let word = Item {
+        contours: vec![rect(0., 0., 8., 30.), rect(22., 0., 8., 30.), rect(10., 13., 10., 4.)],
+        leads: Vec::new(),
+        quantity: 4,
+    };
+    let line = Curve::Line { start: Point::new(6., 5.), end: Point::new(20., 5.) };
+    let mark = Contour { layer: "Mark".into(), curves: vec![line] };
+    let flag = Item { contours: vec![rect(0., 0., 6., 10.), mark], leads: Vec::new(), quantity: 3 };
+    let input = dense(vec![word, flag], 300., 100., 2., 3.);
+    let sheets = nested(&input);
+    assert_eq!(sheets.len(), 1);
+    let whole: Vec<(usize, Vec<Vec<Point>>)> = sheets[0]
+        .layout
+        .placements
+        .iter()
+        .map(|p| {
+            let hull = if p.item == 0 { vec![rect(0., 0., 30., 30.)] } else { Vec::new() };
+            let own = if p.item == 0 { &[][..] } else { &input.items[p.item].contours[..] };
+            let paths = own.iter().chain(&hull).map(|c| trace(&p.transform.contour(c))).collect();
+            (p.item, paths)
+        })
+        .collect();
+    assert_eq!(whole.len(), 7);
+    assert!(measured(&whole).0 >= 2. - 1e-3, "{}", measured(&whole).0);
+}
+
+/// What cannot be nested says which part it is, by its size.
+#[test]
+fn a_part_too_big_or_without_an_outline_is_named_by_its_size() {
+    let fails = |item: Item| {
+        let input = dense(vec![item], 100., 60., 2., 3.);
+        let cancel = AtomicBool::new(false);
+        let sheets = repeated(&input);
+        openlaser_nest::nest_sheets(&input, &sheets, &cancel, |_, _| {}, |_, _| {}).unwrap_err()
+    };
+    let plate = Item { contours: vec![rect(0., 0., 90., 58.)], leads: Vec::new(), quantity: 1 };
+    let error = fails(plate).message;
+    assert!(error.contains("90 × 58 mm") && error.contains("sheets"), "{error}");
+    let line = Curve::Line { start: Point::ORIGIN, end: Point::new(20., 5.) };
+    let open = Contour { layer: "Cut".into(), curves: vec![line] };
+    let error = fails(Item { contours: vec![open], leads: Vec::new(), quantity: 1 }).message;
+    assert!(error.contains("20 × 5 mm") && error.contains("closed outline"), "{error}");
 }

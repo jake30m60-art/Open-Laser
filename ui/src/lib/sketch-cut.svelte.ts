@@ -9,6 +9,7 @@ import { ui } from '../stores/ui.svelte';
 import { hasCut, toDxf } from '../sketch/dxf';
 import type { Sketch } from '../sketch/model';
 import { sketchStore as store } from '../sketch/store.svelte';
+import { notice } from './notice';
 import { listed, partChange, shownTags } from './library-parts';
 import type { PartView } from '../api';
 
@@ -75,8 +76,18 @@ async function resume(old: string, id: string): Promise<boolean> {
   } catch { return false; }
 }
 
+/** Gives the open job the sketch as it is now, for the part it was cut from. */
+export async function swapInJob(): Promise<void> {
+  const old = partOf(store.sourcePart), saved = savedPart(), draft = server.doc?.draft;
+  if (!old || !draft?.parts.some((p) => p.id === old.id) || !hasCut(store.sketch)) return;
+  const { id } = await toPart(saved?.name ?? store.name, saved ?? old, false);
+  await api.replaceDraftPart(old.id, id, draft.revision);
+  store.bindPart(id, saved?.id);
+}
+
 /** Takes the open sketch to Setup, by `plan`. Nothing saved changes. */
 export async function cutSketch(plan: CutPlan = cutPlan()): Promise<void> {
+  await store.flush();
   if (!hasCut(store.sketch)) return;
   const old = partOf(store.sourcePart), saved = savedPart();
   const { id, warnings } = await toPart(saved?.name ?? store.name, saved ?? old, false);
@@ -88,7 +99,7 @@ export async function cutSketch(plan: CutPlan = cutPlan()): Promise<void> {
   drawnAs(id, store.sketch);
   ui.setupPanel = null;
   ui.tab = 'setup';
-  ui.say(warnings.length ? warnings.join(' · ')
+  ui.say(warnings.length ? warnings.map(notice).join(' · ')
     : plan === 'update' ? t('Job updated from the sketch. Check the settings of changed contours.')
     : plan === 'add' ? t('Sketch added to the job.')
     : server.doc?.draft?.recipe ? t('Sketch opened for cutting.') : t('Sketch opened for cutting. Choose a material.'));
@@ -98,6 +109,7 @@ export async function cutSketch(plan: CutPlan = cutPlan()): Promise<void> {
  *  its own called `name`. An open job that cuts it goes on with the version
  *  saved; saved jobs keep the one they were saved with. */
 export async function saveSketchAsPart(name: string, over?: PartView): Promise<void> {
+  await store.flush();
   if (!hasCut(store.sketch)) return;
   const before = partOf(store.sourcePart);
   const { id } = await toPart(name, over, true);

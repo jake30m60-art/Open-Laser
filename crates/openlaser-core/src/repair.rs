@@ -5,7 +5,7 @@
 //! curve on the same layer already cuts. Every repair is reported with where
 //! it was made, so the operator can review it before cutting.
 
-use crate::fit::curve_distance;
+use crate::fit::{corner, curve_distance};
 use crate::geometry::{CONTINUITY_TOLERANCE, Contour, Curve, Point};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -63,6 +63,16 @@ struct End {
 type Links = BTreeMap<End, End>;
 type Bucket = (usize, i64, i64);
 
+/// A contour chained together, and the pieces it was made from in the order
+/// they follow each other.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chained {
+    /// The contour.
+    pub contour: Contour,
+    /// The pieces, by index.
+    pub pieces: Vec<usize>,
+}
+
 /// Chains pieces on one layer whose ends meet exactly one other end into
 /// contours. Pieces closed on their own stay as they are, and an end that
 /// meets two or more others is left unjoined. Ends that miss each other by
@@ -71,6 +81,14 @@ type Bucket = (usize, i64, i64);
 /// reported. A gap of zero joins only ends that meet.
 #[must_use]
 pub fn chain(entities: &[Contour], gap: f64) -> (Vec<Contour>, Vec<Repair>) {
+    let (chains, repairs) = chained(entities, gap);
+    (chains.into_iter().map(|c| c.contour).collect(), repairs)
+}
+
+/// Chains pieces as [`chain`] does, telling which pieces went into each
+/// contour.
+#[must_use]
+pub fn chained(entities: &[Contour], gap: f64) -> (Vec<Chained>, Vec<Repair>) {
     let gap = gap.max(CONTINUITY_TOLERANCE);
     let endpoints = Endpoints::new(entities, gap);
     let links = endpoints.links();
@@ -82,7 +100,8 @@ pub fn chain(entities: &[Contour], gap: f64) -> (Vec<Contour>, Vec<Repair>) {
             continue;
         }
         let start = first(&links, seed);
-        let (mut curves, exit) = collect_chain(entities, &links, &mut used, start, &mut repairs);
+        let (mut curves, pieces, exit) =
+            collect_chain(entities, &links, &mut used, start, &mut repairs);
         let layer = &entities[seed].layer;
         if exit.is_some_and(|exit| links.get(&exit) == Some(&start))
             && let (Some(first), Some(last)) = (curves.first(), curves.last())
@@ -97,7 +116,7 @@ pub fn chain(entities: &[Contour], gap: f64) -> (Vec<Contour>, Vec<Repair>) {
                 close(&mut curves);
             }
         }
-        contours.push(Contour { layer: layer.clone(), curves });
+        contours.push(Chained { contour: Contour { layer: layer.clone(), curves }, pieces });
     }
     (contours, repairs)
 }
@@ -219,15 +238,17 @@ fn first(links: &Links, seed: usize) -> End {
     first
 }
 
-/// The curves of the chain from `cursor`, and the end it leaves by.
+/// The curves of the chain from `cursor`, its pieces, and the end it leaves
+/// by.
 fn collect_chain(
     entities: &[Contour],
     links: &Links,
     used: &mut [bool],
     mut cursor: End,
     repairs: &mut Vec<Repair>,
-) -> (Vec<Curve>, Option<End>) {
+) -> (Vec<Curve>, Vec<usize>, Option<End>) {
     let mut curves: Vec<Curve> = Vec::new();
+    let mut pieces = Vec::new();
     let mut exit = None;
     loop {
         let entity = cursor.entity;
@@ -235,6 +256,7 @@ fn collect_chain(
             break;
         }
         used[entity] = true;
+        pieces.push(entity);
         let piece: Vec<Curve> = if cursor.tail {
             entities[entity].curves.iter().rev().map(Curve::reversed).collect()
         } else {
@@ -264,12 +286,49 @@ fn collect_chain(
             _ => break,
         }
     }
-    (curves, exit)
+    (curves, pieces, exit)
 }
 
-/// Joins the curve before `at` to the curve at `at`: a line end moves onto
-/// the other curve's end, or a short line bridges two arcs.
+/// A gap wider than this is closed where both curves would meet, rather
+/// than by moving an end across it.
+const NARROW: f64 = 0.1;
+
+/// The two curves around a wide gap, drawn out or cut back to the corner
+/// they make near it. None for a narrow gap, or when they make none.
+fn cornered(before: &Curve, after: &Curve) -> Option<(Curve, Curve)> {
+    let (from, to) = (before.end(), after.start());
+    let gap = from.distance(to);
+    if gap <= NARROW {
+        return None;
+    }
+    let at = corner(before, after, from.lerp(to, 0.5))?;
+    if at.distance(from).max(at.distance(to)) > 1.5 * gap {
+        return None;
+    }
+    let (before, after) = (ending(before, at), ending(&after.reversed(), at).reversed());
+    (before.is_valid() && after.is_valid()).then_some((before, after))
+}
+
+/// The curve with its end moved along it to `at`.
+fn ending(curve: &Curve, at: Point) -> Curve {
+    match *curve {
+        Curve::Line { start, .. } => Curve::Line { start, end: at },
+        Curve::Arc { center, radius, start_angle, sweep } => {
+            let (old, new) = (curve.end() - center, at - center);
+            let turn = old.cross(new).atan2(old.dot(new));
+            Curve::Arc { center, radius, start_angle, sweep: sweep + turn }
+        }
+    }
+}
+
+/// Joins the curve before `at` to the curve at `at`: at the corner they make
+/// when the gap is wide; else a line end moves onto the other curve's end,
+/// or a short line bridges two arcs.
 fn bridge(curves: &mut Vec<Curve>, at: usize) {
+    if let Some((before, after)) = cornered(&curves[at - 1], &curves[at]) {
+        (curves[at - 1], curves[at]) = (before, after);
+        return;
+    }
     let (from, to) = (curves[at - 1].end(), curves[at].start());
     if let Curve::Line { end, .. } = &mut curves[at] {
         let moved = Curve::Line { start: from, end: *end };
@@ -293,6 +352,13 @@ fn close(curves: &mut Vec<Curve>) {
     let (Some(first), Some(last)) = (curves.first().copied(), curves.last().copied()) else {
         return;
     };
+    if curves.len() > 1
+        && let Some((before, after)) = cornered(&last, &first)
+    {
+        let at = curves.len() - 1;
+        (curves[at], curves[0]) = (before, after);
+        return;
+    }
     let (from, to) = (last.end(), first.start());
     if let Curve::Line { end, .. } = first {
         let moved = Curve::Line { start: from, end };
@@ -571,6 +637,14 @@ mod tests {
         assert_eq!(square.len(), 1);
         assert!(square[0].is_closed());
         assert_eq!(square[0].start(), Some(Point::ORIGIN));
+        let pieces = [
+            line("0", [5., 5.], [6., 5.]),
+            line("0", [1., 0.], [0., 0.]),
+            line("0", [1., 0.], [0., 1.]),
+            line("0", [0., 0.], [0., 1.]),
+        ];
+        let made: Vec<_> = chained(&pieces, 0.).0.into_iter().map(|c| c.pieces).collect();
+        assert_eq!(made, vec![vec![0], vec![1, 3, 2]]);
         let circle = Contour { layer: "0".into(), curves: vec![Curve::circle(Point::ORIGIN, 1.)] };
         assert_eq!(chain(&[circle, line("0", [1., 0.], [2., 0.])], 0.).0.len(), 2);
     }
@@ -630,6 +704,33 @@ mod tests {
         assert_eq!(circle.len(), 1);
         assert!(circle[0].is_closed());
         assert_eq!((circle[0].curves.len(), gaps.len()), (4, 2));
+    }
+
+    /// Lines that miss their corner by a wide gap are drawn out or cut back
+    /// to it, an arc along its circle; in line, one simply runs on.
+    #[test]
+    fn a_wide_gap_closes_at_the_corner() {
+        let half = Contour {
+            layer: "0".into(),
+            curves: vec![Curve::Arc {
+                center: Point::new(5., 10.),
+                radius: 5.,
+                start_angle: 0.1,
+                sweep: std::f64::consts::PI - 0.1,
+            }],
+        };
+        let pieces = [
+            line("0", [0., 0.], [9., 0.]),
+            line("0", [10., -0.6], [10., 9.6]),
+            half,
+            line("0", [0., 10.], [0., 5.]),
+            line("0", [0., 4.], [0., 0.]),
+        ];
+        let (closed, gaps) = chain(&pieces, 2.);
+        assert_eq!((closed.len(), gaps.len()), (1, 3));
+        assert!(closed[0].is_closed() && closed[0].curves.len() == 5, "{:?}", closed[0].curves);
+        let area = 100. + std::f64::consts::PI * 12.5;
+        assert!((closed[0].signed_area().abs() - area).abs() < 1e-9);
     }
 
     /// Repeated and covered curves go, closed shapes that share an edge keep

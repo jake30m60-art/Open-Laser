@@ -13,12 +13,15 @@ use crate::connect::{self, RouteChange};
 use crate::coordinator::{ItemChange, NewRecipe, RecipeChange, RecipeImport, Shared};
 use crate::machine;
 use crate::ui::{self, UiDir};
-use crate::{Error, document::Document};
+use crate::{
+    Error,
+    document::{Document, RepairView},
+};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 
 pub(crate) mod browser;
@@ -26,14 +29,16 @@ mod gas;
 mod machine_actions;
 mod ui_log;
 use openlaser_core::features::Features;
-use openlaser_core::geometry::Transform;
+use openlaser_core::geometry::{Contour, Drawing, Transform};
 use openlaser_library::Id;
+use openlaser_prep::mend::{Mended, mend};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 /// The router with embedded assets, or `ui_dir` for development builds.
 #[allow(clippy::too_many_lines, reason = "the route table is one list")]
-pub fn router(shared: Shared, ui_dir: std::path::PathBuf) -> Router {
+pub fn router(shared: Shared, ui_dir: std::path::PathBuf, cad_dir: std::path::PathBuf) -> Router {
     Router::new()
         .merge(crate::alignment::routes())
         .route("/api/state", get(state))
@@ -83,8 +88,8 @@ pub fn router(shared: Shared, ui_dir: std::path::PathBuf) -> Router {
         .route("/api/parts/{id}/sketch", post(save_part_sketch))
         .route("/api/draft/replace-part", post(replace_draft_part))
         .route("/api/parts/{id}/duplicate", post(duplicate_part))
-        .route("/api/parts/{id}/simplify", post(simplify_part))
         .route("/api/parts/{id}/repair", post(repair_part))
+        .route("/api/drawings/repair", post(repair_drawing))
         .route("/api/folders", post(add_folder))
         .route("/api/folders/{id}", post(update_folder).delete(remove_folder))
         .route("/api/recipes", post(add_recipe))
@@ -135,6 +140,7 @@ pub fn router(shared: Shared, ui_dir: std::path::PathBuf) -> Router {
         .route("/api/draft/nest", post(nest_start))
         .route("/api/draft/nest/{id}", get(nest_status).delete(nest_cancel))
         .route("/api/draft/nest/{id}/apply", post(nest_apply))
+        .route("/api/draft", delete(close_draft))
         .route("/api/draft/remove", post(remove))
         .route("/api/draft/group", post(group))
         .route("/api/draft/ungroup", post(ungroup))
@@ -163,6 +169,11 @@ pub fn router(shared: Shared, ui_dir: std::path::PathBuf) -> Router {
         .with_state(shared)
         .fallback(ui::serve)
         .with_state(UiDir(ui_dir))
+        .merge(
+            Router::new()
+                .route("/solidcraft/{*path}", get(crate::cad::serve))
+                .with_state(crate::cad::CadDir(cad_dir)),
+        )
         .layer(axum::middleware::from_fn(browser::guard))
 }
 
@@ -560,7 +571,7 @@ async fn part_dxf(State(shared): State<Shared>, Path(id): Path<String>) -> Reply
 
 /// A part's curves as its DXF file draws them, ellipses and splines kept,
 /// for the sketch editor. None when the part is not a DXF as imported:
-/// a repaired, simplified or otherwise changed part edits as its drawing.
+/// a repaired or otherwise changed part edits as its drawing.
 async fn part_sketch_source(State(shared): State<Shared>, Path(id): Path<String>) -> Reply {
     let (bytes, drawing) = {
         let c = shared.lock().await;
@@ -720,44 +731,68 @@ async fn replace_draft_part(
     .await
 }
 
-#[derive(Deserialize)]
-struct SimplifyRequest {
-    /// Millimetres.
-    tolerance: f64,
-    save: bool,
+/// How to repair a drawing.
+#[derive(Clone, Copy, Deserialize)]
+struct RepairOptions {
+    /// Millimetres; zero leaves the lines as drawn, absent takes what suits
+    /// the drawing.
+    smoothing: Option<f64>,
+    /// Whether wide gaps are closed too.
+    #[serde(default)]
+    wide: bool,
 }
 
-/// Simplifies off the coordinator lock; only saving the result takes it again.
-async fn simplify_part(
-    State(shared): State<Shared>,
-    Path(id): Path<String>,
-    Json(request): Json<SimplifyRequest>,
-) -> Reply {
-    let id = Id::from(id.as_str());
-    let drawing = shared.lock().await.library.part(&id).map_err(Error::from)?.drawing.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        openlaser_prep::simplify::simplify(&drawing, request.tolerance).map_err(Error::from)
+#[derive(Deserialize)]
+struct RepairDrawing {
+    contours: Vec<Contour>,
+    /// Those that are one exact curve, such as a spline, written as lines.
+    #[serde(default)]
+    exact: Vec<usize>,
+    #[serde(flatten)]
+    options: RepairOptions,
+}
+
+#[derive(Deserialize)]
+struct RepairPart {
+    #[serde(flatten)]
+    options: RepairOptions,
+    /// The name of the part to keep the result as; absent only shows it.
+    name: Option<String>,
+}
+
+/// Repairs off the coordinator lock; only saving the result takes it again.
+async fn mended(
+    drawing: Arc<Drawing>,
+    RepairOptions { smoothing, wide }: RepairOptions,
+    exact: Vec<usize>,
+) -> Result<Mended, Error> {
+    tokio::task::spawn_blocking(move || {
+        let options = openlaser_prep::mend::Options { smoothing, wide, exact };
+        mend(&drawing, &options).map_err(Error::from)
     })
     .await
-    .map_err(|error| Error::Refused(format!("simplify task: {error}")))??;
-    let view = shared.lock().await.simplified_part(&id, result, request.save)?;
+    .map_err(|error| Error::Refused(format!("repair task: {error}")))?
+}
+
+/// What repairing the lines of a sketch does; the sketch takes it over itself.
+async fn repair_drawing(Json(request): Json<RepairDrawing>) -> Reply {
+    let drawing = Arc::new(Drawing { contours: request.contours });
+    let view = RepairView::from(mended(drawing, request.options, request.exact).await?);
     Ok(Json(serde_json::to_value(view).map_err(|e| Error::Refused(e.to_string()))?))
 }
 
-/// Repairs a part's contours off the coordinator lock, like simplifying it.
 async fn repair_part(
     State(shared): State<Shared>,
     Path(id): Path<String>,
-    Json(request): Json<SimplifyRequest>,
+    Json(request): Json<RepairPart>,
 ) -> Reply {
     let id = Id::from(id.as_str());
     let drawing = shared.lock().await.library.part(&id).map_err(Error::from)?.drawing.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        openlaser_prep::heal::heal(&drawing, request.tolerance).map_err(Error::from)
-    })
-    .await
-    .map_err(|error| Error::Refused(format!("repair task: {error}")))??;
-    let view = shared.lock().await.repaired_part(&id, result, request.save)?;
+    let result = mended(drawing, request.options, Vec::new()).await?;
+    let view = match request.name {
+        Some(name) => shared.lock().await.repaired_part(&id, result, &name)?,
+        None => result.into(),
+    };
     Ok(Json(serde_json::to_value(view).map_err(|e| Error::Refused(e.to_string()))?))
 }
 
@@ -801,11 +836,11 @@ async fn update_recipe(
     Path(id): Path<String>,
     Json(change): Json<RecipeChange>,
 ) -> Reply {
-    shared.lock().await.update_recipe(&Id::from(id.as_str()), change)?;
+    let taken = shared.lock().await.update_recipe(&Id::from(id.as_str()), change)?;
     // An edit to the open job's recipe marks it for preparation; rebuild it
     // now rather than at the next draft edit.
     crate::machine::refresh(&shared).await;
-    Ok(ok())
+    Ok(Json(json!({ "ok": true, "in_job": taken })))
 }
 
 async fn remove_recipe(State(shared): State<Shared>, Path(id): Path<String>) -> Reply {
@@ -891,36 +926,28 @@ async fn edit(
     revision: Option<u64>,
     change: impl FnOnce(&mut crate::coordinator::Coordinator) -> crate::Result<Value>,
 ) -> Reply {
-    let (fields, input, draft, revision) = {
+    let (fields, input, revision) = {
         let mut coordinator = shared.lock().await;
         if let Some(revision) = revision {
             coordinator.check_draft(revision)?;
         }
         let fields = change(&mut coordinator)?;
         coordinator.queue_draft();
-        let document = coordinator.document();
-        (fields, coordinator.preparation()?, document.draft, document.draft_revision)
+        (fields, coordinator.preparation()?, coordinator.document().draft_revision)
     };
     let target = shared.clone();
     // Once the edit is accepted, its save and preparation have one lifetime.
     // Dropping the HTTP response cannot leave the working copy busy forever.
-    let draft = tokio::spawn(async move {
+    let document = tokio::spawn(async move {
         crate::workspace::flush(&target).await?;
-        let draft = match input {
-            Some(input) => machine::prepare_input(&target, input).await.map(Some),
-            None => Ok(draft),
-        }?;
-        if let Some(draft) = draft {
-            machine::compile_automatically(&target, draft.revision).await?;
-            Ok::<_, Error>(target.lock().await.document().draft)
-        } else {
-            Ok(None)
-        }
+        machine::work_out(&target, input, revision).await?;
+        Ok::<_, Error>(target.lock().await.document())
     })
     .await
     .map_err(|error| Error::Refused(format!("edit task: {error}")))??;
-    let revision = draft.as_ref().map_or(revision, |draft| draft.revision);
-    let mut reply = json!({ "ok": true, "draft": draft, "draft_revision": revision });
+    let mut reply = json!({
+        "ok": true, "draft": document.draft, "draft_revision": document.draft_revision
+    });
     if let (Some(reply), Some(fields)) = (reply.as_object_mut(), fields.as_object()) {
         reply.extend(fields.clone());
     }
@@ -1140,6 +1167,14 @@ async fn remove(
 ) -> Reply {
     edit(&shared, Some(v.revision), |c| {
         c.remove(&request.contours)?;
+        Ok(Value::Null)
+    })
+    .await
+}
+
+async fn close_draft(State(shared): State<Shared>, Query(v): Query<Revision>) -> Reply {
+    edit(&shared, Some(v.revision), |c| {
+        c.close_draft()?;
         Ok(Value::Null)
     })
     .await

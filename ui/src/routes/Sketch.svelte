@@ -3,10 +3,10 @@
   import SheetSketchBar from '../components/SheetSketchBar.svelte';
   import { appendDrawing, appendSketch } from '../sketch/append-drawing';
   import { fromSource } from '../sketch/from-source';
-  import { beginProject } from '../lib/sketch-workflow';
-  import Menu, { type MenuItem } from '../components/Menu.svelte';
+  import SizeInJob from '../components/SizeInJob.svelte';
+  import SketchPicker from '../components/SketchPicker.svelte';
   import SketchSwitch from '../components/SketchSwitch.svelte';
-  import type { PartView } from '../api';
+  import UndoRedo from '../components/UndoRedo.svelte';
   import { t } from '../i18n/index';
 
   // A 2D sketch drawn as in Fusion: create, modify, constrain and dimension.
@@ -14,14 +14,19 @@
   // constraints and dimensions are solved by FreeCAD's PlaneGCS, blue
   // geometry can still move and black is fully defined. Escape steps back.
   // The finished sketch becomes a library part through the DXF importer.
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import wasmUrl from '@salusoft89/planegcs/dist/planegcs_dist/planegcs.wasm?url';
   import { api } from '../api/client';
   import { server } from '../stores/server.svelte';
-  import { cutPlan, cutSketch, dxfName, freePartName, partNamed, savedPart, saveSketchAsPart } from '../lib/sketch-cut.svelte';
+  import { cutPlan, cutSketch } from '../lib/sketch-cut.svelte';
+  import { trimToJob } from '../lib/sketch-trim';
+  import { sketchSave } from '../lib/sketch-save.svelte';
   import { ui } from '../stores/ui.svelte';
+  import { notice } from '../lib/notice';
+  import { offerRepair } from '../lib/sketch-repair';
   import { osk } from '../lib/osk.svelte';
-  import { ago, explain } from '../lib/format';
+  import { explain } from '../lib/format';
+  import { wheelZoom } from '../lib/touch';
   import { displayNumber, toSource, unitLabel } from '../lib/units.svelte';
   import { sketchStore as store } from '../sketch/store.svelte';
   import { clone, isDimension, merge, placedText, point, scaledText, type Constraint, type Dimension, type Id, type Sketch, type SketchText } from '../sketch/model';
@@ -32,7 +37,7 @@
   import { chain, hit, hitPoint, originsOf, repairArcs, translate } from '../sketch/edit';
   import { initSolver, solve, solverReady, defined, type Pull } from '../sketch/solver';
   import { draw as drawDimension, glyphs, label as dimensionLabel, measure } from '../sketch/annotations';
-  import { hasCut, toDxf } from '../sketch/dxf';
+  import { hasCut } from '../sketch/dxf';
   import { evaluate } from '../sketch/expression';
 
   let textOpen=$state(false), importing=$state(false);
@@ -68,7 +73,7 @@
   const textPath = (text: SketchText): string => placedText(text).map((line) => line.map(([x, y], i) => { const q = toScreen({ x, y }); return `${i ? 'L' : 'M'}${q.x.toFixed(1)} ${q.y.toFixed(1)}`; }).join('')).join('');
   let importInput:HTMLInputElement;
   async function insertPart(id:string){const {drawing}=await api.partDrawing(id);const exact=(await api.partSketchSource(id).catch(()=>null))?.curves ?? null;let ids:number[]=[];const error=store.change(s=>{ids=exact?appendSketch(s,fromSource(exact)):appendDrawing(s,drawing);});if(error)throw new Error(error);store.select(ids);fit();}
-  async function importDrawing(event:Event){const input=event.currentTarget as HTMLInputElement,file=input.files?.[0];if(!file)return;importing=true;try{const known=server.doc?.library.parts.map(p=>p.id) ?? [];const {id,warnings}=await api.importPart(file.name,await file.arrayBuffer());try{await insertPart(id);}finally{/* Only its lines are wanted, in this sketch: no part of its own. */if(!known.includes(id))await api.removePart(id).catch(()=>undefined);}if(warnings?.length)ui.say(warnings.join(' · '));}catch(e){ui.say(explain(e),true);}finally{importing=false;input.value='';}}
+  async function importDrawing(event:Event){const input=event.currentTarget as HTMLInputElement,file=input.files?.[0];if(!file)return;importing=true;try{const known=server.doc?.library.parts.map(p=>p.id) ?? [];const {id,warnings}=await api.importPart(file.name,await file.arrayBuffer());try{await insertPart(id);}finally{/* Only its lines are wanted, in this sketch: no part of its own. */if(!known.includes(id))await api.removePart(id).catch(()=>undefined);}if(warnings?.length)ui.say(warnings.map(notice).join(' · '));void offerRepair(store.sketch);}catch(e){ui.say(explain(e),true);}finally{importing=false;input.value='';}}
 
   type Button<T> = { id: T; label: string; key?: string; icon?: string; glyph?: string };
   const CREATE: Button<ToolId | null>[] = [
@@ -247,6 +252,8 @@
     const bw = Math.max(b.maxX - b.minX, 10), bh = Math.max(b.maxY - b.minY, 10);
     view = { cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2, s: Math.min(w / (bw * 1.25), h / (bh * 1.25)) };
   }
+  // What was deleted in Setup meanwhile goes here as well.
+  $effect(() => { void store.activeDocument; untrack(() => void trimToJob()); });
   onMount(() => {
     const frame = requestAnimationFrame(() => { if (needsInitialFit || w < 600) fit(); });
     initSolver(wasmUrl)
@@ -477,7 +484,7 @@
     e.preventDefault();
     const at = local(e);
     const m = toModel(at.x, at.y);
-    const s = Math.max(0.02, Math.min(400, view.s * Math.exp(-e.deltaY * 0.0015)));
+    const s = Math.max(0.02, Math.min(400, view.s * wheelZoom(e)));
     view = { s, cx: m.x - (at.x - w / 2) / s, cy: m.y + (at.y - h / 2) / s };
   }
 
@@ -664,68 +671,13 @@
   }
 
   // ---- Leaving the sketch ------------------------------------------------------------------------
-  let sending = $state(false);
   const plan = $derived(cutPlan());
   const cuttable = $derived(hasCut(store.sketch));
-  const rename = () => osk.text(t("Sketch name"), store.name, (v) => store.rename(v));
-  async function openKept(id: string): Promise<void> {
-    if (await store.openDocument(id)) fit();
-    else ui.say(t('Could not load sketches.'), true);
-  }
-  /** What is seldom needed with the whole sketch. */
-  const more = $derived<MenuItem[]>([
-    { label: t("Rename"), icon: 'ic-edit', run: rename },
-    { label: t("Make a copy"), icon: 'ic-copy', disabled: !store.kept, run: () => { store.duplicate(); fit(); ui.say(t('Now drawing in the copy: {0}', store.name)); } },
-    { label: t("Download DXF"), icon: 'ic-arrow-down', disabled: !cuttable, run: download },
-    { label: t("Clear this sketch"), icon: 'ic-x', disabled: !store.sketch.entities.length, line: true, run: () => store.clear() },
-    { label: t("Remove sketch"), icon: 'ic-trash', danger: true, disabled: !store.kept, run: () => { store.removeDocument(); fit(); } },
-  ]);
-  const PLAN_LABEL = { update: 'Update job →', add: 'Add to job →', new: 'Set up job →' } as const;
   const PLAN_NOTE = {
     update: 'The open job cuts this sketch; it takes over the changes.',
     add: 'Goes beside the parts of the open job.',
     new: 'Changes are kept as you draw.',
   } as const;
-
-  async function send(action: () => Promise<void>): Promise<void> {
-    if (sending) return;
-    sending = true;
-    try { await action(); } catch (reason) { ui.say(explain(reason), true); } finally { sending = false; }
-  }
-
-  /** Saves it among the parts: over the part it belongs to or as a copy; one
-   *  still called "New sketch" is asked for its name. */
-  function savePart(): void {
-    const saved = savedPart();
-    if (saved) void saveOver(saved);
-    else if (store.name.startsWith(t('New sketch'))) askName(t('Name of the part'), store.name);
-    else saveAs(store.name);
-  }
-  const askName = (title: string, suggested: string) => osk.text(title, suggested, (name) => { if (name.trim()) saveAs(name.trim()); });
-  function saveAs(name: string): void {
-    const taken = partNamed(name);
-    if (taken) { void saveOver(taken); return; }
-    if (name !== store.name) store.rename(name);
-    void send(() => saveSketchAsPart(name));
-  }
-  async function saveOver(part: PartView): Promise<void> {
-    const answer = await ui.choose({
-      title: t('Overwrite the saved part?'),
-      body: t('“{0}” is already saved. A copy leaves it as it is.', part.name),
-      confirm: t('Overwrite'), other: t('Save as a copy'),
-    });
-    if (answer === 'confirm') void send(() => saveSketchAsPart(part.name, part));
-    else if (answer === 'other') askName(t('Name of the copy'), freePartName(t('{0} copy', part.name)));
-  }
-
-  function download(): void {
-    const url = URL.createObjectURL(new Blob([toDxf(store.sketch)], { type: 'application/dxf' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = dxfName(store.name);
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
 
   // ---- What the side panel reports ---------------------------------------------------------------
   const selected = $derived(store.sketch.entities.filter((e) => store.selection.has(e.id)));
@@ -780,9 +732,16 @@
 {#if textOpen}<CreateText onclose={()=>{textOpen=false;editingText=null;}} editing={editingText} onplace={placeText} />{/if}
 <svelte:window onkeydown={key} onkeyup={keyUp} />
 
+{#snippet repairTool(named: boolean)}
+  <button class="sk-tool" class:named title={t("Repair drawing")} aria-label={t("Repair drawing")} disabled={!hasCut(store.sketch)} onclick={() => (ui.repair = 'sketch')}>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-dasharray="2.4 2.4" d="M2.5 15l3-5 2.5 3.5 2.2-6 3 3 1.8-5 3 2.5 3-4.5" /><path d="M2.5 19C8 12 14 9.5 21.5 9" /></svg>{#if named}<span>{t("Repair")}</span>{/if}
+  </button>
+{/snippet}
+
 <section class="panel main sketch-main">
   {#if ui.sheetSketch}<SheetSketchBar />{/if}
   <div class="sketch-bar" role="toolbar" aria-label={t("Sketch tools")}>
+    <UndoRedo canUndo={store.canUndo} canRedo={store.canRedo} onundo={() => store.undo()} onredo={() => store.redo()} />
     <div class="sk-group">
       <span class="sk-title">{t("Create")}</span>
       <div class="sk-tools">
@@ -809,9 +768,8 @@
         </button>
 
         <button class="sk-tool" title={t("Delete (Del)")} aria-label={t("Delete")} disabled={!store.selection.size} onclick={() => store.deleteSelection()}><i class="ic ic-trash"></i></button>
-        <button class="sk-tool" title={t("Undo (Ctrl+Z)")} aria-label={t("Undo")} disabled={!store.canUndo} onclick={() => store.undo()}><i class="ic ic-undo"></i></button>
-        <button class="sk-tool" title={t("Redo (Ctrl+Y)")} aria-label={t("Redo")} disabled={!store.canRedo} onclick={() => store.redo()}><i class="ic ic-redo"></i></button>
         <button class="sk-tool" title={t("Fit (F)")} aria-label={t("Fit")} onclick={fit}><i class="ic ic-fit"></i></button>
+        <span class="tight">{@render repairTool(false)}</span>
       </div>
     </div>
     <div class="sk-group">
@@ -826,8 +784,10 @@
         </button>
       </div>
     </div>
-
-
+    <div class="sk-group roomy">
+      <span class="sk-title">{t("Check")}</span>
+      {@render repairTool(true)}
+    </div>
   </div>
 
   <div class="sketch-canvas" bind:clientWidth={w} bind:clientHeight={h}>
@@ -934,16 +894,10 @@
 <aside class="panel side sketch-side">
   <div class="sk-head">
     <SketchSwitch />
-    <div class="sk-pick">
-      <select id="sketch-archive" aria-label={t("Saved sketches")} value={store.activeDocument} onchange={(e) => void openKept(e.currentTarget.value)}>
-        {#if !store.kept}<option value={store.activeDocument}>{store.name}</option>{/if}
-        {#each [...store.documents].reverse() as document (document.id)}<option value={document.id}>{document.name}{document.updated && document.id !== store.activeDocument ? ` · ${ago(document.updated)}` : ''}</option>{/each}
-      </select>
-      <button class="btn btn-ghost icon-only" title={t("New sketch")} aria-label={t("New sketch")} onclick={() => beginProject('new')}><i class="ic ic-plus"></i></button>
-      <Menu label={t("More")} text="" icon="ic-more" items={more} />
-    </div>
+    <SketchPicker onshow={fit} />
     <p class="sk-status" class:done={status === t("Fully defined")}>{t(status)}</p>
-    {#if store.removedDocuments.length}<button class="link sk-restore" onclick={() => { store.restoreDocument(); fit(); }}><i class="ic ic-undo"></i>{t('Undo remove: {0}', store.removedDocuments.at(-1)?.name)}</button>{/if}
+    {#if store.sketch.cad}<p class="sk-lost">{t("Drawn in the parametric sketcher. Changes made here drop its dimensions and parameters.")}</p>{/if}
+    <SizeInJob />
   </div>
 
   <div class="sk-body">
@@ -1008,25 +962,27 @@
 
   <div class="sk-actions">
     <p class="muted">{t(PLAN_NOTE[plan])}</p>
-    <button class="btn btn-primary lg block" disabled={sending || !cuttable} onclick={() => send(() => cutSketch())}>{t(PLAN_LABEL[plan])}</button>
-    {#if plan === 'new' && server.doc?.draft}<button class="btn btn-ghost block" disabled={sending || !cuttable} onclick={() => send(() => cutSketch('add'))}>{t("Add to the open job")}</button>{/if}
-    <button class="btn btn-ghost block" disabled={sending || !cuttable} onclick={savePart}>{t("Save as part")}</button>
+    {#if plan === 'new' && server.doc?.draft}<button class="btn btn-ghost block" disabled={sketchSave.busy || !cuttable} onclick={() => sketchSave.run(() => cutSketch('add'))}>{t("Add to the open job")}</button>{/if}
+    <button class="btn btn-ghost block" disabled={sketchSave.busy || !cuttable} onclick={() => sketchSave.asPart()}>{t("Save as part")}</button>
   </div>
 </aside>
 
 <style>
-  .sketch-side select { flex: 1; min-width: 0; min-height: var(--touch); padding: 0 12px; color: var(--ink); background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; font: inherit; text-overflow: ellipsis; }
   .sk-head { flex: none; display: flex; flex-direction: column; gap: 10px; }
-  .sk-pick { display: flex; gap: 8px; }
-  .sk-restore { align-self: flex-start; padding: 0; min-height: 36px; font-size: var(--t-sm); }
+  .sk-lost { margin: 0; font-size: var(--t-sm); color: var(--warn); }
   .sk-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; display: flex; flex-direction: column; gap: 16px; border-top: 1px solid var(--line); padding-top: 14px; }
   .sketch-main { position: relative; }
-  .sketch-bar { display: flex; flex-wrap: wrap; gap: 14px; padding: 10px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
+  .sketch-bar { container-type: inline-size; display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
   .sk-group { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
   .sk-title { font-size: var(--t-sm); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); padding-left: 4px; }
   .sk-tools { display: grid; grid-template-rows: repeat(2, 44px); grid-auto-flow: column; grid-auto-columns: 44px; gap: 3px; }
   .sk-tool { min-width: 44px; height: 44px; border-radius: 9px; border: 1px solid transparent; background: transparent; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: var(--ink-2); }
   .sk-tool.glyph { font-weight: 700; font-size: 15px; padding: 0 6px; }
+  /* What puts a drawing right is looked for by name; where that would take a
+     second row of its own, it is one of the tools that modify. */
+  .sk-tool.named { height: 91px; flex-direction: column; gap: 6px; padding: 0 12px; font-size: var(--t-sm); font-weight: 600; }
+  @container (width < 1200px) { .roomy { display: none; } }
+  @container (width >= 1200px) { .tight { display: none; } }
   .sk-tool:hover:not(:disabled) { background: var(--panel); border-color: var(--line); }
   .sk-tool.on { background: var(--accent-soft); color: var(--accent-2); border-color: transparent; }
   .sk-tool:disabled { opacity: .35; cursor: not-allowed; }

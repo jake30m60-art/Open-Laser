@@ -10,8 +10,12 @@
   import { server } from '../../stores/server.svelte';
   import { ui, type FeatureId } from '../../stores/ui.svelte';
   import { ago, explain, recipeLabel } from '../../lib/format';
-  import { TOOLS, defaultBridges, defaultCommon, defaultCooling, defaultFly, defaultJoints, defaultKerf, defaultLeads, isOn, toggled } from '../../lib/features';
+  import { LEADOUT, TOOLS, defaultBridges, defaultCommon, defaultCooling, defaultFly, defaultJoints, defaultKerf, defaultLeads, isOn, toggled } from '../../lib/features';
   import OrderTree from './OrderTree.svelte';
+  import CutLens from './CutLens.svelte';
+  import SameSwitch from './SameSwitch.svelte';
+  import { countOf } from '../../lib/contour-view';
+  import type { Twins } from '../../lib/same-contours';
   import BridgesForm from './features/BridgesForm.svelte';
   import CommonForm from './features/CommonForm.svelte';
   import FlyForm from './features/FlyForm.svelte';
@@ -23,16 +27,18 @@
   import StartForm from './features/StartForm.svelte';
   import type { PickFeature, SetFeatures } from './features/form';
   import type { Features } from '../../api';
-  import { hasOwn, LAYER_MACHINING, scoped, setOwn, swatchColor } from '../../lib/drawing-layers';
+  import { hasOwn, LAYER_MACHINING, layerLabel, scoped, setOwn, swatchColor } from '../../lib/drawing-layers';
   import { SELECTION_MACHINING, clearSelection, selectionHasOwn, selectionView, setSelection } from '../../lib/selection-machining';
   import type { MachiningPart } from '../../api';
 
-  let { id, exit = false, ontoggle, selectedContours, onfocus = () => {}, compact = false }: {
+  let { id, exit = false, ontoggle, selectedContours, twins, onfocus = () => {}, compact = false }: {
     id: FeatureId;
     /** Leads: the exit lead and seam instead of the entry lead. */
     exit?: boolean;
     ontoggle: () => void;
     selectedContours: number[];
+    /** The same contours on the other identical parts of the sheet. */
+    twins: Twins;
     onfocus?: (source:number) => void;
     compact?: boolean;
   } = $props();
@@ -49,14 +55,19 @@
   let wider = $state(false);
   $effect(() => { void selectedContours.join(','); wider = false; });
   const inSelection = $derived(perSelection && !wider);
-  const chosen = $derived(inSelection ? [...selectedContours] : []);
+  /** What a change reaches: the selection, and the same contours of every
+   *  identical part unless it is for these alone. */
+  const chosen = $derived(inSelection ? [...selectedContours, ...(ui.same ? twins.contours : [])] : []);
   /** The layer the first chosen contour is on, which it otherwise follows. */
-  const chosenLayer = $derived(inSelection ? draft.preview?.contours.find((c) => c.sources.includes(chosen[0]!))?.layer ?? null : null);
+  const chosenLayer = $derived(inSelection ? server.canvasDraft?.preview?.contours.find((c) => c.sources.includes(chosen[0]!))?.layer ?? null : null);
   const scope = $derived(inSelection ? null : layerScope);
   const features = $derived(inSelection ? selectionView(base, chosen[0]!, chosenLayer) : scope ? scoped(base, scope) : base);
   const own = $derived(scope ? hasOwn(base, scope) : false);
   const selectionOwn = $derived(inSelection && selectionHasOwn(base, chosen, id as MachiningPart));
   const on = $derived(isOn(features, id));
+  /** Places picked on the drawing are the job's, so single contours have them only where the job does. */
+  const picksJoints = $derived(!!base.joints && 'manual' in base.joints.placement);
+  const picksCooling = $derived(!!base.cooling && 'manual' in base.cooling.placement);
   const order = $derived(draft.layers.map((l) => l.name));
   const tab = $derived(exit ? 1 : 0);
 
@@ -65,10 +76,19 @@
   const set: SetFeatures = (change) => {
     const layer = scope;
     const contours = chosen, contourLayer = chosenLayer, part = id as MachiningPart;
+    // Leads edited one by one on the drawing are kept with the job.
+    const keepEdits = (f: Features, view: Features) => { if (f.leads && view.leads) f.leads.overrides = view.leads.overrides; };
     const edit = inSelection
-      ? (f: Features) => { const view = structuredClone(selectionView(f, contours[0]!, contourLayer)); change(view); setSelection(f, contours, part, view); }
+      ? (f: Features) => {
+        const view = structuredClone(selectionView(f, contours[0]!, contourLayer)), seam = JSON.stringify(view.seam);
+        change(view);
+        keepEdits(f, view);
+        setSelection(f, contours, part, view);
+        // The seam is set with the exit lead as well, and goes with the start.
+        if (part === 'leads' && JSON.stringify(view.seam) !== seam) setSelection(f, contours, 'start', view);
+      }
       : layer
-        ? (f: Features) => { const view = structuredClone(scoped(f, layer)); change(view); setOwn(f, layer, view, order); }
+        ? (f: Features) => { const view = structuredClone(scoped(f, layer)); change(view); keepEdits(f, view); setOwn(f, layer, view, order); }
         : change;
     // Places picked but not yet applied are kept: changing a setting while
     // picking takes the picks along instead of dropping them.
@@ -123,7 +143,12 @@
 
   function reset(): void {
     set((f) => {
-      if (id === 'leads') f.leads = defaultLeads();
+      if (id === 'leads') {
+        // Entry and exit are two tools: resetting one leaves the other alone.
+        const fresh = defaultLeads(), role = exit ? 'exit' : 'entry', other = exit ? 'entry' : 'exit';
+        f.leads = { ...fresh, [other]: f.leads?.[other] ?? null, overrides: (f.leads?.overrides ?? []).map((o) => ({ ...o, [role]: null })).filter((o) => o.entry || o.exit) };
+        if (exit) f.seam = 'seal';
+      }
       if (id === 'joints') f.joints = defaultJoints();
       if (id === 'cooling') f.cooling = defaultCooling();
       if (id === 'kerf') f.kerf = defaultKerf();
@@ -131,7 +156,7 @@
       if (id === 'common' && f.common) f.common = defaultCommon(f.common.contours);
       if (id === 'fly' && f.fly) f.fly = defaultFly(f.fly.contours);
       if (id === 'order') f.order = { strategy: 'as_drawn', inner_first: true, circles_first: false, spread_heat: false };
-      if (id === 'start') { f.start = { position: 'automatic', direction: 'keep', spots: [] }; f.seam = 'seal'; }
+      if (id === 'start') f.start = { position: 'automatic', direction: 'keep', spots: [] };
     });
   }
   const close = () => (ui.setupPanel = null);
@@ -139,35 +164,35 @@
 
 {#if !compact || tool.optional}
   <div class="feat-head">
-    <h2 class="feat-title"><i class="ic ic-tool-{id}"></i>{compact ? t("Enabled") : exit ? t("Exit lead and seam") : tool.name}</h2>
+    <h2 class="feat-title"><i class="ic ic-tool-{id}"></i>{compact ? t("Enabled") : exit ? LEADOUT.name : tool.name}</h2>
     {#if tool.optional}<button class="switch" class:on={id === 'leads' ? !!features.leads?.[exit ? 'exit' : 'entry'] : on} onclick={toggle} aria-label={t("On")}></button>{/if}
     {#if !compact}<button class="btn btn-ghost" onclick={close}>{t("Close")}</button>{/if}
   </div>
 {/if}
-<p class="feat-desc">{t(tool.desc)}</p>
+<p class="feat-desc">{exit ? LEADOUT.desc : tool.desc}</p>
 {#if perSelection || perLayer}
   <div class="scope" role="group" aria-label={t("Applies to")}>
     {#if perSelection}
-      <button class="chip" class:on={inSelection} onclick={() => (wider = false)}>{t('Selection ({0})', selectedContours.length)}{selectionHasOwn(base, selectedContours, id as MachiningPart) ? ' ·' : ''}</button>
+      <button class="chip" class:on={inSelection} onclick={() => (wider = false)}>{t('Selection ({0})', countOf(server.canvasDraft?.preview, selectedContours))}{selectionHasOwn(base, selectedContours, id as MachiningPart) ? ' ·' : ''}</button>
     {/if}
     <button class="chip" class:on={!inSelection && !scope} onclick={() => { wider = true; ui.machiningLayer = null; }}>{perLayer ? t("All layers") : t("Whole job")}</button>
-    {#each perLayer ? draft.layers : [] as layer (layer.name)}
+    <!-- With contours chosen, the layers come up once the scope is wider. -->
+    {#each perLayer && !inSelection ? draft.layers : [] as layer (layer.name)}
       <button class="chip" class:on={scope === layer.name} onclick={() => { wider = true; ui.machiningLayer = layer.name; }}>
-        <span class="layer-swatch" style:--layer={swatchColor(draft.layers, layer.name)}></span>{layer.name}{hasOwn(base, layer.name) ? ' ·' : ''}
+        <span class="layer-swatch" style:--layer={swatchColor(draft.layers, layer.name)}></span>{layerLabel(layer.name)}{hasOwn(base, layer.name) ? ' ·' : ''}
       </button>
     {/each}
   </div>
   {#if inSelection}
-    <p class="muted scope-note">
-      {#if selectionOwn}{t('The selected contours have their own settings.')} <button class="link" onclick={useLayerForSelection}>{t('Use the layer’s or job’s again')}</button>
-      {:else}{t('A change applies to the selected contours only.')}{/if}
-      {t('Contours with their own settings have a dashed violet outline.')}
-    </p>
+    {#if twins.contours.length}<SameSwitch parts={twins.parts} />{/if}
+    {#if selectionOwn}
+      <p class="muted scope-note">{t('The selected contours have their own settings.')}<br><button class="link" onclick={useLayerForSelection}>{t('Use the layer’s or job’s again')}</button></p>
+    {:else if !twins.contours.length}<p class="muted scope-note">{t('A change applies to the selected contours only.')}</p>{/if}
   {:else if scope}
     <p class="muted scope-note">
-      {#if own}{tl('{0} has its own settings.', scope)} <button class="link" onclick={useJob}>{tl("Use the job's")}</button>
-      {:else if draft.layers.find((l) => l.name === scope)?.mode === 'mark'}{tl('{0} is a mark, so it has none; a change gives it its own.', scope)}
-      {:else}{tl("{0} uses the job's settings; a change gives it its own.", scope)}{/if}
+      {#if own}{tl('{0} has its own settings.', layerLabel(scope))} <button class="link" onclick={useJob}>{tl("Use the job's")}</button>
+      {:else if draft.layers.find((l) => l.name === scope)?.mode === 'mark'}{tl('{0} is a mark, so it has none; a change gives it its own.', layerLabel(scope))}
+      {:else}{tl("{0} uses the job's settings; a change gives it its own.", layerLabel(scope))}{/if}
     </p>
   {:else if draft.layers.some((l) => hasOwn(base, l.name))}
     <p class="muted scope-note">{tl("Layers marked · keep their own settings.")}</p>
@@ -181,18 +206,22 @@
   <p class="muted">{t("Filled engraving uses scan run-ups at every hatch line. Entry and exit leads apply to contour paths.")}</p>
   <button class="btn btn-soft" onclick={() => (ui.setupPanel = 'engrave')}>{t("Edit engraving run-ups")}</button>
 {/if}
-{#if id === 'leads'}<p class="muted lead-hint">{t("Drag a lead to edit it. Selected copies update the matching lead.")}</p>{/if}
-<div class="stack" style="opacity:{on ? 1 : 0.45}">
+{#if id === 'leads' && !exit && selectedContours.length && features.leads?.entry?.shape === 'line'}<p class="muted lead-hint">{t("A lead of the selection can also be dragged on the drawing.")}</p>{/if}
+{#if (on || exit) && (id === 'leads' || id === 'start' || id === 'joints' || id === 'kerf')}
+  <CutLens of={id === 'start' ? 'leads' : id} preview={server.canvasDraft?.preview ?? draft.preview} features={base} selected={inSelection ? chosen : []} layer={scope} />
+{/if}
+<!-- The seam below the exit lead can be set without any lead. -->
+<div class="stack" style="opacity:{on || exit ? 1 : 0.45}">
   {#if id === 'leads'}
-    <LeadsForm {features} {on} {tab} selectedContours={inSelection ? [] : selectedContours} {set} {pick} preview={scope || inSelection ? null : draft.preview} whole={!scope && !inSelection} />
+    <LeadsForm {features} {on} {tab} selectedContours={inSelection ? chosen : []} {set} whole={!scope && !inSelection} />
   {:else if id === 'joints'}
-    <JointsForm {features} {on} tab={0} contours={draft.placed.length} {set} {pick} />
+    <JointsForm {features} {on} tab={0} contours={draft.placed.length} alone={inSelection && !picksJoints} {set} {pick} />
     <h3 class="more-head">{t("Behaviour")}</h3>
     <JointsForm {features} {on} tab={1} contours={draft.placed.length} {set} {pick} />
   {:else if id === 'cooling'}
-    <CoolingForm {features} {on} contours={draft.placed.length} {set} {pick} />
+    <CoolingForm {features} {on} contours={draft.placed.length} alone={inSelection && !picksCooling} {set} {pick} />
   {:else if id === 'kerf'}
-    <KerfForm {features} {on} {set} />
+    <KerfForm {features} {on} {set} alone={inSelection} />
   {:else if id === 'bridges'}
     <BridgesForm {features} {on} {set} {pick} />
   {:else if id === 'common'}
@@ -202,19 +231,17 @@
   {:else if id === 'order'}
     <OrderForm {features} {on} preview={draft.preview} {set} {pick} />
   {:else if id === 'start'}
-    <StartForm {features} {on} tab={0} {set} {pick} />
-    <h3 class="more-head">{t("Seam")}</h3>
-    <StartForm {features} {on} tab={1} {set} {pick} />
+    <StartForm {features} selectedContours={inSelection ? chosen : []} {set} {pick} />
   {/if}
 </div>
 <div class="side-foot">
-  <div class="source">
+  {#if draft.recipe}<div class="source">
     {#if draft.feature_source}{tl('Prefilled from {0} ({1}) on {2}.', draft.feature_source.name, ago(draft.feature_source.at), recipeLabel(draft.recipe))}{:else}{tl('First job on {0}.', recipeLabel(draft.recipe))}{/if}
       {tl('Saved with this job; the next job on this recipe starts from these.')}
-  </div>
+  </div>{/if}
   <div class="row">
     <button class="btn btn-ghost" onclick={reset}>{t("Reset to defaults")}</button>
-    <button class="btn btn-primary" onclick={close}>{t("Done")}</button>
+    {#if compact}<button class="btn btn-primary" onclick={close}>{t("Done")}</button>{/if}
   </div>
 </div>
 
@@ -227,4 +254,5 @@
   .scope .chip { min-height:44px; display:inline-flex; align-items:center; gap:6px; }
   .layer-swatch { width:12px; height:12px; border-radius:3px; background:var(--layer); }
   .scope-note { font-size:var(--t-sm); margin:0 0 10px; }
+  .scope-note br + .link { margin-left:0; padding-left:0; }
 </style>

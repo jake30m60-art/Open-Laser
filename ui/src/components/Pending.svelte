@@ -141,7 +141,7 @@
   async function discardRecipe(id: string, recipe: RecipeView | undefined): Promise<void> {
     const ok = await ui.confirm({
       title: t('Discard these material values?'),
-      body: t("{0} staged values for {1} are thrown away.", recipeEdits.count(id), recipe?.name ?? t('this material')),
+      body: t("{0} staged values for {1} are thrown away.", recipeEdits.count(id), recipe ? materialLabel(recipe.name) : t('this material')),
       confirm: 'Discard values',
       danger: true,
     });

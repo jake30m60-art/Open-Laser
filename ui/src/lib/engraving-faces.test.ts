@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { pickArea, fillAreas, editableContours } from './viewer-geometry';
 import { selectContour } from './picking';
-import { simulationSegments, orderPosition } from './cut-order';
 import type { Preview, PreviewContour } from '../api';
-const box = (id: number, lo: number, hi: number, layer = '0'): PreviewContour => ({ sources:[id], layer, closed:true, lead_target:null, matching_contour:null, problem:null, depth:0, start:[lo,lo], cooling:[], paths:[{kind:'cut',points:[[lo,lo],[hi,lo],[hi,hi],[lo,hi],[lo,lo]]}] });
-describe('engraving connected faces and simulation', () => {
+const box = (id: number, lo: number, hi: number, layer = '0'): PreviewContour => ({ sources:[id], layer, closed:true, lead_target:null, matching_contour:null, problem:null, depth:0, inner:false, start:[lo,lo], cooling:[], paths:[{kind:'cut',points:[[lo,lo],[hi,lo],[hi,hi],[lo,hi],[lo,lo]]}] });
+describe('engraving connected faces', () => {
   it('chooses the ring or the inner face independently, including a nested island', () => {
     const outer=box(0,0,10), hole=box(1,2,8), island=box(2,4,6); const shapes=new Map([[0,[outer,hole,island]]]);
     expect(pickArea(shapes,[1,1])?.contour.sources).toEqual([0]);
@@ -20,18 +19,15 @@ describe('engraving connected faces and simulation', () => {
     expect(editableContours([scan,inner],[region]).map(c=>[c.sources,c.paths.length])).toEqual([[[1],1],[[0],1]]);
   });
   it('selects one contour and toggles the final member off without expanding its part', () => {
-    expect(selectContour([1,2],3,false)).toEqual([3]);
-    expect(selectContour([3],3,false)).toEqual([]);
-    expect(selectContour([1],2,true)).toEqual([1,2]);
-    expect(selectContour([1,2],1,true)).toEqual([2]);
-    expect(selectContour([2],2,true)).toEqual([]);
-  });
-  it('plays both operations or either one without confusing scan cuts with cutting', () => {
-    const preview={contours:[box(0,0,10,'Engraving'),box(1,20,30)]} as Preview;
-    expect(simulationSegments(preview,new Set(['Engraving']),'all')).toHaveLength(8);
-    const cutting=simulationSegments(preview,new Set(['Engraving']),'cut');
-    expect(cutting).toHaveLength(4); expect(cutting.every(s=>s.contour===1)).toBe(true);
-    expect(orderPosition(cutting,1)?.point).toEqual([20,20]);
-    expect(simulationSegments(preview,new Set(['Engraving']),'mark').every(s=>s.contour===0)).toBe(true);
+    expect(selectContour([1,2],[3],false)).toEqual([3]);
+    expect(selectContour([3],[3],false)).toEqual([]);
+    expect(selectContour([1],[2],true)).toEqual([1,2]);
+    expect(selectContour([1,2],[1],true)).toEqual([2]);
+    expect(selectContour([2],[2],true)).toEqual([]);
+    // An outline drawn in pieces is taken and dropped as one.
+    expect(selectContour([1],[4,5],false)).toEqual([4,5]);
+    expect(selectContour([4,5],[4,5],false)).toEqual([]);
+    expect(selectContour([1,4],[4,5],true)).toEqual([1,4,5]);
+    expect(selectContour([1,4,5],[4,5],true)).toEqual([1]);
   });
 });

@@ -173,6 +173,11 @@
   // folders still open, so parts can be picked from several.
   const picking = $derived(ui.partPicks !== null);
   const shownParts = $derived(visible.filter((c) => c.kind === 'part').map((c) => c.id));
+  /** Picking starts with the part chosen already. */
+  function pickParts(): void {
+    const chosen = library.parts.find((p) => p.id === ui.selected && listed(p));
+    ui.partPicks = picking ? null : chosen ? [chosen.id] : [];
+  }
   function choose(card: Card): void {
     if (card.kind === 'stock' || card.kind === 'remnant') { editingStock = card.id; return; }
     if (!picking) { ui.selected = card.id; return; }
@@ -242,7 +247,7 @@
   <div class="toolbar head-row parts-head">
     <h1>{t("Parts")}</h1>
     {#if kindFilter !== 'sheet'}<div class="parts-actions">
-      <button class="btn btn-ghost" class:on={picking} aria-pressed={picking} onclick={() => (ui.partPicks = picking ? null : [])}>
+      <button class="btn btn-ghost" class:on={picking} aria-pressed={picking} title={t("Cut several parts together")} onclick={pickParts}>
         <i class="ic ic-check"></i>{t("Pick parts")}
       </button>
       <button class="btn btn-ghost" onclick={() => beginProject('new')}><i class="ic ic-plus"></i>{t("New sketch")}</button>
@@ -262,7 +267,7 @@
           class:on={filtered}
           aria-haspopup="true"
           aria-expanded={filterOpen}
-          aria-label="Filter: {laserName}{favourites ? ', favorites only' : ''}"
+          aria-label="{t('Filter')}: {laserName}{favourites ? `, ${t('Favorites only')}` : ''}"
           onclick={() => (filterOpen = !filterOpen)}>
           {filterName}{#if favourites}<i class="ic ic-star-fill"></i>{/if}<i class="ic ic-chev-down"></i>
         </button>

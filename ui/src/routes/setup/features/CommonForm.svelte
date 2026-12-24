@@ -5,7 +5,7 @@
   import Stepper from '../../../components/params/Stepper.svelte';
   import Toggle from '../../../components/params/Toggle.svelte';
   import { defaultCommon } from '../../../lib/features';
-  import { plural } from '../../../lib/format';
+  import { explain, plural } from '../../../lib/format';
   import { ui } from '../../../stores/ui.svelte';
   import type { Features } from '../../../api';
   import type { SetFeatures } from './form';
@@ -30,6 +30,6 @@
 
 <div class="param"><div class="lbl">{t(summary)}</div></div>
 <button class="btn btn-soft" disabled={!on || selectedContours.length < 2 || !!ui.picking} onclick={useSelected}>{t("Use selected contours (")}{selectedContours.length})</button>
-<Stepper label={t("Matching tolerance")} value={common.tolerance} unit="mm" step={0.01} disabled={!on} apply={setTolerance} />
+<Stepper label={t("Matching tolerance")} min={0.001} max={1} value={common.tolerance} unit="mm" step={0.01} disabled={!on} apply={setTolerance} />
 <Toggle label={t("Allow overcut between remaining spans")} value={common.allow_overcut} disabled={!on} apply={setOvercut} />
-{#if error}<p class="warn-text">{error}</p>{/if}
+{#if error}<p class="warn-text">{explain(error)}</p>{/if}

@@ -3,6 +3,7 @@ import { t } from '../i18n/index';
 import type { LaserMode, RecipeView } from '../api';
 import { distance, quantity, unitLabel } from './units.svelte';
 import { plain } from './plain';
+import { remedy } from './remedy';
 import { materialLabel } from './materials';
 import { gasLabel } from './gas-names';
 
@@ -50,7 +51,11 @@ const ORIGINALS_KEPT = 20;
 
 /** Reports a refusal in plain words; the original stays behind `technicalDetail`. */
 export const explain = (error: unknown): string => {
-  const { text, detail } = plain(error instanceof Error ? error.message : String(error));
+  const raw = error instanceof Error ? error.message : String(error);
+  const { text: wrong, detail } = plain(raw);
+  // What is wrong, and on its own line what to do about it.
+  const fix = remedy(raw)?.text;
+  const text = fix ? `${wrong}\n${fix}` : wrong;
   if (detail) {
     originals.delete(text);
     originals.set(text, detail);

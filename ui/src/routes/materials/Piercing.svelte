@@ -34,11 +34,11 @@
 </script>
 
 <div class="section-head">
-  <div><h2>{t("Piercing")}</h2><p class="muted">{modeName(ed.values)}{#if m === 'staged'}{' · shown in the order they run'}{/if}</p></div>
+  <div><h2>{t("Piercing")}</h2><p class="muted">{modeName(ed.values)}{#if m === 'staged'}{` · ${t('shown in the order they run')}`}{/if}</p></div>
   <button class="btn btn-ghost" onclick={onmode}>{t("Change mode")}</button>
 </div>
 {#if m === 'none'}
-  <div class="empty-mode"><h3>{tl("Cut directly")}</h3><p>{tl("This recipe starts cutting without a separate piercing sequence.")}</p><button class="btn btn-ghost" onclick={onmode}>{tl("Choose piercing mode")}</button></div>
+  <div class="empty-mode"><h3>{tl("Cut directly")}</h3><p>{tl("This recipe starts cutting without a separate piercing sequence.")}</p></div>
 {:else if m === 'smooth'}
   <div class="fields big">
     <Field {ed} key="SmoothPierceDrillHeight" big />
@@ -55,7 +55,7 @@
   </div>
   {#if !held}<div class="notice warn">{t('Stage {0} has no stored values. Enter each one; nothing is filled in for you.', stage + 1)}</div>{/if}
   {#if dur.conflict}<div class="notice warn">{t('The stored duration names disagree ({0}); setting the duration writes one value to all of them.', dur.present.join(', '))}</div>{/if}
-  <div class="fields big">
+  <div class="fields big trio">
     <Field {ed} key={k('DrillHeight')} big />
     <Field {ed} key={k('DrillDelay')} big value={dur.value} oncommit={(t) => ed.setMany(durationEdits(ed.values, bank, t))} />
     <Field {ed} key={k('DrillPower')} big />

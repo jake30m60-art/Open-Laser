@@ -56,10 +56,11 @@
     const submitted = recipeEdits.begin(recipe.id);
     if (!submitted) return false;
     try {
-      await api.updateRecipe(submitted.id, submitted.change);
+      const { in_job } = await api.updateRecipe(submitted.id, submitted.change);
       recipeEdits.finish(submitted, true);
       const remaining = recipeEdits.count(submitted.id);
-      ui.say(remaining ? t('Submitted changes saved. Your newer edits are still staged.') : t('Recipe saved.'));
+      ui.say(remaining ? t('Submitted changes saved. Your newer edits are still staged.')
+        : in_job ? t('Recipe saved. The open job cuts with it now.') : t('Recipe saved.'));
       return remaining === 0;
     } catch (error) {
       recipeEdits.finish(submitted, false);

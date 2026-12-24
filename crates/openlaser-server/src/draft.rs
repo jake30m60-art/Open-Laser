@@ -23,7 +23,8 @@ use openlaser_core::grouping::Grouping;
 use openlaser_core::nesting::{NestStock, Nesting};
 use openlaser_core::toolpath::{LeadRole, PreparedSegment, SegmentProcess, Toolpath};
 use openlaser_library::{Anchor, Id, JobDrawing, Recipe};
-use openlaser_protocol::records;
+use openlaser_prep::simplify::same_path;
+use openlaser_protocol::records::{self, Record};
 use openlaser_xml::Bundle;
 use openlaser_xml::recipe::Request;
 use serde::{Deserialize, Serialize};
@@ -86,6 +87,10 @@ pub struct Draft {
     /// Existing removed material for the canvas, excluded from cutting.
     #[serde(skip)]
     pub stock_cutouts: Vec<Vec<[f64; 2]>>,
+    /// The extent of the whole layout while only some of it is cut: what is
+    /// cut stays where it lies, so the origin stands for all of it.
+    #[serde(skip)]
+    pub(crate) layout: Option<Bounds>,
     /// Source contour count for implicit placements in older saved jobs.
     #[serde(default)]
     pub source_count: usize,
@@ -382,6 +387,7 @@ impl Draft {
             scan_runups: std::collections::BTreeMap::new(),
             stock_outline: Vec::new(),
             stock_cutouts: Vec::new(),
+            layout: None,
             source_count: contours,
             saved_base: None,
             sources: None,
@@ -419,10 +425,14 @@ impl Draft {
             .and_then(|n| crate::nesting::stock(drawing, n).ok())
             .and_then(|c| openlaser_nest::polygon(&c).ok())
             .unwrap_or_default();
+        self.layout = match self.current.features.only_contours {
+            Some(_) => place(drawing, &self.current.placed).bounds(),
+            None => None,
+        };
         let automatic = groups(drawing, &self.current.placed, &[]);
         let matching = crate::correspondence::matching(drawing, &self.current.placed, &automatic);
+        let features = self.calibrated_features(&automatic);
         self.groups = self.current.grouping.resolve(automatic);
-        let features = self.calibrated_features();
         match prepare(drawing, &self.current.placed, &features).and_then(|prepared| {
             crate::nesting::check_prepared(drawing, self, &prepared)?;
             Ok(prepared)
@@ -430,15 +440,22 @@ impl Draft {
             Ok(mut prepared) => {
                 let preview = Arc::make_mut(&mut prepared.preview);
                 let mut owners = vec![0; self.current.placed.len()];
-                for target in preview.contours.iter().filter_map(|c| c.lead_target) {
-                    owners[target.contour] += 1;
+                for &source in preview.contours.iter().flat_map(|c| &c.sources) {
+                    owners[source] += 1;
                 }
+                // The edges of an outline drawn in pieces are the same in
+                // every copy; bridges, shared edges and flying cuts join
+                // each copy in its own way.
+                let joined = features.bridges.is_some() || features.common.is_some();
                 for contour in &mut preview.contours {
                     // Split or joined contours have no unambiguous counterpart.
-                    contour.matching_contour = contour
-                        .lead_target
-                        .filter(|target| owners[target.contour] == 1 && contour.sources.len() == 1)
-                        .and_then(|target| matching[target.contour]);
+                    contour.matching_contour = match contour.sources[..] {
+                        [source] => Some(source),
+                        [source, ..] if contour.closed && !joined => Some(source),
+                        _ => None,
+                    }
+                    .filter(|_| contour.sources.iter().all(|&source| owners[source] == 1))
+                    .and_then(|source| matching[source]);
                 }
                 Arc::make_mut(&mut prepared.preview).rasters = self.raster_views();
                 join_groups(&mut self.groups, &prepared.preview.contours);
@@ -709,12 +726,7 @@ impl Draft {
             .sources()
             .ok_or_else(|| crate::Error::Refused("source drawing missing".into()))?
             .clone();
-        let swap = PartSwap {
-            old: &old,
-            new: &sources,
-            before: old.range(index),
-            after: sources.range(index),
-        };
+        let swap = PartSwap::new(&old, &sources, index);
         let mut next = self.current.clone();
         swap.apply(&mut next.placed, &mut next.features, &mut next.grouping, &mut next.nesting)?;
         if let Some(set) = &mut next.sheets {
@@ -722,7 +734,17 @@ impl Draft {
                 swap.apply(placed, features, grouping, nesting)
             })?;
         }
-        self.remember();
+        // Only the drawing lost what was off the sheet already: Undo goes on
+        // with the deletion itself, not with a step nobody sees.
+        let unseen = next.sheets.is_none()
+            && next.placed.len() == self.current.placed.len()
+            && swap.adds_nothing()
+            && self.current.features.bridges.as_ref().is_none_or(|b| b.connections.is_empty());
+        if unseen {
+            self.future.clear();
+        } else {
+            self.remember();
+        }
         self.current = next;
         self.current.parts = sources.parts().cloned().collect();
         self.source_count = sources.contours();
@@ -730,6 +752,7 @@ impl Draft {
         self.prepared = None;
         self.compiled = None;
         self.engrave_new_images();
+        crate::layers::set_out(self);
         Ok(())
     }
 
@@ -754,6 +777,7 @@ impl Draft {
             order.extend(first..self.current.placed.len());
         }
         self.engrave_new_images();
+        crate::layers::set_out(self);
         Ok(())
     }
 
@@ -1258,11 +1282,44 @@ impl Draft {
             .collect()
     }
 
-    /// The features with each filled layer's measured scan offsets, the
-    /// image layers' defaults and the placed images.
-    fn calibrated_features(&self) -> Features {
+    /// The placed contours prepared as they lie, without shared edges and
+    /// without a look at the sheet.
+    pub(crate) fn prepared_alone(&self, drawing: &Drawing) -> Result<Prepared> {
+        let automatic = groups(drawing, &self.current.placed, &[]);
+        let features = Features { common: None, ..self.calibrated_features(&automatic) };
+        prepare(drawing, &self.current.placed, &features)
+    }
+
+    /// The layers that run under another recipe than the job's, numbered so
+    /// that layers of the same recipe share one.
+    fn layer_recipes(&self) -> std::collections::BTreeMap<String, usize> {
+        let own = || {
+            self.current
+                .layers
+                .iter()
+                .filter_map(|choice| Some((&choice.layer, choice.recipe.as_ref()?)))
+                .filter(|(_, recipe)| self.current.recipe.as_ref() != Some(*recipe))
+        };
+        own()
+            .map(|(layer, recipe)| {
+                (layer.clone(), own().position(|(_, other)| other == recipe).unwrap_or(0))
+            })
+            .collect()
+    }
+
+    /// The features with what the placed contours and the layers bring
+    /// along: the measured scan offsets, the images, the recipes, and which
+    /// contours make a part together, by its `automatic` groups.
+    fn calibrated_features(&self, automatic: &[Vec<usize>]) -> Features {
         let mut features = self.features_with_images();
         features.rasters = self.placed_rasters();
+        features.layer_recipes = self.layer_recipes();
+        features.parts = vec![0; self.current.placed.len()];
+        for (part, contours) in automatic.iter().enumerate() {
+            for &contour in contours {
+                features.parts[contour] = part;
+            }
+        }
         for layer in &mut features.layers {
             if let Some(fill) = layer.machining.as_mut().and_then(|m| m.fill.as_mut()) {
                 if let Some(table) = self.scan_tables.get(&layer.name) {
@@ -1277,6 +1334,16 @@ impl Draft {
     }
 }
 
+/// How far a contour of an edited part may lie from what it was and still
+/// be the same one, in millimetres: the edited drawing is cleaned as any
+/// imported one, which the older one may not have been.
+const SAME_SHAPE_MM: f64 = 1.5 * crate::imports::CLEAN_TOLERANCE;
+
+/// How far places at the same fraction of two such contours may lie apart
+/// to count as the same place, in millimetres: a sketch keeps fewer decimals
+/// than the file the part came from.
+const SAME_PLACE_MM: f64 = 0.001;
+
 /// One part of a job's drawing swapped for another: `before` its contours
 /// in the old drawing, `after` in the new one.
 struct PartSwap<'a> {
@@ -1284,12 +1351,59 @@ struct PartSwap<'a> {
     new: &'a JobDrawing,
     before: std::ops::Range<usize>,
     after: std::ops::Range<usize>,
+    /// Where each of the old part's contours is in the new one, if it still
+    /// has that shape.
+    kept: Vec<Option<Kept>>,
 }
 
-impl PartSwap<'_> {
+/// An old contour found again in the new drawing.
+#[derive(Clone, Copy)]
+struct Kept {
+    contour: usize,
+    /// Whether it starts at the same place and runs the same way, so that
+    /// what lies along it is at the same fraction.
+    alike: bool,
+}
+
+impl<'a> PartSwap<'a> {
+    fn new(old: &'a JobDrawing, new: &'a JobDrawing, index: usize) -> Self {
+        let (before, after) = (old.range(index), new.range(index));
+        let extents: Vec<_> = after.clone().map(|s| new.drawing().contours[s].bounds()).collect();
+        // The contours mostly keep their order: the one after the last found
+        // is looked at first, so a sheet of holes is not searched for each.
+        let mut next = after.start;
+        let kept = before
+            .clone()
+            .map(|source| {
+                let shape = old.drawing().contours.get(source)?;
+                let extent = shape.bounds()?;
+                let has = |contour: usize| {
+                    let its = extents.get(contour.checked_sub(after.start)?)?.as_ref()?;
+                    let other = &new.drawing().contours[contour];
+                    let off = [extent.min - its.min, extent.max - its.max];
+                    if off.iter().any(|d| d.x.abs().max(d.y.abs()) > SAME_SHAPE_MM) {
+                        return None;
+                    }
+                    let alike = shape.drawn_over(other, SAME_PLACE_MM);
+                    (alike || same_path(shape, other, SAME_SHAPE_MM))
+                        .then_some(Kept { contour, alike })
+                };
+                let found = has(next).or_else(|| after.clone().find_map(has))?;
+                next = found.contour + 1;
+                Some(found)
+            })
+            .collect();
+        Self { old, new, before, after, kept }
+    }
+
+    /// Whether every contour of the new part was in the old one.
+    fn adds_nothing(&self) -> bool {
+        self.after.clone().all(|source| self.kept.iter().flatten().any(|k| k.contour == source))
+    }
+
     /// Where an old drawing contour lies in the new drawing: the same place
     /// before the part, moved by the change in its size after it, and in the
-    /// part itself only where the new part still has that very shape.
+    /// part itself only where the new part still has that shape.
     fn contour(&self, source: usize) -> Option<usize> {
         if source < self.before.start {
             return Some(source);
@@ -1297,16 +1411,24 @@ impl PartSwap<'_> {
         if source >= self.before.end {
             return Some(source - self.before.len() + self.after.len());
         }
-        let shape = self.old.drawing().contours.get(source)?;
-        let same = self.after.start + (source - self.before.start);
-        if self.after.contains(&same) && self.new.drawing().contours[same] == *shape {
-            return Some(same);
-        }
-        self.after.clone().find(|&s| self.new.drawing().contours[s] == *shape)
+        self.kept[source - self.before.start].map(|kept| kept.contour)
+    }
+
+    /// The fraction at which the place at `fraction` of an old contour lies
+    /// along the new one, which may start elsewhere or run the other way.
+    fn along(&self, source: usize, fraction: f64) -> f64 {
+        let kept = source.checked_sub(self.before.start).and_then(|i| self.kept.get(i));
+        let Some(&Some(Kept { contour, alike: false })) = kept else { return fraction };
+        let shape = &self.old.drawing().contours[source];
+        shape
+            .point_at(fraction * shape.length())
+            .or_else(|| shape.end())
+            .and_then(|at| openlaser_prep::project(&self.new.drawing().contours[contour], at))
+            .map_or(fraction, |(_, along)| along)
     }
 
     /// Swaps the part on one sheet's layout: each copy gets the new part's
-    /// contours, an unchanged shape keeping its own transform and every
+    /// contours but those taken off it before, an unchanged shape keeping its own transform and every
     /// feature on it; locations on changed shapes go, bridges go, and a
     /// manual order takes the new contours last.
     fn apply(
@@ -1336,6 +1458,10 @@ impl PartSwap<'_> {
             }
             _ => Vec::new(),
         };
+        let mut known = vec![false; self.after.len()];
+        for kept in self.kept.iter().flatten() {
+            known[kept.contour - self.after.start] = true;
+        }
         let mut next = Vec::new();
         let mut map = vec![None; placed.len()];
         let mut copies = std::collections::BTreeSet::new();
@@ -1346,9 +1472,12 @@ impl PartSwap<'_> {
                         let equivalent = placed.iter().enumerate().find(|(_, q)| {
                             q.copy == p.copy
                                 && self.before.contains(&q.source)
-                                && self.old.drawing().contours[q.source]
-                                    == self.new.drawing().contours[source]
+                                && self.contour(q.source) == Some(source)
                         });
+                        // Deleted from this copy: it does not come back.
+                        if equivalent.is_none() && known[source - self.after.start] {
+                            continue;
+                        }
                         let transform = equivalent.map_or(p.transform, |(_, q)| q.transform);
                         if let Some((old_index, _)) = equivalent {
                             map[old_index] = Some(next.len());
@@ -1374,6 +1503,11 @@ impl PartSwap<'_> {
                 )
             })?;
             remap_outline(nesting, |s| *s = moved);
+        }
+        for spot in features.spots_mut() {
+            if let Some(on) = placed.get(spot.contour) {
+                spot.fraction = self.along(on.source, spot.fraction);
+            }
         }
         *features = features.renumbered_locations(|i| map.get(i).copied().flatten());
         remap_layer_edits(features, |s| self.contour(s));
@@ -1705,6 +1839,7 @@ fn preview(toolpath: &Toolpath, bounds: Option<Bounds>) -> Preview {
                 matching_contour: None,
                 closed: c.closed,
                 depth: c.depth,
+                inner: c.inner,
                 layer: c.layer.clone(),
                 sources: c.sources.clone(),
                 paths,
@@ -1745,6 +1880,7 @@ fn plain(sheet: &Drawing) -> Preview {
             matching_contour: None,
             closed: c.is_closed(),
             depth: 0,
+            inner: false,
             layer: c.layer.clone(),
             sources: vec![i],
             paths: vec![Path { kind: PathKind::Cut, points: polyline(&c.curves, 32) }],
@@ -1938,7 +2074,8 @@ pub fn compile(
     let plan = job
         .passes
         .iter()
-        .map(|pass| {
+        .zip(ways(&program, job.passes.len(), z_units_per_mm))
+        .map(|(pass, way)| {
             Ok(crate::document::PassView {
                 ordinal: pass.pass.ordinal,
                 kind: match pass.pass.kind {
@@ -1950,6 +2087,9 @@ pub fn compile(
                     crate::Error::Refused("a pass has no physical source identity".into())
                 })?,
                 omitted_cooling: pass.omitted_cooling,
+                contour: pass.pass.source,
+                lift_mm: way.lift_mm,
+                lift_seconds: way.lift_seconds,
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -1982,6 +2122,51 @@ pub fn compile(
     })
 }
 
+/// How the head gets to a pass.
+#[derive(Clone, Copy, Default)]
+struct Way {
+    lift_mm: f64,
+    lift_seconds: f64,
+}
+
+/// What it takes to raise the head before a move and to lower it after, in
+/// seconds. The program waits for the head and does not know how long; on an
+/// MCC100 with 15 mm lifts nine jobs took this much more for each.
+const LIFT_SECONDS: f64 = 0.65;
+/// The same for a whole job: down from the head's upper end to the first
+/// pass, and up after the last.
+const FIRST_LIFT_SECONDS: f64 = 1.;
+
+/// The way to each of `passes` passes, as the program's own commands say:
+/// whether the head jumps, retracts or stays down.
+fn ways(program: &Program, passes: usize, z_units_per_mm: Option<u32>) -> Vec<Way> {
+    let mut ways = vec![Way::default(); passes];
+    for section in program.sections.iter().filter(|section| section.points.is_empty()) {
+        let Some(index) = section.pass.filter(|pass| *pass < passes) else { continue };
+        let way = &mut ways[index];
+        for record in &program.records[section.records.clone()] {
+            match record {
+                Record::FrogJump { lift, .. } => {
+                    way.lift_mm = f64::from(*lift) / f64::from(z_units_per_mm.unwrap_or(1));
+                }
+                Record::Lift { delta_microns, .. } if section.kind == Kind::RetractBeforeTravel => {
+                    way.lift_mm = -f64::from(*delta_microns) / 1000.;
+                    way.lift_seconds = LIFT_SECONDS;
+                }
+                Record::Follow { .. }
+                | Record::PierceHeight { .. }
+                | Record::HeightAbsolute { .. }
+                    if index == 0 =>
+                {
+                    way.lift_seconds = FIRST_LIFT_SECONDS;
+                }
+                _ => {}
+            }
+        }
+    }
+    ways
+}
+
 /// A preview of the emitted program, with the plan's immutable identities.
 pub(crate) fn summary(
     job: &Job,
@@ -1993,12 +2178,13 @@ pub(crate) fn summary(
     let pierces =
         job.passes.iter().filter(|pass| pass.pierces_on_entry()).map(|pass| pass.start).collect();
     let pass_usage = crate::gas::usage::of(job, program);
+    let lifting: f64 = plan.iter().map(|pass| pass.lift_seconds).sum();
     Compiled {
         engraving_paths: Vec::new(),
         engraving_passes: Vec::new(),
         engraving_regions: Vec::new(),
         dry_run,
-        seconds: program.seconds,
+        seconds: program.seconds + lifting,
         plan,
         pierces,
         blocks,
@@ -2025,25 +2211,32 @@ pub fn blocks(program: &Program) -> Result<Vec<Vec<u32>>> {
 /// The motion sections of a program as polylines.
 #[must_use]
 pub fn moves(program: &Program) -> Vec<Move> {
+    let mut wait_seconds = 0.;
     program
         .sections
         .iter()
-        .filter(|section| section.points.len() > 1)
         .filter_map(|section| {
             let kind = match section.kind {
-                Kind::Travel | Kind::FrogJump | Kind::Frame => PathKind::Travel,
-                Kind::Cut => PathKind::Cut,
-                Kind::Film => PathKind::Film,
-                Kind::LeadIn => PathKind::LeadIn,
-                Kind::LeadOut => PathKind::LeadOut,
-                Kind::Joint => PathKind::Joint,
-                Kind::Cooling => PathKind::Cooling,
-                Kind::ResidueSpiral | Kind::ResidueReturn => PathKind::Cleaning,
-                _ => return None,
+                _ if section.points.len() < 2 => None,
+                Kind::Travel | Kind::FrogJump | Kind::Frame => Some(PathKind::Travel),
+                Kind::Cut => Some(PathKind::Cut),
+                Kind::Film => Some(PathKind::Film),
+                Kind::LeadIn => Some(PathKind::LeadIn),
+                Kind::LeadOut => Some(PathKind::LeadOut),
+                Kind::Joint => Some(PathKind::Joint),
+                Kind::Cooling => Some(PathKind::Cooling),
+                Kind::ResidueSpiral | Kind::ResidueReturn => Some(PathKind::Cleaning),
+                _ => None,
+            };
+            let Some(kind) = kind else {
+                wait_seconds += section.seconds;
+                return None;
             };
             Some(Move {
                 kind,
                 pass: section.pass,
+                wait_seconds: std::mem::take(&mut wait_seconds),
+                seconds: section.seconds,
                 points: crate::display_path::simplify(&section.points),
             })
         })
@@ -2082,6 +2275,78 @@ mod tests {
             created: 0,
             updated: 0,
         }
+    }
+
+    /// The simulation shows the head as high as the program lifts it on the
+    /// way to each contour, and down where it stays down.
+    #[test]
+    fn the_way_to_a_pass_has_the_height_the_program_commands() {
+        use openlaser_compiler::program::Section;
+        let records = vec![
+            Record::FrogJump {
+                speed_tenths: 100,
+                lift: 25_000,
+                hold_ms: 0,
+                down_speed_tenths: 100,
+                target: 0,
+            },
+            Record::Lift { speed_tenths: 100, delta_microns: -8000 },
+            Record::Follow { speed_tenths: 100, height: 1 },
+        ];
+        let section = |kind, pass, records, seconds| Section {
+            kind,
+            pass: Some(pass),
+            records,
+            seconds,
+            points: Arc::from([]),
+            waits: 0,
+        };
+        let sections = vec![
+            section(Kind::CutStart, 0, 2..3, 2.),
+            section(Kind::FrogJump, 1, 0..1, 0.25),
+            section(Kind::Travel, 1, 1..1, 0.5),
+            section(Kind::CutStart, 1, 2..3, 2.),
+            section(Kind::RetractBeforeTravel, 2, 1..2, 0.125),
+            section(Kind::Travel, 3, 2..2, 0.0625),
+        ];
+        let program = Program { records, sections, seconds: 5., samples: 0 };
+        let ways = ways(&program, 4, Some(1000));
+        let lifts: Vec<f64> = ways.iter().map(|way| way.lift_mm).collect();
+        assert_eq!(lifts, [0., 25., 8., 0.]);
+        // It comes down for the first pass; a jump takes no time of its own.
+        let seconds: Vec<f64> = ways.iter().map(|way| way.lift_seconds).collect();
+        assert_eq!(seconds, [FIRST_LIFT_SECONDS, 0., LIFT_SECONDS, 0.]);
+    }
+
+    /// The simulation plays the program in its own time: what the machine
+    /// stands for falls to the motion it holds up.
+    #[test]
+    fn every_second_of_the_program_is_in_its_moves() {
+        use openlaser_compiler::program::Section;
+        let section = |kind, seconds, points: &[[f64; 2]]| Section {
+            kind,
+            pass: Some(0),
+            records: 0..0,
+            seconds,
+            points: points.into(),
+            waits: 0,
+        };
+        let line = [[0., 0.], [10., 0.]];
+        let sections = vec![
+            section(Kind::Travel, 0.5, &line),
+            section(Kind::Pierce(0), 0.75, &[]),
+            section(Kind::CutStart, 0.25, &[]),
+            section(Kind::Cut, 2., &line),
+            section(Kind::Cooling, 0.125, &[]),
+            section(Kind::Cut, 4., &line),
+        ];
+        let program = Program { records: vec![], sections, seconds: 7.625, samples: 0 };
+        let moves = moves(&program);
+        let times: Vec<_> = moves.iter().map(|m| (m.kind, m.wait_seconds, m.seconds)).collect();
+        assert_eq!(
+            times,
+            [(PathKind::Travel, 0., 0.5), (PathKind::Cut, 1., 2.), (PathKind::Cut, 0.125, 4.),]
+        );
     }
 
     #[test]
@@ -2340,6 +2605,25 @@ mod tests {
         );
         f.only_contours = None;
         assert_eq!(prepare(&drawing, &Placed::all(2), &f).unwrap().preview.contours.len(), 2);
+    }
+
+    /// One shape cut again goes where it lies on the sheet, not to the origin.
+    #[test]
+    fn the_origin_stays_where_it_is_when_only_some_of_the_job_is_cut() {
+        let mut drawing = square();
+        drawing.contours.push(square_at([30., 20.]));
+        let sources = JobDrawing::new(vec![(Id::generate(), Arc::new(drawing.clone()))]);
+        let mut draft = Draft::new(Arc::new(sources));
+        draft.prepare(&drawing);
+        draft.place_anchor_at([100., 200.]).unwrap();
+        let place = (draft.anchor_point(), draft.origin(), draft.current.sheet_offset);
+        assert_eq!(place.0, Some([0., 0.]));
+        draft.current.features.only_contours = Some(vec![1]);
+        draft.prepare(&drawing);
+        assert_eq!(draft.preview.as_ref().unwrap().contours.len(), 1);
+        assert_eq!((draft.anchor_point(), draft.origin(), draft.current.sheet_offset), place);
+        draft.place_anchor_at([100., 200.]).unwrap();
+        assert_eq!(draft.current.sheet_offset, place.2);
     }
 
     #[test]
@@ -2831,6 +3115,69 @@ mod tests {
         draft.redo().unwrap();
         draft.attach(new).unwrap();
         assert_eq!(draft.current, edited);
+    }
+
+    /// An imported part drawn over as a sketch comes back with the last
+    /// decimals rounded: its contours are the same ones all the same, and
+    /// keep what was set on them. One that moved by more is another.
+    #[test]
+    fn a_part_drawn_over_keeps_what_was_set_on_its_contours() {
+        let (id, replacement) = (Id::generate(), Id::generate());
+        let mut drawing = square();
+        drawing.contours.push(square_at([20.000_000_44, 0.]));
+        drawing.contours.push(square_at([40., 0.]));
+        let old = Arc::new(JobDrawing::new(vec![(id, Arc::new(drawing.clone()))]));
+        let mut draft = Draft::new(old);
+        let spot = |contour| openlaser_core::features::Spot { contour, fraction: 0.3 };
+        draft.current.features.start.spots = vec![spot(0), spot(1), spot(2)];
+        drawing.contours[1] = square_at([20., 0.]);
+        drawing.contours[2] = square_at([40.1, 0.]);
+        drawing.contours.insert(0, square_at([60., 0.]));
+        let new = Arc::new(JobDrawing::new(vec![(replacement, Arc::new(drawing))]));
+        draft.replace_part(new, 0).unwrap();
+        assert_eq!(draft.current.features.start.spots, vec![spot(1), spot(2)]);
+    }
+
+    /// The edited drawing may start a contour at another corner, run it the
+    /// other way or come back cleaned: a place set on it stays where it was.
+    #[test]
+    fn places_on_a_contour_stay_where_they_were_when_it_is_drawn_anew() {
+        use openlaser_core::features::{Cooling, CoolingPlacement, Spot};
+        let mut worn = square_at([20., 0.]);
+        let Curve::Line { start, end } = worn.curves[0] else { panic!("a square has lines") };
+        let dent = Point::new(23., 0.018);
+        worn.curves[0] = Curve::Line { start: dent, end };
+        worn.curves.insert(0, Curve::Line { start, end: dent });
+        let before = Drawing { contours: vec![square_at([0., 0.]), worn, square_at([40., 0.])] };
+        let after = Drawing {
+            contours: vec![
+                square_at([20., 0.]),
+                before.contours[0].started_at(13.).reversed(),
+                before.contours[2].clone(),
+            ],
+        };
+        let old = Arc::new(JobDrawing::new(vec![(Id::generate(), Arc::new(before.clone()))]));
+        let new = Arc::new(JobDrawing::new(vec![(Id::generate(), Arc::new(after.clone()))]));
+        let mut draft = Draft::new(old);
+        let spots: Vec<_> = (0..3).map(|contour| Spot { contour, fraction: 0.3 }).collect();
+        draft.current.features.start.spots.clone_from(&spots);
+        draft.current.features.cooling = Some(Cooling {
+            dwell: openlaser_core::units::Milliseconds(100),
+            placement: CoolingPlacement::Manual(spots.clone()),
+        });
+        draft.replace_part(new, 0).unwrap();
+        let at = |drawing: &Drawing, spot: &Spot| {
+            let contour = &drawing.contours[spot.contour];
+            contour.point_at(spot.fraction * contour.length()).unwrap()
+        };
+        let moved = &draft.current.features.start.spots;
+        assert_eq!(moved.iter().map(|s| s.contour).collect::<Vec<_>>(), vec![1, 0, 2]);
+        for (was, is) in spots.iter().zip(moved) {
+            assert!(at(&before, was).distance(at(&after, is)) < 0.02, "{was:?} {is:?}");
+        }
+        assert_eq!(moved[2], spots[2]);
+        let cooling = draft.current.features.cooling.as_ref().map(|c| &c.placement);
+        assert_eq!(cooling, Some(&CoolingPlacement::Manual(moved.clone())));
     }
 
     fn edit(contour: usize, layer: &str) -> openlaser_core::features::LayerEdit {

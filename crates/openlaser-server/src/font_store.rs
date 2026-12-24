@@ -207,7 +207,7 @@ mod tests {
     #[test]
     fn failed_commit_does_not_publish_a_font_or_load_an_orphan_source() {
         let root = std::env::temp_dir().join(format!(
-            "openlaser-fonts-{}",
+            "openlaser-fonts-failed-{}",
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
         ));
         let (store, _, _) = Store::open(&root).unwrap().import("Italic.ttf", ITALIC).unwrap();

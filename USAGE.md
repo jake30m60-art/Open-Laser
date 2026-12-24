@@ -24,7 +24,7 @@ on a working controller connection and is not a replacement for it.
 - [Import drawings](#import-drawings)
 - [Run your first job](#run-your-first-job)
 - [Several parts in one job](#several-parts-in-one-job)
-- [Simplify a drawing](#simplify-a-drawing)
+- [Repair a drawing](#repair-a-drawing)
 - [Layers](#layers)
 - [Nest parts and reuse a remnant](#nest-parts-and-reuse-a-remnant)
 - [Pause, resume, stop and restart](#pause-resume-stop-and-restart)
@@ -255,18 +255,33 @@ Matrix correction applies when any of the parts came from a DXF. Jobs of one
 part are stored exactly as before; a job of several parts needs this version or
 later to open.
 
-## Simplify a drawing
+## Repair a drawing
 
-CAD exports often flatten splines, ellipses and fillets into thousands of very
-short lines. In a part's details, **Simplify drawing…** joins such runs into the
-arcs and lines they follow, drops contours that repeat another on the same
-layer (which would otherwise be cut twice), and drops specks smaller than the
-tolerance. Choose **Fine** (0.01 mm), **Standard** (0.02 mm), **Coarse**
-(0.05 mm) or **Rough** (0.1 mm); nothing moves further than that, and the
-dialog shows the line, arc and contour counts before anything is saved. The
-result is saved as a new part named "… simplified"; the original stays for the
-jobs that use it. Simpler drawings prepare faster, stay further from the sheet
-limits below and send less to each screen.
+Traced pictures and careless exports are made of hundreds of short strokes
+that step along every edge, with gaps where outlines should close, lines drawn
+twice and outlines that cross themselves. **Repair drawing** puts that right
+in one go. Find it
+
+- in **Sketch**, as **Repair** in the *Check* group (in the built-in sketcher
+  of a narrow window, the last tool under *Modify*);
+- in a part's details, under **More**;
+- in Setup, on the message about a geometry error;
+- as an offer right after importing a drawing that needs it.
+
+The window shows the whole drawing with every repair marked and, under a
+magnifier that follows the pointer, the lines before and after. **Smooth jagged
+lines** starts at what suits the drawing: *Fine* allows half of that, *Strong*
+half as much again, and *Off* leaves the strokes as they are. No line moves
+further than the value shown. Gaps up to 0.05 mm are closed; wider ones, up to
+2 mm, only with **Also close wider gaps**. Where a corner was drawn past, the
+tiny loop left there goes. Open lines stay open, as bend lines should, and
+contours that still touch or cross are marked red to be changed by hand.
+
+Nothing changes until it is applied. In a sketch, one Undo takes the repair
+back; dimensions and constraints on the lines drawn anew are lost. A part is
+overwritten, or the result saved as a copy; saved jobs keep the drawing they
+were saved with. Repaired drawings prepare faster, cut smoother and stay
+further from the sheet limits below.
 
 One sheet prepares up to 20 000 contours and 200 000 lines and arcs; nearest-next
 cut ordering takes up to 10 000 contours. Split larger work over several sheets
@@ -618,7 +633,7 @@ by a newer one. Restore the matching data snapshot when reverting versions.
 | Start or Frame is unavailable | Check connection, homing, laser mode, compiled job, active screen ownership and reported errors |
 | A remnant is incompatible | Check material name, thickness and laser mode against the selected recipe |
 | Nesting added sheets | Requested copies did not fit; review every sheet, spacing, margin and remnant clearance |
-| "One sheet can prepare up to 20000" | Split the parts over more sheets with nesting, or [simplify](#simplify-a-drawing) dense drawings |
+| "One sheet can prepare up to 20000" | Split the parts over more sheets with nesting, or [repair](#repair-a-drawing) dense drawings |
 | A part cannot be deleted | A saved job cuts it; the message names the job |
 | Reopened part has no sheet | Expected: open a saved job to restore a full setup, or Pending changes for an unfinished draft |
 | Imported material has no nozzle/focus | Older MLaser XML may omit these optional values; enter them in Head setup |

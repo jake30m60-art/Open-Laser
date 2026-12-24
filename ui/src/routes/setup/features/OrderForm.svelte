@@ -27,6 +27,8 @@
   ];
 
   const order = $derived(features.order);
+  /** What the server says of an order that frees a part too soon. */
+  const early = $derived(preview?.warnings.find((w) => w.startsWith('The picked order')));
   const strategy = $derived(typeof order.strategy === 'string' ? order.strategy : 'manual');
 
   function setStrategy(v: string): void {
@@ -58,7 +60,11 @@
   </div>
 {/if}
 <button class="btn btn-soft" onclick={typedOrder}>{t("Enter contour order…")}</button>
-<p class="muted">{t("Inside to outside: cut nested inner contours before their enclosing outline.")}</p>
-<Toggle label={t("Inside to outside")} value={order.inner_first} disabled={!on} apply={setInnerFirst} />
+{#if strategy === 'manual'}
+  {#if early}<p class="warn-text">{t(early)}</p>{/if}
+  <Toggle label={t("Inner contours before the outline")} value={order.inner_first} disabled={!on} apply={setInnerFirst} />
+{:else}
+  <p class="muted">{t("Inner contours are always cut before the outline around them.")}</p>
+{/if}
 <Toggle label={t("Circles first")} value={order.circles_first} disabled={!on} apply={setCirclesFirst} />
 <Toggle label={t("Spread heat")} value={order.spread_heat} disabled={!on} apply={setSpreadHeat} />

@@ -18,12 +18,15 @@ pub(crate) async fn guard(request: Request, next: Next) -> Response {
         )
             .into_response();
     }
+    // Only the parametric sketcher runs in a frame, and only in OpenLaser's own page.
+    let (frame, policy) = if request.uri().path().starts_with(crate::cad::PREFIX) {
+        ("SAMEORIGIN", crate::cad::POLICY)
+    } else {
+        ("DENY", HeaderValue::from_static("frame-ancestors 'none'"))
+    };
     let mut response = next.run(request).await;
-    response.headers_mut().insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    response.headers_mut().insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("frame-ancestors 'none'"),
-    );
+    response.headers_mut().insert(header::X_FRAME_OPTIONS, HeaderValue::from_static(frame));
+    response.headers_mut().insert(header::CONTENT_SECURITY_POLICY, policy);
     response
 }
 

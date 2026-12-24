@@ -5,19 +5,16 @@
 
   import SheetStrip from '../components/SheetStrip.svelte';
   import SketchSwitch from '../components/SketchSwitch.svelte';
-  import { beginProject } from '../lib/sketch-workflow';
   import Canvas from './setup/Canvas.svelte';
   import JobPanel from './setup/JobPanel.svelte';
   import FeaturePanel from './setup/FeaturePanel.svelte';
   import LayerSheet from './setup/LayerSheet.svelte';
-  import CopyPanel from './setup/CopyPanel.svelte';
   import ClipboardPanel from './setup/ClipboardPanel.svelte';
   import NestPanel from './setup/NestPanel.svelte';
   import BendPanel from './setup/BendPanel.svelte';
   import SheetPanel from './setup/SheetPanel.svelte';
-  import SheetMeasure from '../components/SheetMeasure.svelte';
+  import StartPanel from './setup/StartPanel.svelte';
   import EngravePanel from './setup/EngravePanel.svelte';
-  import SimulationPanel from './setup/SimulationPanel.svelte';
   import CreateText from '../components/CreateText.svelte';
   import { featureEdits } from '../stores/feature-edits';
   import { server } from '../stores/server.svelte';
@@ -25,11 +22,14 @@
   import { keepPendingPicks } from '../lib/pending-picks.svelte';
   import { explain } from '../lib/format';
   import { pasteable, type CopiedShapes, type PasteSettings } from '../lib/copy-paste';
+  import { twinsOf } from '../lib/same-contours';
   import { editableContours, fillAreas } from '../lib/viewer-geometry';
-  import { TOOLS, toolbarOn, toolbarState, toggled } from '../lib/features';
+  import { LEADOUT, TOOLS, toolbarOn, toolbarState, toggled } from '../lib/features';
   import ToolBar, { type Tool } from './setup/ToolBar.svelte';
+  import { onDestroy } from 'svelte';
 
   let { compact = false }: { compact?: boolean } = $props();
+  onDestroy(() => { ui.arranging = false; });
   let canvasPanel = $state<HTMLElement | null>(null);
   let settingsPanel = $state<HTMLElement | null>(null);
   const picking = $derived(!!ui.picking || ui.nestPicking);
@@ -42,16 +42,24 @@
   const doc = $derived(server.doc!);
   const draft = $derived(doc.draft);
 
-  const EXTRA = [{ id: 'sheet', short: t("Sheet") }, { id: 'measure', short: t("Measure") }, { id: 'simulation', short: t("Simulation") }, { id: 'engrave', short: t("Engrave") }, { id: 'nest', short: t("Nest parts") }, { id: 'bend', short: t("Bend relief") }, { id: 'copy', short: t("Copy job") }];
+  /** The tools beside the machining features. */
+  const EXTRA = [
+    { id: 'sheet', short: t("Sheet"), icon: 'ic-frame' },
+    { id: 'engrave', short: t("Engrave"), icon: 'ic-tool-engrave' },
+    { id: 'nest', short: t("Nest parts"), icon: 'ic-tool-nest' },
+    { id: 'bend', short: t("Bend relief"), icon: 'ic-tool-bend' },
+  ];
   let texting = $state(false);
   let manualCutOpen=$state(false);
   let selectedContours = $state<number[]>([]);
+  /** Those of them taken one by one, rather than as whole parts. */
+  let picked = $state<number[]>([]);
+  /** The same contours on the other identical parts of the sheet. */
+  const twins = $derived(twinsOf(server.canvasDraft?.placed ?? [], server.canvasDraft?.preview?.contours ?? [], selectedContours));
   let engravingAreas = $state<Array<{ contour: number; holes: number[] }>>([]);
   let engraveMode = $state<'area' | 'contour'>('area');
 
-  let simulationProgress = $state(0);
-  let simulationMode = $state<'all' | 'cut' | 'mark'>('all');
-  let canvas = $state<{ paste: (count?: number) => Promise<void>; selectAll: () => void; clearSelection: () => void; focusContour: (source:number) => void; removeEngraving: (source:number) => void; selectPart: (first: number, count: number) => void }>();
+  let canvas = $state<{ paste: (count?: number) => Promise<void>; selectAll: () => void; clearSelection: () => void; selectWhole: () => void; focusContour: (source:number) => void; removeEngraving: (source:number) => void; selectPart: (first: number, count: number) => void }>();
   let clipboard = $state<CopiedShapes | null>(null);
   let pasting = $state(false);
   let pasteSettings = $state<PasteSettings>({ count: 1, gap: 10, direction: 'right' });
@@ -109,15 +117,14 @@
   const BAR_TOOLS = $derived(Object.fromEntries([
     ...TOOLS.map((t): [string, Tool] => [t.id, {
       label: t.short, when: 'always', icon: `ic-tool-${t.id}`, detail: () => (draft ? toolbarState(featureEdits.value(draft), t.id, draft.layers.map(l=>l.name)) : ''),
-      on: () => ui.setupPanel === t.id, set: () => !!draft && toolbarOn(featureEdits.value(draft), t.id), disabled: () => false, run: () => runTool(t.id),
+      on: () => ui.setupPanel === t.id, set: () => !!draft && toolbarOn(featureEdits.value(draft), t.id), disabled: () => !draft, run: () => runTool(t.id),
     }]),
-    // The exit lead and seam: the leads feature, as a tool of its own.
     ['leadout', {
-      label: t("Exit lead"), when: 'always', icon: 'ic-tool-leads', detail: () => (draft ? toolbarState(featureEdits.value(draft), 'leads', draft.layers.map(l=>l.name)) : ''),
-      on: () => ui.setupPanel === 'leadout', set: () => !!draft && toolbarOn(featureEdits.value(draft), 'leads'), disabled: () => false, run: () => runTool('leadout'),
+      label: LEADOUT.short, when: 'always', icon: 'ic-tool-leads', detail: () => (draft ? toolbarState(featureEdits.value(draft), 'leadout', draft.layers.map(l=>l.name)) : ''),
+      on: () => ui.setupPanel === 'leadout', set: () => !!draft && toolbarOn(featureEdits.value(draft), 'leadout'), disabled: () => !draft, run: () => runTool('leadout'),
     }] as [string, Tool],
     ...EXTRA.map((t): [string, Tool] => [t.id, {
-      label: t.short, when: 'always', icon: t.id === 'sheet' ? 'ic-frame' : t.id === 'measure' ? 'ic-target' : t.id === 'simulation' ? 'ic-tool-order' : t.id === 'nest' ? 'ic-tool-nest' : t.id === 'bend' ? 'ic-tool-bend' : t.id === 'engrave' ? 'ic-tool-engrave' : 'ic-copy', on: () => ui.setupPanel === t.id, disabled: () => false, run: () => runTool(t.id),
+      label: t.short, when: 'always', icon: t.icon, on: () => ui.setupPanel === t.id, disabled: () => !draft, run: () => runTool(t.id),
     }]),
   ]));
 
@@ -125,26 +132,17 @@
 
 <section class="panel main canvas-panel" class:corner={!compact} bind:this={canvasPanel}>
   <ToolBar class="setup-head" variant="names" label="Machining tools" tools={BAR_TOOLS} order={ui.bar} save={(order) => ui.setBar(order)}
-    bind:editing={ui.editBar} corner={!compact} />
+    bind:editing={ui.arranging} corner={!compact} />
 
-  {#if draft && (selectedContours.length || draft.features.only_contours)}<div class="selection-output">
-    <button class="btn btn-ghost" disabled={featureEdits.busy || !selectedContours.length} onclick={() => scopeOutput(true)}>{t("Work selected contours only")}</button>
-    <button class="btn btn-ghost" disabled={featureEdits.busy || !draft.features.only_contours} onclick={() => scopeOutput(false)}>{t("Work all contours")}</button>
-    {#if draft.features.only_contours}<strong role="status">{t("Output limited to {0} selected contours. Work all restores the complete job.",draft.features.only_contours.length)}</strong>{/if}
-  </div>{/if}
   <SheetStrip />
-  <Canvas {engraveMode} bind:engravingAreas bind:this={canvas} bind:selectedContours bind:clipboard bind:pasting {pasteSettings} {simulationProgress} {simulationMode} />
+  <Canvas {engraveMode} {twins} bind:engravingAreas bind:this={canvas} bind:selectedContours bind:picked bind:clipboard bind:pasting {pasteSettings} />
 </section>
 
 <aside class="panel side setup-side" class:spread={ui.setupPanel === null} class:compact bind:this={settingsPanel}>
   <div class="setup-settings" class:spread={ui.setupPanel === null}>
   {#if !draft}
     <SketchSwitch />
-    <h2>{tl("No part open")}</h2>
-    <p class="muted">{tl("Pick a part or a saved job on the Parts page, or start from text.")}</p>
-    <div class="side-foot"><button class="btn btn-ghost lg block" onclick={() => (texting = true)}>{t("Add text")}</button><button class="btn btn-ghost lg block" onclick={() => beginProject('new')}>{t("New sketch")}</button><button class="btn btn-primary lg block" onclick={() => (ui.tab = 'parts')}>{tl("Go to Parts")}</button></div>
-  {:else if ui.setupPanel === 'copy'}
-    <CopyPanel />
+    <StartPanel ontext={() => (texting = true)} />
   {:else if ui.setupPanel === 'clipboard'}
     <ClipboardPanel
       {clipboard} bind:settings={pasteSettings} {pasting}
@@ -152,24 +150,17 @@
       onpaste={() => { void canvas?.paste(pasteSettings.count); }} />
   {:else if ui.setupPanel === 'engrave'}
     {#key ui.engravingSession}<EngravePanel {selectedContours} regions={engravingAreas} bind:pickMode={engraveMode} onclear={() => canvas?.clearSelection()} onfocus={source => canvas?.focusContour(source)} onremove={source => canvas?.removeEngraving(source)} />{/key}
-  {:else if ui.setupPanel === 'simulation'}
-    <SimulationPanel bind:progress={simulationProgress} bind:mode={simulationMode} />
   {:else if ui.setupPanel === 'sheet'}
     <SheetPanel />
-  {:else if ui.setupPanel === 'measure'}
-    <div class="feat-head">
-      <h2 class="feat-title">{t("Measure")}</h2>
-      <button class="btn btn-ghost" onclick={() => (ui.setupPanel = null)}>{t("Close")}</button>
-    </div>
-    <SheetMeasure />
   {:else if ui.setupPanel === 'bend'}
     <BendPanel />
   {:else if ui.setupPanel === 'nest'}
     <NestPanel {selectedContours} onselectall={() => canvas?.selectAll()} />
   {:else if ui.setupPanel}
-    <FeaturePanel id={ui.setupPanel === 'leadout' ? 'leads' : ui.setupPanel} exit={ui.setupPanel === 'leadout'} {selectedContours} {compact} onfocus={source => canvas?.focusContour(source)} ontoggle={() => toggle(ui.setupPanel === 'leadout' ? 'leads' : ui.setupPanel!)} />
+    <FeaturePanel id={ui.setupPanel === 'leadout' ? 'leads' : ui.setupPanel} exit={ui.setupPanel === 'leadout'} {selectedContours} {twins} {compact} onfocus={source => canvas?.focusContour(source)} ontoggle={() => toggle(ui.setupPanel === 'leadout' ? 'leads' : ui.setupPanel!)} />
   {:else}
-    <JobPanel selected={selectedContours} onmanualcut={() => (manualCutOpen = true)} onselectpart={(first, count) => canvas?.selectPart(first, count)} />
+    <JobPanel selected={selectedContours} {picked} {twins} onmanualcut={() => (manualCutOpen = true)} onselectpart={(first, count) => canvas?.selectPart(first, count)}
+      ontool={runTool} onlimit={scopeOutput} onclear={() => canvas?.clearSelection()} onwhole={() => canvas?.selectWhole()} />
   {/if}
   </div>
 </aside>
@@ -189,9 +180,6 @@
     display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto;
     grid-template-areas: 'top top' 'side strip' 'side canvas' 'bottom bottom';
   }
-  .selection-output { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px; font-size:var(--t-sm); }
-  /* Over the drawing, so choosing a contour never shifts it. */
-  .canvas-panel.corner > .selection-output { grid-area:canvas; align-self:start; justify-self:center; z-index:3; margin-top:10px; padding:6px; border:1px solid var(--line); border-radius:14px; background:var(--panel); box-shadow:var(--shadow); }
   .canvas-panel.corner > :global(.sheet-strip) { grid-area: strip; }
   .canvas-panel.corner > :global(.canvas-wrap) { grid-area: canvas; }
   .canvas-panel.corner > :global(.drawing-toolbar) { grid-area: bottom; }

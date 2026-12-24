@@ -207,6 +207,7 @@ async fn copies_take_their_selection_machining_along() {
             contours: vec![0],
             own: vec![MachiningPart::Leads],
             machining: Machining { leads: Some(leads(4.)), ..Machining::default() },
+            inner: None,
         };
         c.set_features(Features {
             leads: Some(leads(2.)),

@@ -4,7 +4,6 @@
   import { t } from '../../i18n/index';
 
   import { beginProject, editPart } from '../../lib/sketch-workflow';
-  import { plain } from '../../lib/plain';
   import { displayNumber, quantity, unitLabel } from '../../lib/units.svelte';
   import MaterialSheet from './MaterialSheet.svelte';
   import MaterialSummary from '../../components/MaterialSummary.svelte';
@@ -15,21 +14,39 @@
   import { ui } from '../../stores/ui.svelte';
   import { explain, laserLabel, plural, recipeLabel, seconds } from '../../lib/format';
   import { preflightLabel, saveJob, saveLabel } from '../../lib/save-job';
+  import ContourPanel from './ContourPanel.svelte';
   import LayerOrder from './LayerOrder.svelte';
   import AddParts from '../../components/AddParts.svelte';
   import Menu from '../../components/Menu.svelte';
   import SketchSwitch from '../../components/SketchSwitch.svelte';
   import { featureEdits } from '../../stores/feature-edits';
   import { gasLabel } from '../../lib/gas-names';
+  import type { ContourTool } from '../../lib/contour-view';
+  import { orderRows } from '../../lib/order-tree';
+  import { checklistOn } from '../../lib/checklist-toggle';
+  import type { Twins } from '../../lib/same-contours';
   import CreateText from '../../components/CreateText.svelte';
-  import GasLaserCard from '../../components/GasLaserCard.svelte';
+  import SetupHint from '../../components/SetupHint.svelte';
+  import type { SetupStep } from '../../lib/setup-step';
   import CostCard from '../../components/CostCard.svelte';
 
   const doc = $derived(server.doc!);
   const draft = $derived(doc.draft!);
   const recipe = $derived(draft.recipe);
-  /** Selects a part's shapes on the drawing, when there is one to select on. */
-  let { onselectpart, onmanualcut, selected = [] }: { onselectpart?: (first: number, count: number) => void; onmanualcut?: () => void; selected?: number[] } = $props();
+  let { selected, picked, twins, onselectpart, onmanualcut, ontool, onlimit, onclear, onwhole }: {
+    /** The contours chosen on the drawing, as whole parts or one by one. */
+    selected: number[];
+    /** Those taken one by one: the panel is about them until they are left. */
+    picked: number[];
+    twins: Twins;
+    /** Selects a part's shapes on the drawing. */
+    onselectpart: (first: number, count: number) => void;
+    onmanualcut: () => void;
+    ontool: (tool: ContourTool) => void;
+    onlimit: (only: boolean) => void;
+    onclear: () => void;
+    onwhole: () => void;
+  } = $props();
   const nameOf = (id: string) => doc.library.parts.find((p) => p.id === id)?.name ?? t('Missing part');
   let adding = $state(false);
   let texting = $state(false);
@@ -41,25 +58,33 @@
     return copies > 1 ? `${copies}×` : plural(contours, 'path');
   }
 
-  /** Cuts run on the material; a mark among other layers needs its own recipe. */
-  const layersMissing = $derived(draft.layers.some((l) => !l.chosen));
-
   /** The job's one layer. With more, the material here is the whole job's
    *  and the list below says which layer runs with something else. */
   const only = $derived(draft.layers.length === 1 ? draft.layers[0]! : null);
   const shown = $derived(only?.recipe ?? recipe);
   let sheet = $state(false);
   let checklist = $state(false);
+  /** Whether jobs are checked before the start; without that, the card is only in the way. */
+  let checks = $state(false);
+  $effect(() => {
+    void doc.preflight_revision;
+    api.preflightPreferences().then((defaults) => (checks = checklistOn(defaults, 'preflight'))).catch(() => {});
+  });
 
   async function run(action: () => Promise<unknown>, then?: () => void): Promise<void> {
     try { await action(); then?.(); } catch (error) { ui.say(explain(error), true); }
   }
 
+  function follow(step: SetupStep): void {
+    if (step.kind === 'part') adding = true;
+    else if (step.kind === 'layer') ui.layerSheet = step.layer!;
+    else sheet = true;
+  }
+
   const save = () => saveJob(draft, job, (action) => void run(action));
 
-  function review(dryRun: boolean): void {
-    run(async () => { if (draft.dry_run !== dryRun) await api.compile(dryRun); }, () => { ui.tab = 'run'; });
-  }
+  /** On to the machine, ready to cut; a dry run is chosen there. */
+  const toMachine = () => run(async () => { if (draft.dry_run) await api.compile(false); }, () => { ui.tab = 'run'; });
   /** How many times every contour is cut, for this job only. */
   const passes = $derived(featureEdits.value(draft).passes ?? 1);
   function setPasses(n: number): void {
@@ -70,6 +95,25 @@
 
 <SketchSwitch {selected} />
 <div class="job-scroll">
+{#if draft.features.only_contours}
+  <div class="card2 compact needs">
+    <div class="info-row">
+      <span><strong>{tl('Only {0} cut', plural(orderRows(draft.preview).length || draft.features.only_contours.length, 'contour'))}</strong><small>{tl("In its place on the sheet. The rest is not cut.")}</small></span>
+      <button class="btn btn-soft" disabled={featureEdits.busy} onclick={() => onlimit(false)}>{tl("Cut everything")}</button>
+    </div>
+  </div>
+{/if}
+{#if picked.length}
+  <ContourPanel contours={picked} {twins} {ontool} {onlimit} {onclear} {onwhole} />
+{:else}
+{#if selected.length && selected.length < draft.placed.length && !draft.features.only_contours}
+  <div class="card2 compact rows">
+    <div class="info-row">
+      <span><strong>{tl('Selection ({0})', selected.length)}</strong></span>
+      <button class="btn btn-ghost" disabled={featureEdits.busy} onclick={() => onlimit(true)}>{tl("Cut only the selection")}</button>
+    </div>
+  </div>
+{/if}
 <div class="card2 compact">
   <div class="card2-head">
     <div><h3>{t("Parts")}</h3>{#if draft.parts.length > 1}<span class="muted">{plural(draft.parts.length, 'part')}</span>{/if}</div>
@@ -77,7 +121,7 @@
       { label: t("Add parts"), icon: 'ic-layers', run: () => (adding = true) },
       { label: t("Add sketch"), icon: 'ic-plus', run: () => beginProject('add') },
       { label: t("Add text"), icon: 'ic-tool-engrave', run: () => (texting = true) },
-      ...(onmanualcut ? [{ label: t("Manual separation cut"), icon: 'ic-frame', line: true, run: onmanualcut }] : []),
+      { label: t("Manual separation cut"), icon: 'ic-frame', line: true, run: onmanualcut },
     ]} />
   </div>
   <ul class="job-parts">
@@ -85,7 +129,7 @@
       {@const here = draft.placed.filter((p) => p.source >= part.first && p.source < part.first + part.contours).length}
       {@const copies = Math.max(1, Math.round(here / Math.max(1, part.contours)))}
       <li>
-        <button class="job-part" title={t("Select on the drawing")} disabled={!onselectpart || !here} onclick={() => onselectpart?.(part.first, part.contours)}>
+        <button class="job-part" title={t("Select on the drawing")} disabled={!here} onclick={() => onselectpart(part.first, part.contours)}>
           <span>{nameOf(part.id)}</span>
           <small>{partNote(here, copies, part.contours)}</small>
         </button>
@@ -96,7 +140,7 @@
   {#if draft.parts.length > 1}<p class="muted">{tl("Delete a part's shapes on the drawing to take it out of the job.")}</p>{/if}
 </div>
 
-<div class="card2 compact" class:needs={layersMissing}>
+<div class="card2 compact" class:needs={!shown}>
   <button class="mat-row" onclick={() => (sheet = true)}>
     {#if shown}
       {@const art = pictureOf(shown.name, shown.photo)}
@@ -112,8 +156,12 @@
     <span class="link">{t("Change")}</span>
   </button>
   {#if shown}<MaterialSummary source={shown} variant="compact" />{/if}
-  {#if only}
-    <button class="btn btn-ghost" onclick={() => (ui.layerSheet = only.name)}>{tl("Open machining settings")}</button>
+  {#if only?.joined.length}
+    <!-- Its own layers again: the list with the cutting order comes back with them. -->
+    <div class="info-row">
+      <span><small title={only.joined.join(', ')}>{tl("Layers put together: {0}", only.joined.join(', '))}</small></span>
+      <button class="link" onclick={() => run(() => api.changeLayers({ kind: 'split' }))}>{tl("Take apart")}</button>
+    </div>
   {/if}
   <!-- Passes: every contour cut this many times, the later ones in the kerf without piercing. -->
   <div class="passes" role="group" aria-label={tl("Cutting passes")}>
@@ -128,12 +176,14 @@
 
 {#if draft.calibration}<p class="correction-status">{tl("Correction off")}</p>{:else if draft.correction}<p class="correction-status">{tl("Matrix correction")}</p>{/if}
 
-<div class="card2 compact rows">
-  <div class="info-row">
-    <span><strong>{tl("Preflight")}</strong><small>{preflightLabel(draft)}</small></span>
-    <button class="btn btn-ghost" onclick={() => (checklist = true)}>{t("Edit")}</button>
+{#if checks || draft.preflight.kind === 'custom'}
+  <div class="card2 compact rows">
+    <div class="info-row">
+      <span><strong>{tl("Preflight")}</strong><small>{preflightLabel(draft)}</small></span>
+      <button class="btn btn-ghost" onclick={() => (checklist = true)}>{t("Edit")}</button>
+    </div>
   </div>
-</div>
+{/if}
 
 <div class="stats">
   <div><b>{displayNumber(draft.preview?.length_mm, 'mm', 0)}</b><span>{tl('{0} cut', unitLabel('mm'))}</span></div>
@@ -143,16 +193,14 @@
 {#if draft.compiled?.plan.some((pass) => pass.omitted_cooling > 0)}
   <p class="muted">{tl('{0} cooling points skipped within {1} of endpoints.', draft.compiled.plan.reduce((n, pass) => n + pass.omitted_cooling, 0), quantity(0.2, 'mm'))}</p>
 {/if}
-{#if draft.error}<div class="warn-text draft-error">{plain(draft.error).text}</div>{/if}
-{#if draft.compiled}<GasLaserCard /><CostCard />{/if}
+{#if draft.compiled}<CostCard />{/if}
+{/if}
 </div>
 
-<div class="stack">
-  <div class="row">
-    <button class="btn btn-ghost lg" onclick={save} disabled={!recipe}>{saveLabel(draft)}</button>
-    <button class="btn btn-ghost lg" onclick={() => review(true)} disabled={!doc.readiness.compile.ok} title={doc.readiness.compile.reason ?? ''}>{tl("Dry run")}</button>
-  </div>
-  <button class="btn btn-primary xl block" onclick={() => review(false)} disabled={!doc.readiness.compile.ok} title={doc.readiness.compile.reason ?? ''}>{tl("Go to Run →")}</button>
+<div class="job-foot">
+  <div class="next"><SetupHint onstep={follow} /></div>
+  <button class="btn btn-ghost xl" onclick={save} disabled={!recipe}>{saveLabel(draft)}</button>
+  <button class="btn xl {draft.error && draft.error !== 'preparing geometry' ? 'btn-ghost' : 'btn-primary'}" onclick={toMachine} disabled={!doc.readiness.compile.ok} title={doc.readiness.compile.reason ?? ''}>{tl("Go to Run →")}</button>
 </div>
 
 {#if sheet}<MaterialSheet layer={only?.name ?? null} onclose={() => (sheet = false)} />{/if}
@@ -169,7 +217,9 @@
   /* The cards scroll on a short screen; saving and Go to Run stay in reach. */
   .job-parts li { display:flex; gap:6px; }
   .job-scroll { flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; display:flex; flex-direction:column; gap:8px; margin:-2px; padding:2px; }
-  .stack { flex-shrink:0; }
+  .job-foot { flex-shrink:0; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.35fr); gap:8px; }
+  .next { grid-column:1 / -1; min-width:0; }
+  .job-foot .btn { min-width:0; padding:0 10px; white-space:normal; line-height:1.15; }
   .correction-status { padding:10px 12px; font-size:var(--t-sm); color:var(--ink-3); border-left:2px solid var(--accent); }
   .job-parts { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:minmax(0,1fr); gap:6px; max-height:220px; overflow-y:auto; }
   .job-part {
@@ -184,12 +234,12 @@
   .mat-text { flex:1; min-width:0; display:grid; gap:2px; }
   .mat-text strong { font-size:var(--t-base); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .mat-text small { font-size:var(--t-sm); color:var(--ink-3); }
-  .draft-error { font-size:var(--t-sm); }
   .rows { gap:0; padding-top:4px; padding-bottom:4px; }
   .info-row { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:44px; }
   .info-row > span { flex:1; display:grid; gap:2px; min-width:0; }
   .info-row strong { font-size:var(--t-base); }
   .info-row small { font-size:var(--t-sm); color:var(--ink-3); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .info-row .btn { min-height:44px; }
+  .needs .info-row small { white-space:normal; }
   .compact.needs { border-color:var(--warn); }
 </style>

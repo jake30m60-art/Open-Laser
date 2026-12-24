@@ -22,6 +22,9 @@
   import { logUi, startUiLog } from './lib/ui-log';
   import PendantChip from './components/PendantChip.svelte';
   import LaserSwitch from './components/LaserSwitch.svelte';
+  import CadSketch from './components/CadSketch.svelte';
+  import { cad } from './sketch/cad-session.svelte';
+  import { sketchStore } from './sketch/store.svelte';
   import { toSetup } from './lib/sketch-workflow';
 
   // Start on the pendant: the Run page answers it as its own Start button.
@@ -60,12 +63,13 @@
   async function setTab(tab: Tab): Promise<void> {
     try {
       if (ui.tab === 'sketch' && (tab === 'setup' || tab === 'run')) await toSetup(tab === 'run');
+      else if (ui.tab === 'sketch') await sketchStore.flush();
       ui.tab = tab;
     } catch (error) { ui.say(explain(error), true); }
   }
 
   /** The step a page beside the job was opened from; closing it goes back there. */
-  let before: Tab = 'parts';
+  let before: Tab = 'setup';
   function togglePage(page: Tab): void {
     if (ui.tab === page) { ui.tab = before; return; }
     if (ui.tab !== 'materials' && ui.tab !== 'machine') before = ui.tab;
@@ -80,6 +84,12 @@
       ui.say(explain(error), true);
     }
   }
+
+  // The parametric sketcher, once used, stays loaded behind the other pages.
+  const drawing = $derived(ui.tab === 'sketch' && cad.active);
+  let drawn = $state(false);
+  $effect(() => { if (drawing) drawn = true; });
+  $effect(() => { void cad.look(); });
 
   const done = $derived({
     parts: !!doc?.draft,
@@ -96,7 +106,7 @@
 
     <nav class="tabs">
       {#each WORKFLOW as { id: tab, number: num, label }}
-        <button class="tab" class:active={ui.tab === tab || (tab === 'setup' && ui.tab === 'sketch')} class:done={done[tab as 'parts' | 'setup'] ?? false} onclick={() => void setTab(tab as Tab)}>
+        <button class="tab" class:active={ui.tab === tab || (tab === 'setup' && ui.tab === 'sketch')} class:done={done[tab as 'parts' | 'setup'] ?? false} title={t(label)} aria-label={t(label)} onclick={() => void setTab(tab as Tab)}>
           <span class="tab-num">{#if done[tab as 'parts' | 'setup']}<i class="ic ic-check"></i>{:else}{num}{/if}</span><span>{t(label)}</span>
         </button>
       {/each}
@@ -115,15 +125,15 @@
 
   {#if doc?.persistence_error || recipeEdits.storageError || settingsEdits.error}<div class="persistence-error" role="alert">{doc?.persistence_error ?? recipeEdits.storageError ?? settingsEdits.error}</div>{/if}
 
-  <main class="workspace" class:materials={ui.tab === 'materials'} class:sketch={ui.tab === 'sketch'}>
+  <main class="workspace" class:materials={ui.tab === 'materials'} class:sketch={ui.tab === 'sketch' && !cad.active} class:cad={drawing}>
     {#if !doc}
-      <section class="panel main"><div class="empty"><h2>{t("Waiting for the server")}</h2>{t("Start")} <span class="mono">openlaser</span> {t("and this page connects on its own.")}</div></section>
+      <section class="panel main"><div class="empty"><h2>{t("Waiting for the server")}</h2>{t("Start OpenLaser on the computer at the machine; this page connects on its own.")}</div></section>
     {:else if ui.tab === 'parts'}
       <Parts />
     {:else if ui.tab === 'materials'}
       <Materials />
     {:else if ui.tab === 'sketch'}
-      <Sketch />
+      {#if cad.installed === false || !cad.chosen}<Sketch />{/if}
     {:else if ui.tab === 'setup'}
       <Setup />
     {:else if ui.tab === 'run'}
@@ -131,6 +141,7 @@
     {:else}
       <Machine />
     {/if}
+    {#if doc && cad.active && drawn}<CadSketch shown={drawing} />{/if}
   </main>
 
   <WorkspaceOverlays />
@@ -142,5 +153,7 @@
   .staged { position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
   .app:has(.persistence-error) { grid-template-rows:68px auto minmax(0,1fr); }
   .persistence-error { padding: 8px 20px; background: var(--warn-soft); color: var(--warn); }
+  .workspace { position: relative; }
+  .workspace.cad { grid-template-columns: minmax(0, 1fr); }
   .workspace.sketch { grid-template-columns: minmax(0, 1fr) clamp(260px, 20vw, 320px); }
 </style>

@@ -197,7 +197,7 @@
 
 <style>
   .currency { flex-wrap: nowrap; flex: none; }
-  .currency button { min-width: 48px; white-space: nowrap; }
+  .currency button { min-width: 44px; padding: 0 10px; white-space: nowrap; }
   .shop-head { margin: 8px 0 0; font-size: var(--t-base); }
   .intro { margin: 0; font-size: var(--t-sm); color: var(--ink-3); }
   .gas-costs { grid-column: 1 / -1; }

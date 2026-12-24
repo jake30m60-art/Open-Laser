@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>OpenLaser sketcher</title>
+  <link rel="modulepreload" href="@NAME@.js">
+  <link rel="preload" href="@NAME@_bg.wasm" as="fetch" type="application/wasm" crossorigin>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+    /* The program looks for its canvas and its cover by these names. */
+    #solidcraft_canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+    #solidcraft_loading { position: absolute; inset: 0; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <canvas id="solidcraft_canvas"></canvas>
+  <!-- OpenLaser's page shows the wait; this only takes the message when a start fails. -->
+  <div id="solidcraft_loading"><p id="solidcraft_progress_text" role="status"></p></div>
+  <script type="module">
+    import init, * as bindings from './@NAME@.js';
+    const wasm = await init({ module_or_path: './@NAME@_bg.wasm' });
+    window.wasmBindings = bindings;
+    dispatchEvent(new CustomEvent('TrunkApplicationStarted', { detail: { wasm } }));
+  </script>
+</body>
+</html>

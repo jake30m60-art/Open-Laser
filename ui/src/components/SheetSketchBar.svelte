@@ -14,6 +14,7 @@
   async function take(): Promise<void> {
     busy = true;
     try {
+      await sketchStore.flush();
       const drawing = outerFirst(await api.alignmentSketch(toDxf(sketchStore.sketch)));
       if (!drawing.contours.length) { ui.say(t('Draw the outline of the sheet first.'), true); return; }
       // The sheet is of what the job cuts: the job's material, or a cut layer's own recipe.

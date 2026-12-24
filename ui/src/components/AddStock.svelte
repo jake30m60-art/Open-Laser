@@ -59,7 +59,7 @@
       <h4>{t("Material")}</h4>
       <div class="chips">
         {#each names as name (name)}
-          <button class="chip" class:on={picked?.name === name} disabled={busy} onclick={() => pickName(name)}>{name}</button>
+          <button class="chip" class:on={picked?.name === name} disabled={busy} onclick={() => pickName(name)}>{materialLabel(name)}</button>
         {:else}<p class="fixed">{t("Add a recipe first.")}</p>{/each}
       </div>
       {#if picked}
@@ -77,7 +77,7 @@
     <div class="count"><SheetCount label={t("Sheets")} prompt="Sheets to add" value={count} min={1} disabled={busy} onchange={(v) => (count = v)} /></div>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <button class="btn btn-primary lg block" disabled={busy || !picked || width <= 0 || height <= 0} onclick={save}>
-      {t("Add")} {plural(count, 'sheet')}
+      {t('Add {0}', plural(count, 'sheet'))}
     </button>
   </div>
 </Modal>

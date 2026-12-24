@@ -17,6 +17,7 @@
   import RunChip from '../components/RunChip.svelte';
   import HoldButton from '../components/HoldButton.svelte';
   import { onlyPart } from '../lib/job-parts';
+  import { simulation } from '../lib/simulation.svelte';
   import { withBusy } from '../lib/busy';
 
   let { controls, review }: { controls:() => void; review:(restart?: boolean) => void } = $props();
@@ -138,6 +139,7 @@
       <HoldButton class="" disabled={blocked || !doc.readiness.frame.ok} onhold={() => perform(() => api.machine('frame'))}>
         <i class="ic ic-frame"></i>{t("Frame")}
       </HoldButton>
+      <button disabled={!simulation.possible} onclick={() => simulation.show()}><i class="ic ic-play"></i>{t("Simulation")}</button>
     </div>
   </div>
 </div>

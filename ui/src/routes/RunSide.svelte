@@ -123,7 +123,7 @@
     class="diagonal"
     class:lit={doc.pendant?.key === `${xPositive ? 'Right' : 'Left'}+${yPositive ? 'Up' : 'Down'}`}
     style:--turn="{cornerTurn(xPositive, yPositive)}deg"
-    aria-label="Jog {t(label)}"
+    aria-label={t('Jog {0}', t(label))}
     onpointerdown={(event) => press(event, 0, xPositive, yPositive)}
     disabled={!diagonalOk(xPositive, yPositive)}
   ><i class="ic ic-arrow-up"></i></button>
@@ -163,6 +163,7 @@
       disabled={!originGate.ok}
       title={plain(originGate.reason).text}
     >{t("Go origin")}</HoldButton>
+    <button class="btn btn-move" disabled={!readiness.position.ok} title={plain(readiness.position.reason).text} onclick={() => (goingTo = true)}>{t("Go to X/Y…")}</button>
     <HoldButton
       class="btn btn-move {lit('ZCalibrate') || lit('ZCalibrate', true) ? 'lit' : ''}"
       label={t("Calibrate Z")}
@@ -182,17 +183,13 @@
         title={readiness.calibrate.ok ? t("Hold: the head follows the sheet at the machine follow height") : plain(readiness.calibrate.reason).text}
       ><i class="ic ic-arrow-down"></i>{t("Follow")}</HoldButton>
     {/if}
-  </div>
-  <div class="frame-row">
     <HoldButton
-      class="btn btn-move frame-action {lit('Frame') ? 'lit' : ''}"
+      class="btn btn-move {lit('Frame') ? 'lit' : ''}"
+      label={t("Frame · laser off")}
       onhold={() => call(() => api.machine('frame'))}
       disabled={!readiness.frame.ok}
-      title={plain(readiness.frame.reason).text}
-    ><i class="ic ic-frame"></i>{t("Frame · laser off")}</HoldButton>
-    <button class="btn btn-ghost go-xy" disabled={!readiness.position.ok} title={plain(readiness.position.reason).text} onclick={() => (goingTo = true)}>
-      {t("Go to X/Y…")}
-    </button>
+      title={readiness.frame.ok ? t("Frame · laser off") : plain(readiness.frame.reason).text}
+    ><i class="ic ic-frame"></i>{t("Frame")}</HoldButton>
   </div>
 
   <div class="jogblock">
@@ -256,20 +253,18 @@
   .pause-position span { color:var(--ink-3); line-height:1.4; }
   .run-side-scroll { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:8px; padding-right:2px; }
   .run-side-scroll > :global(*) { flex-shrink:0; }
-  .motion-actions :global(.btn) { min-width:0; padding:0 6px; font-size:var(--t-sm); }
-  .motion-actions { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:8px; }
+  .motion-actions :global(.btn) { min-width:0; min-height:52px; padding:0 6px; }
+  .motion-actions { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; }
+  @media (max-width: 1150px) { .motion-actions :global(.btn) { padding:0 2px; font-size:var(--t-sm); letter-spacing:-.02em; } }
   .motion-actions :global(.follow.on) { background:var(--accent); color:var(--accent-ink); border-color:transparent; }
   .dro .cell { container-type:inline-size; padding:6px 8px; height:76px; gap:1px; }
   .dro .val { font-size:max(var(--t-sm), min(var(--t-xl), calc(100cqw / var(--characters) / .64))); line-height:1.15; overflow:visible; white-space:nowrap; }
   .dro .mach { font-size:var(--t-sm); line-height:1.2; color:var(--ink-3); text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
-  .run-side-scroll :global(.frame-action) { width:100%; min-height:52px; font-size:var(--t-base); }
   .jogblock { flex:1 0 204px; display: grid; grid-template-columns: minmax(0, 3fr) minmax(88px, 1fr); gap: 12px; }
   .jog { height: auto; grid-template-rows:repeat(3,minmax(64px,1fr)); }
   .zcol { grid-template-columns: minmax(0, 1fr); grid-template-rows:repeat(3,minmax(64px,1fr)); }
   .zcol > * { grid-column: 1; }
   .auxiliary-hint { font-size: var(--t-sm); color: var(--ink-3); }
-  .frame-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 8px; }
-  .frame-row .go-xy { min-height: 52px; }
   .jog .diagonal .ic { transform: rotate(var(--turn)); }
   .table-readout { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 </style>

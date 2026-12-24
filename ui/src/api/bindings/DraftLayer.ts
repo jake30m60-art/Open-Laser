@@ -41,4 +41,13 @@ color: [number, number, number] | null,
 /**
  * Its own machining, over the job's.
  */
-machining: Machining | null, };
+machining: Machining | null,
+/**
+ * The drawing's layers put together on this one; none for a layer the
+ * drawing has itself.
+ */
+joined: Array<string>,
+/**
+ * It is a plain cut beside others, and could go on one layer with them.
+ */
+joinable: boolean, };
