@@ -9,11 +9,12 @@
 <p align="center"><strong>Laser control, from drawing to cut.</strong></p>
 
 <p align="center">
-  <a href="https://www.youtube.com/watch?v=mE4t7rmcuec">
-    <img src="https://img.youtube.com/vi/mE4t7rmcuec/maxresdefault.jpg" alt="Watch: OpenLaser, the free, open-source M-Laser replacement for fiber and CO₂ lasers" width="640">
+  <a href="assets/readme/openlaser-video.mp4">
+    <img src="assets/readme/video-poster.jpg" alt="Watch the OpenLaser product video" width="720">
   </a>
   <br>
-  <sub>▶ Watch the overview on YouTube</sub>
+  <sub>▶ Watch the product video (91 seconds, with sound) ·
+  <a href="https://www.youtube.com/watch?v=mE4t7rmcuec">Original project overview on YouTube</a></sub>
 </p>
 
 Open-source control software for fiber and CO₂ laser cutters using the MCC100
@@ -37,6 +38,29 @@ the machine's emergency stop accessible and supervise operation.
 ![OpenLaser desktop setup showing a sample vent panel, machining tools and material settings](assets/readme/desktop-setup.png)
 
 *Desktop setup with a sample part in the simulator.*
+
+## See it in action
+
+**Draw it right here.** Type a size, and patterns follow.
+([Parametric sketcher](#parametric-sketcher), built separately.)
+
+![Parametric sketcher with a flange and a circular pattern of eight holes](assets/readme/sketcher.jpg)
+
+**Messy drawing? One button.** Repair turns jagged strokes into clean lines and
+arcs, and shows before and after under a magnifier.
+
+![Repair dialog turning 1120 strokes of a traced gear into 63 lines and arcs](assets/readme/repair.jpg)
+
+**Fill the sheet.** Parts are nested by their true outline.
+
+![Nesting result with 27 parts on one 1000 by 500 mm sheet](assets/readme/nesting.jpg)
+
+**See it before you cut it.** The simulation shows run time, gas use and cost
+per part.
+
+![Simulation of the nested sheet with run time and a cost breakdown](assets/readme/simulation.jpg)
+
+*Recorded with the built-in simulator. Parts and prices are examples.*
 
 ## What it does
 
@@ -139,9 +163,10 @@ and multicast DNS; discovery status appears in the Local network panel.
 
 <p align="center">
   <img src="assets/readme/phone-setup.png" alt="OpenLaser phone setup with drawing preview, material selection and compile controls" width="312">
+  <img src="assets/readme/phone-run.png" alt="OpenLaser phone run page with progress, Start and Stop motion" width="312">
 </p>
 
-*The same sample part in the phone interface.*
+*Setup and Run in the phone interface.*
 
 For the complete workflow, placement, sheet history, remnants, restart, machine
 settings, data storage and network configuration, see the
