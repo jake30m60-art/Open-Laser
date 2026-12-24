@@ -9,7 +9,7 @@
 <p align="center"><strong>Laser control, from drawing to cut.</strong></p>
 
 <p align="center">
-  <a href="assets/readme/openlaser-video.mp4">
+  <a href="https://github.com/jake30m60-art/Open-Laser/blob/main/assets/readme/openlaser-video.mp4">
     <img src="assets/readme/video-poster.jpg" alt="Watch the OpenLaser product video" width="720">
   </a>
   <br>
