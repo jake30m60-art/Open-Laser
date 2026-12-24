@@ -22,6 +22,20 @@ be replaced with a modified build.
 [Source](https://github.com/Salusoft89/planegcs) and
 [FreeCAD PlaneGCS](https://github.com/FreeCAD/FreeCAD/tree/main/src/Mod/Sketcher/App/planegcs).
 
+## Parametric sketcher
+
+The optional parametric sketcher is a modified build of **SolidCraft**, copyright
+(c) 2026 SolidCraft contributors, MIT OR Apache-2.0, at commit
+`4b3c6ab96a3ce5c2e8172c0eb86f038721dabab2`.
+[Source](https://github.com/tangency-labs/solidcraft/tree/4b3c6ab96a3ce5c2e8172c0eb86f038721dabab2).
+`sketcher/build.py` applies OpenLaser's changes to that source, builds it and
+puts its license, notice and attribution files, and those of everything it
+contains, in the folder `licenses` of the result. That folder must stay with it.
+
+SolidCraft's name, logo and icon artwork are not under those licenses. OpenLaser
+uses none of the artwork: the symbols come from `sketcher/icons.py` and are its
+own. OpenLaser is not affiliated with SolidCraft or endorsed by its contributors.
+
 ## Desktop window
 
 **Wry 0.57.0**, **Tao 0.37.0**, and the macOS menu helper **Muda 0.20.0**, from

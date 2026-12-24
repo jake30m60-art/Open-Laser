@@ -91,6 +91,23 @@ verifies its pinned SHA-256 hash before embedding it. The installer remains a
 local build input and is excluded from Git. Cross-compilation and packaging
 instructions are in [RELEASING.md](RELEASING.md).
 
+### Parametric sketcher
+
+The built-in sketcher needs nothing else. The parametric one, with formulas,
+patterns that follow and the full set of constraints, is built separately from
+[SolidCraft](https://github.com/tangency-labs/solidcraft)'s source, with
+Rust 1.99.1, its `wasm32-unknown-unknown` target and wasm-bindgen 0.2.129:
+
+```sh
+git clone https://github.com/tangency-labs/solidcraft
+git -C solidcraft checkout 4b3c6ab96a3ce5c2e8172c0eb86f038721dabab2
+python sketcher/build.py solidcraft
+```
+
+This takes about an hour and 8 GB of memory. Put the result, `target/sketcher`,
+beside the program or its `machine.toml` as a folder named `solidcraft`. The
+script changes the source folder it is given, so use a clone of its own.
+
 The bundled material library includes 50 metal recipes from the supplied clean
 Mlaser library, plus the existing basswood recipe. Metal recipes use OpenLaser's
 default artwork and offer editable nozzle diameter, nozzle type and manual focus.

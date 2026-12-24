@@ -24,6 +24,7 @@ on a working controller connection and is not a replacement for it.
 - [Import drawings](#import-drawings)
 - [Run your first job](#run-your-first-job)
 - [Several parts in one job](#several-parts-in-one-job)
+- [Sketch](#sketch)
 - [Repair a drawing](#repair-a-drawing)
 - [Layers](#layers)
 - [Nest parts and reuse a remnant](#nest-parts-and-reuse-a-remnant)
@@ -223,13 +224,15 @@ nothing goes missing silently.
 
 ### Placement and origin
 
-- **Each run:** uses a fresh origin for each new run. **Set origin** captures the
-  current head position. If you have not set one, Frame or Start captures it.
-  Preparing and compiling do not require that position yet.
-- **Absolute:** captures absolute machine coordinates for a fixture and keeps
-  them across runs. Save the job to retain the fixture location.
-- **Set origin:** captures the current head coordinates again without changing
-  the selected origin mode. Jogging alone leaves the captured origin in place.
+- **Floating:** the cut starts where the head stands when Frame or Start is
+  held. Jogging moves the job along with the head.
+- **Absolute:** the job lies at a fixed place on the bed and stays there across
+  runs. Type X and Y, or jog there and hold **Set it here instead**. Save the
+  job to keep the place with it.
+
+A nested or rectangular sheet moves with the job origin until **Set sheet origin
+here**, or measuring the sheet, gives it a place of its own; from then on a cut
+that would leave the sheet is refused.
 
 Position-dependent correction is finished after placement. Check framing again
 when changing stock, origin, placement or correction.
@@ -254,6 +257,24 @@ sheets makes one job per sheet, each cutting only the parts on its sheet.
 Matrix correction applies when any of the parts came from a DXF. Jobs of one
 part are stored exactly as before; a job of several parts needs this version or
 later to open.
+
+## Sketch
+
+**Sketch** and **Prepare** are two views of the open job; switch at the top
+right. Prepare takes over what was drawn and keeps the material and settings.
+There are two sketchers. The parametric one is there when a folder `solidcraft`
+lies beside the program or `machine.toml` (see the README for building it);
+otherwise, and on phones, the built-in one draws. The menu **⋯** beside the
+sketch's name switches between them.
+
+In the parametric sketcher the yellow point is the origin. What hangs on it and
+has its dimensions can no longer shift; how many are still open shows at the
+bottom left. A dimension may be a formula (`width / 2`), with names given under
+**Parameters**. Changing a parametric sketch in the built-in sketcher loses its
+dimensions and formulas; viewing and cutting it there does not.
+
+A sketch saves itself. Cutting it makes no part: **Save as part** does, and
+overwrites the part it came from or makes a copy, as chosen.
 
 ## Repair a drawing
 

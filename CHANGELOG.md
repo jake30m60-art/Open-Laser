@@ -4,14 +4,29 @@ Versions use Semantic Versioning, with prerelease identifiers for alpha builds.
 
 ## Unreleased
 
-- **Parametric sketcher**, optional: with SolidCraft's web build in a folder
-  `solidcraft` beside the configuration file or the program, Sketch draws with
+- OpenLaser **starts in Prepare**, with the job that was open or with nothing,
+  ready to sketch. The open job stays, also over a restart, until it is cleared
+  or another one is opened; small series are cut without saving anything.
+- **Lead-in, lead-out, overcut and gap** show live under a magnifier while
+  their values change. Contours with a gap or an overcut start differently than
+  before: try them on scrap first.
+- The **origin** is *Floating*, where the head stands, or *Absolute*, at a place
+  on the bed that is typed or taken from the head. It can move after a
+  finished cut.
+- Messages say what to do, not only what is wrong, in German where the rest is.
+- A **nested sheet** is drawn where it lies: it moves with the job origin until
+  it has an origin of its own. It used to be drawn at the corner of the bed.
+- A contour deleted in Prepare is gone from its sketch too.
+- **Measuring the sheet** shows clearly what is chosen; rare values fold away.
+- **Parametric sketcher**, optional: with the folder `solidcraft` that
+  `sketcher/build.py` makes beside the configuration file or the program, Sketch draws with
   its engine inside OpenLaser: sketches hang on the origin, dimensions have names and
   formulas, patterns and offsets follow. The tool bar, its icons, the colours
   and the language are OpenLaser's, and only the flat sketch is reachable.
   Switching to Prepare hands the drawing to the job. Without the folder, and
   on phones, the built-in sketcher stays; the sketch menu switches between
-  them. The web build is not part of OpenLaser. Sketches of the built-in
+  them. It is built from SolidCraft's open source, without its artwork, and
+  is not part of the program file. Sketches of the built-in
   sketcher bring their dimensions along, and copies, patterns and offsets stay
   on the layer of what they came from. It does not load while the machine
   moves, as that would hold up the screen for a moment.
