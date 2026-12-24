@@ -1820,7 +1820,7 @@ fn preview(toolpath: &Toolpath, bounds: Option<Bounds>) -> Preview {
                     cooling.push(curve.start().into());
                 }
                 let kind = path_kind(process);
-                let points = polyline(std::slice::from_ref(curve), 32);
+                let points = polyline(std::slice::from_ref(curve), smooth_steps);
                 match paths.last_mut() {
                     Some(last) if last.kind == kind => {
                         last.points.extend(points.into_iter().skip(1));
@@ -1883,7 +1883,7 @@ fn plain(sheet: &Drawing) -> Preview {
             inner: false,
             layer: c.layer.clone(),
             sources: vec![i],
-            paths: vec![Path { kind: PathKind::Cut, points: polyline(&c.curves, 32) }],
+            paths: vec![Path { kind: PathKind::Cut, points: polyline(&c.curves, smooth_steps) }],
             cooling: Vec::new(),
             start: c.start().map_or([0., 0.], Into::into),
             problem: None,
@@ -1916,19 +1916,33 @@ const fn path_kind(process: &SegmentProcess) -> PathKind {
     }
 }
 
-/// A polyline through the curves, with up to `arc_steps` steps per full arc.
+/// Steps per full arc of this radius that keep it round on the canvas: a
+/// fixed count shows its corners on a large circle, and on a small one as
+/// soon as the operator zooms in. A multiple of four, so a full circle's
+/// outermost points are among them and its size reads true.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "step counts are small")]
+fn smooth_steps(radius: f64) -> usize {
+    /// How far a chord may stray from its arc.
+    const STRAY_MM: f64 = 0.01;
+    let half_step = (1. - STRAY_MM / radius.max(STRAY_MM)).acos();
+    ((std::f64::consts::PI / half_step).ceil() as usize).clamp(64, 512).next_multiple_of(4)
+}
+
+/// A polyline through the curves, with up to `arc_steps` steps per full arc
+/// of the radius it is asked for.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss,
     reason = "step counts are small"
 )]
-fn polyline(curves: &[Curve], arc_steps: usize) -> Vec<[f64; 2]> {
+fn polyline(curves: &[Curve], arc_steps: impl Fn(f64) -> usize) -> Vec<[f64; 2]> {
     let mut points: Vec<[f64; 2]> = Vec::new();
     for curve in curves {
         let steps = match curve {
             Curve::Line { .. } => 1,
-            Curve::Arc { sweep, .. } => {
+            Curve::Arc { radius, sweep, .. } => {
+                let arc_steps = arc_steps(*radius);
                 let share = sweep.abs() / std::f64::consts::TAU;
                 ((share * arc_steps as f64).ceil() as usize).clamp(2, arc_steps.max(2))
             }
@@ -1946,7 +1960,7 @@ fn polyline(curves: &[Curve], arc_steps: usize) -> Vec<[f64; 2]> {
 /// Every contour of a drawing as a polyline, for thumbnails.
 #[must_use]
 pub fn outline(drawing: &Drawing, arc_steps: usize) -> Vec<Vec<[f64; 2]>> {
-    drawing.contours.iter().map(|c| polyline(&c.curves, arc_steps)).collect()
+    drawing.contours.iter().map(|c| polyline(&c.curves, |_| arc_steps)).collect()
 }
 
 // Compilation -----------------------------------------------------------------
@@ -2274,6 +2288,32 @@ mod tests {
             favourite: false,
             created: 0,
             updated: 0,
+        }
+    }
+
+    /// A circle stays round on the canvas at any size: its lines keep within
+    /// a hundredth of a millimetre, or are too many to tell apart.
+    #[test]
+    fn circles_are_drawn_round() {
+        for radius in [0.5, 3., 20., 60., 250.] {
+            let circle = Curve::Arc {
+                center: Point::new(10., 20.),
+                radius,
+                start_angle: 0.,
+                sweep: std::f64::consts::TAU,
+            };
+            let points = polyline(std::slice::from_ref(&circle), smooth_steps);
+            assert!(points.len() > 64, "{radius}: {}", points.len());
+            for pair in points.windows(2) {
+                let middle = [0, 1].map(|i| f64::midpoint(pair[0][i], pair[1][i]));
+                let stray = radius - (middle[0] - 10.).hypot(middle[1] - 20.);
+                assert!(stray < 0.0101, "{radius}: {stray}");
+            }
+            let across = |i: usize| {
+                let along = points.iter().map(|p| p[i]);
+                along.clone().fold(f64::MIN, f64::max) - along.fold(f64::MAX, f64::min)
+            };
+            assert!([0, 1].iter().all(|&i| (across(i) - 2. * radius).abs() < 1e-9), "{radius}");
         }
     }
 

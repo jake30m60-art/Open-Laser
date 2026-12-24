@@ -44,7 +44,7 @@
     <div class="check-edit" class:motion={movesMachine(step.action)}>
       <div class="check-text">
         <span class="muted">{i + 1}</span>
-        <textarea aria-label={t("Check {0}", i + 1)} rows="2" maxlength="500" bind:value={step.text}></textarea>
+        <textarea aria-label={t("Check {0}", i + 1)} rows="2" maxlength="500" value={t(step.text)} oninput={(event) => (step.text = event.currentTarget.value)}></textarea>
         <button class="btn btn-ghost icon-only" aria-label={t("Remove check {0}", i + 1)} onclick={() => removeStep(i)}><i class="ic ic-x"></i></button>
       </div>
       <details>
