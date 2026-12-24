@@ -17,8 +17,8 @@ Versions use Semantic Versioning, with prerelease identifiers for alpha builds.
 - A **nested sheet** is drawn where it lies: it moves with the job origin until
   it has an origin of its own. It used to be drawn at the corner of the bed.
 - A contour deleted in Prepare is gone from its sketch too.
-- Libraries with published security advisories are updated (tokio, serde_json,
-  url, cookie, tao, rustix).
+- Libraries with published security advisories (tokio, serde_json, url, cookie,
+  tao, rustix) or withdrawn versions (serde, pin-project-lite) are updated.
 - Circles and arcs are drawn round in Prepare at any size, also zoomed in.
 - The checklist editor shows the default checks in the language of the rest.
 - **Measuring the sheet** shows clearly what is chosen; rare values fold away.
