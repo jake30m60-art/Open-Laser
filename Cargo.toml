@@ -58,7 +58,7 @@ sparrow = { version = "=0.2.0", git = "https://github.com/JeroenGar/sparrow", re
 jagua-rs = { version = "=0.8.1", features = ["spp"] }
 rand = "0.10"
 rayon = "1.12"
-tao = { version = "=0.37.0", default-features = false, features = ["rwh_06"] }
+tao = { version = "=0.37.3", default-features = false, features = ["rwh_06"] }
 wry = { version = "=0.57.0", default-features = false, features = ["os-webview"] }
 muda = { version = "=0.20.0", default-features = false }
 # The versions wry itself uses.
