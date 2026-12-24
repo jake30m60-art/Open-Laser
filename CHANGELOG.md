@@ -20,7 +20,8 @@ Versions use Semantic Versioning, with prerelease identifiers for alpha builds.
 - Libraries with published security advisories (tokio, serde_json, url, cookie,
   tao, rustix) or withdrawn versions (serde, pin-project-lite) are updated.
 - Circles and arcs are drawn round in Prepare at any size, also zoomed in.
-- The checklist editor shows the default checks in the language of the rest.
+- The checklists and their editor show the default checks in the language of
+  the rest, the gas check with its gas too.
 - **Measuring the sheet** shows clearly what is chosen; rare values fold away.
 - **Parametric sketcher**, optional: with the folder `solidcraft` that
   `sketcher/build.py` makes beside the configuration file or the program, Sketch draws with

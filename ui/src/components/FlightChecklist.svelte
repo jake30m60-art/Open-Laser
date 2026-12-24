@@ -11,7 +11,7 @@
   import { ui } from '../stores/ui.svelte';
   import { explain } from '../lib/format';
   import type { CheckAction, PreflightReview, PostflightReview } from '../api';
-  import { actionName, holdKind, movesMachine } from '../lib/preflight';
+  import { actionName, checkText, holdKind, movesMachine } from '../lib/preflight';
   import { setChecklist } from '../lib/checklist-toggle';
 
   let { initial, onclose }: { initial: PreflightReview | PostflightReview; onclose: () => void } = $props();
@@ -146,7 +146,7 @@
       <div class="preflight-check" class:checked={allChecked.includes(i)} class:motion={movesMachine(step.action)}>
         <label><input
             type="checkbox" checked={allChecked.includes(i)} disabled={submitting || busy || loading || satisfied.includes(i)}
-            onchange={(event) => toggle(i, event.currentTarget.checked)}><span>{t(step.text)}{#if movesMachine(step.action)}<small
+            onchange={(event) => toggle(i, event.currentTarget.checked)}><span>{checkText(step)}{#if movesMachine(step.action)}<small
             class="motion-label">{t("Moves machine")}</small>{/if}{#if satisfied.includes(i)}<small>{t("Auto-checked")}</small>{/if}</span></label>
         {#if step.action}<HoldButton
             class="btn {movesMachine(step.action) ? 'btn-move' : 'btn-ghost'}" kind={holdKind(step.action)}
