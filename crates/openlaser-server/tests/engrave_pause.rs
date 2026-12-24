@@ -82,6 +82,7 @@ async fn a_paused_engraving_resumes_in_flight_from_its_line_start() {
     common::run(&shared).await.unwrap();
     // Into the picture, then pause while a line marks.
     until(&shared, 60, |_| seen.lock().unwrap().iter().filter(|s| s.lit).count() > 400).await;
+    let asked = control.view().position_mm;
     machine::hold(&shared).await.unwrap();
     until(&shared, 20, |d| d.can_resume && d.machine.operation.is_none()).await;
     let paused = seen.lock().unwrap().len();
@@ -98,6 +99,9 @@ async fn a_paused_engraving_resumes_in_flight_from_its_line_start() {
         "paused inside the picture at {stood:?}, marks {left}..{right}"
     );
     let last_mark = *marks.last().unwrap();
+    // One of the next turns, not one some seconds on: the simulator runs the
+    // lines, 0.1 mm apart, many times faster than the machine.
+    assert!((last_mark[1] - asked[1]).abs() < 1., "paused at {last_mark:?}, asked at {asked:?}");
     common::resume(&shared).await.unwrap();
     until(&shared, 120, |d| {
         d.machine.program.as_ref().is_some_and(|p| p.state == ProgramState::Completed)

@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// How close, in millimetres, the stopped head must lie to the execution
 /// path for a continuation to find its place: the strict limit recovered
 /// from the vendor host (see the module documentation).
-const RESTART_MATCH_MM: f64 = 0.2;
+pub(crate) const RESTART_MATCH_MM: f64 = 0.2;
 /// Places on the path no farther apart along it, in millimetres, are one to
 /// restart from, the first of them: beside a corner the stopped position is
 /// as near to one step of the path as to the next.

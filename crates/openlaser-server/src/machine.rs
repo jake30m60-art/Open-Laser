@@ -4,9 +4,9 @@
 //! of its own, the outcome as a note.
 
 use crate::coordinator::{Held, Shared};
-use crate::draft;
 use crate::preflight::{PreflightConfirmation, PreflightIntent};
 use crate::{Error, Result};
+use crate::{draft, line_end};
 use openlaser_controller::lease::Lease;
 use openlaser_controller::operations::motion::Request;
 use openlaser_controller::operations::outputs::Plan;
@@ -1358,22 +1358,71 @@ async fn flying_now(shared: &Shared) -> bool {
     let Some(item) = state.feedback.map(|f| f.fifo.item) else { return false };
     let Ok(pass) = usize::try_from(item & 0x7fff_ffff) else { return false };
     let c = shared.lock().await;
-    running
-        && c.held.as_ref().and_then(|h| h.job.passes.get(pass)).is_some_and(|p| {
-            p.pieces.iter().any(|piece| piece.process.joint && piece.process.run_up)
-        })
+    running && c.held.as_ref().and_then(|h| h.job.passes.get(pass)).is_some_and(line_end::flies)
 }
 
-/// Holds once the head slows into the turn at the end of its line, where
-/// the beam is off; at the latest after a few seconds.
+/// Follows the flying pass the controller works on; none when another kind
+/// of pass runs, or one that has no even clock.
+async fn follow_pass(shared: &Shared, item: i32) -> Option<line_end::Follow> {
+    let pass = usize::try_from(item).ok()?;
+    let pieces = {
+        let c = shared.lock().await;
+        let running = c.held.as_ref()?.job.passes.get(pass)?;
+        line_end::flies(running).then(|| running.pieces.clone())?
+    };
+    // A large picture has millions of steps to go through.
+    let steps = tokio::task::spawn_blocking(move || line_end::Steps::new(pieces));
+    Some(line_end::Follow::new(pass, steps.await.ok()??))
+}
+
+/// Tells the turn at the end of an engraving line from the line by how the
+/// head slows down, over readings that reach us a little early or late.
+#[derive(Debug, Default)]
+struct TurnWatch {
+    last: Option<([f64; 2], Instant)>,
+    /// The speed at the last reading, millimetres a second.
+    speed: f64,
+    /// The speed of the line: the highest two readings in a row agree on.
+    /// Two readings that arrived close together make up a speed the head
+    /// never had, next to which the line itself would look like the turn.
+    line: f64,
+    slow: u32,
+}
+
+impl TurnWatch {
+    /// Takes the head's place as the controller reported it at `at`; true
+    /// once it slows for the turn, in the run-out past the last mark.
+    fn turning(&mut self, place: [f64; 2], at: Instant) -> bool {
+        let Some((before, since)) = self.last else {
+            self.last = Some((place, at));
+            return false;
+        };
+        let moved = (place[0] - before[0]).hypot(place[1] - before[1]);
+        // The same reading again.
+        if moved <= 1e-6 {
+            return false;
+        }
+        let speed = moved / at.saturating_duration_since(since).as_secs_f64().max(1e-3);
+        self.line = self.line.max(speed.min(self.speed));
+        // Two slow readings in a row: one sample that merely arrived late
+        // must not pass for the turn while the line still marks.
+        self.slow = if self.line > 5. && speed < self.line * 0.3 { self.slow + 1 } else { 0 };
+        self.speed = speed;
+        self.last = Some((place, at));
+        self.slow >= 2
+    }
+}
+
+/// Holds in the turn at the end of the head's line, where the beam is off:
+/// at the time the compiled pass gives for it, or once the head is seen to
+/// slow down; at the latest after a few seconds.
 async fn hold_after_line(shared: &Shared, epoch: u64) {
     let interval = std::time::Duration::from_millis(10);
     let deadline = Instant::now() + std::time::Duration::from_secs(8);
-    let mut last: Option<([f64; 3], Instant)> = None;
-    let mut peak: f64 = 0.;
-    // Two slow readings in a row: one sample that merely arrived late
-    // must not pass for the turn while the line still marks.
-    let mut slow = 0;
+    let mut watch = TurnWatch::default();
+    let mut follow: Option<line_end::Follow> = None;
+    let mut last = None;
+    let mut due: Option<Instant> = None;
     while Instant::now() < deadline {
         if shared.stop_epoch.load(Ordering::Acquire) != epoch {
             return;
@@ -1393,23 +1442,33 @@ async fn hold_after_line(shared: &Shared, epoch: u64) {
             let now = Instant::now()
                 .checked_sub(std::time::Duration::from_millis(feedback.age_ms))
                 .unwrap_or_else(Instant::now);
-            let position = feedback.position_mm;
-            // A new feedback sample: the head has moved since the last one.
-            if let Some((before, at)) = last
-                && (position[0] - before[0]).hypot(position[1] - before[1]) > 1e-6
-            {
-                let seconds = now.saturating_duration_since(at).as_secs_f64().max(1e-3);
-                let speed = (position[0] - before[0]).hypot(position[1] - before[1]) / seconds;
-                peak = peak.max(speed);
-                // Slowing for the turn, in the run-out past the last mark.
-                slow = if peak > 5. && speed < peak * 0.3 { slow + 1 } else { 0 };
-                if slow >= 2 {
-                    break;
-                }
-                last = Some((position, now));
-            } else if last.is_none() {
-                last = Some((position, now));
+            let [x, y, _] = feedback.position_mm;
+            if watch.turning([x, y], now) {
+                break;
             }
+            if last != Some([x, y]) {
+                last = Some([x, y]);
+                let item = feedback.fifo.item;
+                if follow.as_ref().map(|f| f.pass) != usize::try_from(item).ok() {
+                    follow = follow_pass(shared, item).await;
+                }
+                let offset = shared.lock().await.held.as_ref().map(|held| held.sheet_offset);
+                due = follow
+                    .as_mut()
+                    .zip(offset)
+                    .and_then(|(f, [dx, dy])| f.report([x - dx, y - dy], now, deadline));
+            }
+        }
+        // Reports come further apart than this: what the last one said holds
+        // until the next.
+        if let Some(left) = due.map(|due| due.saturating_duration_since(Instant::now()))
+            && left <= interval
+        {
+            tokio::time::sleep(left).await;
+            if shared.stop_epoch.load(Ordering::Acquire) != epoch {
+                return;
+            }
+            break;
         }
         tokio::time::sleep(interval).await;
     }
@@ -2126,5 +2185,38 @@ mod table_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TurnWatch;
+    use std::time::{Duration, Instant};
+
+    /// Feeds places along X, millimetres, as reported at these milliseconds;
+    /// the first reading that passes for the turn.
+    fn turn(readings: &[(f64, u64)]) -> Option<usize> {
+        let start = Instant::now();
+        let mut watch = TurnWatch::default();
+        readings
+            .iter()
+            .position(|(x, ms)| watch.turning([*x, 0.], start + Duration::from_millis(*ms)))
+    }
+
+    #[test]
+    fn readings_that_arrive_together_do_not_pass_for_the_turn() {
+        // A steady 100 mm/s, once with two readings a millisecond apart.
+        let line =
+            [(0., 0), (1.5, 15), (3., 30), (4.5, 31), (6., 60), (7.5, 75), (9., 90), (10.5, 105)];
+        assert_eq!(turn(&line), None);
+        // The same line, then the head slows for the turn.
+        let mut to_the_end = line.to_vec();
+        to_the_end.extend([(11.2, 120), (11.5, 135), (11.6, 150)]);
+        assert_eq!(turn(&to_the_end), Some(10));
+    }
+
+    #[test]
+    fn one_late_reading_does_not_pass_for_the_turn() {
+        assert_eq!(turn(&[(0., 0), (1.5, 15), (3., 30), (3.3, 45), (6., 60), (7.5, 75)]), None);
     }
 }

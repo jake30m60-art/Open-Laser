@@ -643,7 +643,7 @@ pub fn base(recipe: &Recipe, motion: &Kinematics) -> Result<Coupon> {
     }))
 }
 
-/// Focus test steps around the recipe's focus, in steps of [`focus_step`].
+/// Focus test steps around the recipe's focus, in steps of `focus_step`.
 pub const FOCUS_STEPS: [f64; 5] = [-2., -1., 0., 1., 2.];
 /// The lowest cut height the focus test tries, unless the recipe's is lower.
 pub const FOCUS_MIN_HEIGHT: f64 = 0.3;

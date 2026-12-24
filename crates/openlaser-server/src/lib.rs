@@ -40,6 +40,7 @@ pub mod job_parts;
 mod lan;
 pub mod last_features;
 pub mod layers;
+mod line_end;
 pub mod machine;
 mod machine_files;
 pub mod manual_cut;

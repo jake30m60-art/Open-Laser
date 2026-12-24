@@ -30,6 +30,9 @@ Versions use Semantic Versioning, with prerelease identifiers for alpha builds.
   sketcher bring their dimensions along, and copies, patterns and offsets stay
   on the layer of what they came from. It does not load while the machine
   moves, as that would hold up the screen for a moment.
+- **Pause in an engraving** halts in the next turn beside the picture. A turn
+  that fell between two reports of the head's place used to be missed, and the
+  pause could land in the marks some seconds later.
 - A paused and resumed job stays grey on the sheet as a whole, not only from
   the last pause on.
 - Setup has one quiet line above **Go to Run**: the material to choose, the
