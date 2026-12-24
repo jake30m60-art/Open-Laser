@@ -2,6 +2,7 @@
 import type { Features, NestLive, Pick, Preview } from '../api';
 import { SETTINGS_PAGES } from '../lib/navigation';
 import { t } from '../i18n/index';
+import { logUi } from '../lib/ui-log';
 
 export type Tab = 'parts' | 'setup' | 'run' | 'materials' | 'machine' | 'sketch';
 /** A question before a destructive or machine-changing action (DESIGN.md, Touch rules). */
@@ -95,6 +96,10 @@ class Ui {
    *  the library is not picking. */
   partPicks = $state<string[] | null>(null);
   selectedRecipe = $state<string | null>(null);
+  /** The calibration assistant's window is open. */
+  calibrationOpen = $state(false);
+  /** The recipe the calibration assistant starts from, before a run. */
+  calibrationRecipe = $state<string | null>(null);
   setupPanel = $state<FeatureId | 'leadout' | 'copy' | 'clipboard' | 'nest' | 'bend' | 'engrave' | 'simulation' | 'sheet' | 'measure' | null>(null);
   /** The layer the machining panels edit; none edits the job's own. */
   machiningLayer = $state<string | null>(null);
@@ -202,6 +207,7 @@ class Ui {
   say(text: string, error = false, stay = false): void {
     // Fixed messages are written in English and shown in the screen's language.
     this.toast = { text: t(text), error, stay, at: Date.now() };
+    logUi(error ? 'error' : 'message', t(text));
     if (this.toastTimer) clearTimeout(this.toastTimer);
     this.toastTimer = error || stay ? null : setTimeout(() => { this.toast = null; }, 2600);
   }
@@ -214,12 +220,14 @@ class Ui {
   /** Asks before something that loses work or changes the machine; true to go ahead. */
   confirm(request: ConfirmRequest): Promise<boolean> {
     this.answer(false);
+    logUi('ask', `${request.title}: ${request.body}`);
     return new Promise((resolve) => { this.confirmation = { ...request, resolve }; });
   }
 
   answer(ok: boolean): void {
     const asked = this.confirmation;
     this.confirmation = null;
+    if (asked) logUi('answer', `${asked.title}: ${ok ? asked.confirm : 'abgebrochen'}`);
     asked?.resolve(ok);
   }
 }

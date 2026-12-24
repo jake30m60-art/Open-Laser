@@ -84,6 +84,20 @@ async fn lan_access_needs_no_pairing_and_stop_bypasses_pending_commands() {
         409
     );
     assert_eq!(
+        request(
+            address,
+            "POST",
+            "/api/ui-log",
+            &local,
+            "desk",
+            json!({"events":[{"at":1,"kind":"press","text":"Teile"}]})
+        )
+        .await
+        .0,
+        200,
+        "a watching screen still reports what it showed"
+    );
+    assert_eq!(
         request(address, "POST", "/api/access/control", &local, "desk", json!({})).await.0,
         200
     );

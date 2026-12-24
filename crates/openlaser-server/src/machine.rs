@@ -1863,8 +1863,14 @@ impl crate::Coordinator {
                 Ok(Ending::Completed) => {
                     self.record_gas(true);
                     self.completed_postflight();
+                    let cut = self.held.as_ref().is_some_and(|h| !h.dry_run)
+                        && self.execution.as_ref().is_some_and(|e| !e.frame);
                     self.held = None;
                     self.note(format!("{label} finished"), false);
+                    // After the note, so its instruction is what shows.
+                    if cut {
+                        self.advance_focus_test();
+                    }
                 }
                 Ok(_) => {
                     self.record_gas(false);

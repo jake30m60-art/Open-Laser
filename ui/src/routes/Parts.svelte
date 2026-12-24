@@ -80,7 +80,7 @@
   let historyOpen = $state(false);
 
   const cards = $derived.by((): Card[] => {
-    const parts = library.parts.map((p): Card => ({
+    const parts = library.parts.filter((p) => !p.calibration).map((p): Card => ({
       id: p.id, kind: 'part', name: p.name, search: `${p.tags.join(' ')} ${p.notes}`, folder: p.folder, laser: null, material: '',
       size: size(p.bounds), contours: p.contours, favourite: p.favourite, updated: p.updated, outline: p.outline, parts: 1,
       image: p.has_image ? `${api.partImageUrl(p.id)}?v=${p.updated}` : undefined,

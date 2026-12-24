@@ -177,6 +177,7 @@ async fn stock_quantity_one_undo_save_and_restart() {
         assert_eq!(d.current.placed.iter().filter(|p| p.source == 2).count(), 4);
         assert!(d.current.placed.iter().all(|p| p.source != 0));
         assert!(d.prepared.is_some());
+        assert!(d.compiled.is_some(), "the applied layout has its cut time: {:?}", d.error);
         (d.current.placed.clone(), d.current.nesting.clone(), c.config.clone())
     };
     shared.lock().await.undo().unwrap();
@@ -471,7 +472,15 @@ async fn thousands_of_copies_fill_sheets_in_grids_with_common_edges() {
     let draft = c.draft.as_ref().unwrap();
     let common = draft.current.features.common.as_ref().expect("common edges taken");
     assert_eq!(common.contours.len(), 336);
-    assert!(draft.error.is_none(), "{:?}", draft.error);
+    // Applying also plans the job. The leads of a gapless grid 2 mm from the
+    // edge reach the sheet margin, which planning reports; the layout
+    // itself is whole.
+    assert!(draft.prepared.is_some());
+    assert!(
+        draft.error.as_deref().is_none_or(|e| e.contains("sheet edge margin")),
+        "{:?}",
+        draft.error
+    );
     drop(c);
     openlaser_server::shutdown(&shared).await.unwrap();
 }

@@ -24,6 +24,7 @@ use axum::{Json, Router};
 pub(crate) mod browser;
 mod gas;
 mod machine_actions;
+mod ui_log;
 use openlaser_core::features::Features;
 use openlaser_core::geometry::Transform;
 use openlaser_library::Id;
@@ -98,6 +99,13 @@ pub fn router(shared: Shared, ui_dir: std::path::PathBuf) -> Router {
         .route("/api/machine/correction/coupon", post(correction_coupon))
         .route("/api/machine/scan-offsets", get(scan_offsets_view).post(scan_offsets_save))
         .route("/api/machine/scan-offsets/coupon", post(scan_offsets_coupon))
+        .route("/api/machine/cut-coupon", get(cut_run).post(cut_coupon))
+        .route("/api/calibration", get(calibration))
+        .route("/api/calibration/start", post(start_calibration))
+        .route("/api/calibration/steps/{id}", get(calibration_choices))
+        .route("/api/calibration/next", post(next_calibration))
+        .route("/api/calibration/repeat", post(repeat_calibration))
+        .route("/api/calibration/cancel", post(cancel_calibration))
         .route("/api/draft/manual-cut", post(manual_cut))
         .route("/api/machine/settings/read", post(read_machine_settings))
         .route("/api/machine/settings/write", post(write_machine_settings))
@@ -149,6 +157,7 @@ pub fn router(shared: Shared, ui_dir: std::path::PathBuf) -> Router {
         .route("/api/draft/save", post(save_job))
         .merge(machine_actions::routes())
         .merge(gas::routes())
+        .merge(ui_log::routes())
         .layer(DefaultBodyLimit::max(UPLOAD_LIMIT))
         .with_state(shared)
         .fallback(ui::serve)
@@ -1709,6 +1718,73 @@ async fn scan_offsets_coupon(
 ) -> Reply {
     edit(&shared, None, |c| {
         c.scan_offset_coupon(coupon)?;
+        Ok(Value::Null)
+    })
+    .await
+}
+
+async fn calibration(
+    State(shared): State<Shared>,
+) -> Json<Option<crate::cut_calibration::CalibrationRunView>> {
+    Json(shared.lock().await.calibration_run())
+}
+
+async fn calibration_choices(State(shared): State<Shared>, Path(id): Path<Id>) -> Reply {
+    let choices = shared.lock().await.calibration_choices(&id)?;
+    Ok(Json(serde_json::to_value(choices).map_err(|e| Error::Request(e.to_string()))?))
+}
+
+async fn start_calibration(
+    State(shared): State<Shared>,
+    Json(start): Json<crate::cut_calibration::CalibrationStart>,
+) -> Reply {
+    edit(&shared, None, |c| {
+        c.start_calibration(&start)?;
+        Ok(Value::Null)
+    })
+    .await
+}
+
+async fn repeat_calibration(
+    State(shared): State<Shared>,
+    Json(step): Json<crate::cut_calibration::CalibrationStep>,
+) -> Reply {
+    edit(&shared, None, |c| {
+        c.repeat_calibration_step(step)?;
+        Ok(serde_json::json!({ "ok": true }))
+    })
+    .await
+}
+
+async fn next_calibration(
+    State(shared): State<Shared>,
+    Json(step): Json<crate::cut_calibration::CalibrationStep>,
+) -> Reply {
+    edit(&shared, None, |c| {
+        let more = c.next_calibration_step(step)?;
+        Ok(serde_json::json!({ "more": more }))
+    })
+    .await
+}
+
+async fn cancel_calibration(State(shared): State<Shared>) -> Reply {
+    edit(&shared, None, |c| {
+        c.cancel_calibration()?;
+        Ok(Value::Null)
+    })
+    .await
+}
+
+async fn cut_run(State(shared): State<Shared>) -> Json<Option<crate::cut_calibration::CutRunView>> {
+    Json(shared.lock().await.cut_run())
+}
+
+async fn cut_coupon(
+    State(shared): State<Shared>,
+    Json(coupon): Json<crate::cut_calibration::CutCoupon>,
+) -> Reply {
+    edit(&shared, None, |c| {
+        c.cut_coupon(coupon)?;
         Ok(Value::Null)
     })
     .await

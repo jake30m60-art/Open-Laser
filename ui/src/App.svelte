@@ -21,6 +21,7 @@
   import { pending } from './lib/pending.svelte';
   import { setupAlarms } from './lib/setup-alarms';
   import { holdScrollPositions } from './lib/scroll-hold';
+  import { logUi, startUiLog } from './lib/ui-log';
   import PendantChip from './components/PendantChip.svelte';
   import LaserSwitch from './components/LaserSwitch.svelte';
 
@@ -35,6 +36,12 @@
     }
     pendantStarts = count;
   });
+
+  // The operator log: views, presses, messages, for following a problem later.
+  $effect(() => startUiLog());
+  $effect(() => { logUi('view', [ui.tab, ui.setupPanel].filter(Boolean).join(' / ')); });
+  // Messages from the server, such as what the machine did or refused.
+  $effect(() => { const m = doc?.message; if (m) logUi(m.error ? 'error' : 'message', m.text); });
 
   // A panel whose content shrinks for a moment keeps its place.
   $effect(() => holdScrollPositions());
@@ -87,6 +94,7 @@
     </nav>
 
     <div class="topbar-actions">
+      {#if doc?.calibration_run}<button class="btn btn-primary page-btn" onclick={() => (ui.calibrationOpen = true)}>{t('Calibration · step {0} of {1}', doc.calibration_run.step + 1, doc.calibration_run.steps.length)}</button>{/if}
       {#if pending.count > 0}<button class="btn btn-ghost page-btn pending-btn" onclick={() => (ui.modal = 'pending')}>{t("Pending changes")}<span class="badge">{pending.count}</span></button>{/if}
       <button class="btn btn-ghost icon-btn page-btn" class:active={ui.tab === 'sketch'} onclick={() => togglePage('sketch')} title={t("Sketch a part")}><svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16zM14 7l3 3" /></svg><span>{t("Sketch")}</span></button>
       <button class="btn btn-ghost icon-btn page-btn" class:active={ui.tab === 'materials'} onclick={() => togglePage('materials')} title={t("Material library")}><i class="ic ic-layers"></i><span>{t("Materials")}</span></button>

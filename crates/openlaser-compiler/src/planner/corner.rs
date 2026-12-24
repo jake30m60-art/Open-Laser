@@ -57,7 +57,7 @@ pub(super) fn nodes(sources: &[Source], settings: &Settings) -> Result<Vec<Node>
 /// The vendor's curve: a fitted piecewise polynomial in the radius, then an
 /// accuracy adjustment on either side of 0.03. The coefficients are the fit
 /// as recovered; they have no separate meaning.
-fn corner_speed(radius: f64, rate: f64, accuracy: f64) -> Result<f64> {
+pub(super) fn corner_speed(radius: f64, rate: f64, accuracy: f64) -> Result<f64> {
     let base = if radius <= 1.6 {
         (8. * rate) * radius
     } else if radius <= 6. {

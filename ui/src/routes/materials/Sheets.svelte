@@ -13,6 +13,7 @@
   import Field from './Field.svelte';
   import Inspector from './Inspector.svelte';
   import { osk } from '../../lib/osk.svelte';
+  import { ui } from '../../stores/ui.svelte';
   import { GAS, bankOf, shown, curvePoints, energyCurve, energyFloor, cutStart, cutStartEdits, field, headMode, isOn, manuType, mode, modeEdits, stageCount, stageKey, stageOf, type Editor, type HeadMode, type Mode } from '../../lib/recipe';
   import type { RecipeView } from '../../api';
 
@@ -54,11 +55,21 @@
   const filmChanged = $derived((film?.id ?? null) !== (recipe.film ?? null));
   /** The two speed curves: the switch, the nodes and the smoothing of each. */
   const CURVES: Array<[string, string, string]> = [['PowerAdjustWithSpeed', 'PWMCurveNodes', 'PowerCurveSmoothType'], ['FreqAdjustWithSpeed', 'FreqCurveNodes', 'FreqCurveSmoothType']];
-  /** The duty floor of a constant-energy power curve, when the curve is one. */
-  const energy = $derived(isOn(v['PowerAdjustWithSpeed']) ? energyFloor(v['PWMCurveNodes'] ?? '') : null);
-  /** Sets the power curve to constant energy per millimetre above `minimum` % duty. */
-  const chooseEnergy = () => osk.number(t('Minimum duty cycle'), energy ?? 25, '%', (minimum) => {
-    if (Number.isFinite(minimum) && minimum >= 0 && minimum <= 100) ed.setMany({ PowerAdjustWithSpeed: '1', PWMCurveNodes: energyCurve(minimum) });
+  /** The recipe's cutting duty: the curve's outputs are shares of it. */
+  const cutDuty = $derived(Number(v[ed.laser === 'co2' ? 'CutDuty' : 'CutPower']) || 100);
+  /** The duty floor of a constant-energy power curve, when the curve is one,
+   *  as the duty the laser gets: the curve keeps it as a share of the
+   *  cutting duty. */
+  const energy = $derived.by(() => {
+    const floor = isOn(v['PowerAdjustWithSpeed']) ? energyFloor(v['PWMCurveNodes'] ?? '') : null;
+    return floor === null ? null : Math.round(floor * cutDuty / 100);
+  });
+  /** Sets the power curve to constant energy per millimetre, never under
+   *  `minimum` % duty; rounded up, so the laser never gets less. */
+  const chooseEnergy = () => osk.number(t('Minimum duty cycle'), energy ?? 50, '%', (minimum) => {
+    if (Number.isFinite(minimum) && minimum >= 0 && minimum <= 100) {
+      ed.setMany({ PowerAdjustWithSpeed: '1', PWMCurveNodes: energyCurve(Math.min(100, Math.ceil(minimum / cutDuty * 100 - 1e-9))) });
+    }
   });
 </script>
 

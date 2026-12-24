@@ -68,6 +68,13 @@ pub fn archive(data_dir: &Path, machine_files: &[PathBuf]) -> std::io::Result<Ve
     Ok(zip.finish())
 }
 
+/// Today's date as `YYYY-MM-DD`, in UTC.
+#[must_use]
+pub fn today() -> String {
+    let (y, m, d) = civil(seconds(std::time::SystemTime::now()) / 86_400);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
 /// The archive's file name for a day.
 #[must_use]
 pub fn file_name(now: std::time::SystemTime) -> String {

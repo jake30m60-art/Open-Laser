@@ -60,6 +60,10 @@ layers: Array<LayerView>,
  */
 favourite: boolean,
 /**
+ * A test coupon, which the parts lists leave out.
+ */
+calibration: boolean,
+/**
  * When it last changed.
  */
 updated: number, };

@@ -12,6 +12,10 @@ import type { LayerChange, NewStock, SheetSize, StockChange } from './index';
 import type { PlacementChange, RepairView, SimplifyView, ImportOptions, ImportReview, Move } from './index';
 import type { Calibration, FlowEstimate, GasCosts, GasKind, Nozzle, RunRecord } from './index';
 import type { ManualCut } from './bindings/ManualCut';
+import type { CutCoupon } from './bindings/CutCoupon';
+import type { CutCouponKind } from './bindings/CutCouponKind';
+import type { CutRunView } from './bindings/CutRunView';
+import type { CalibrationRunView } from './bindings/CalibrationRunView';
 import type { ContourMachining } from './bindings/ContourMachining';
 import type { ScanCoupon, ScanOffsetsChange, ScanOffsetsView } from './index';
 
@@ -159,6 +163,32 @@ export const api = {
   },
   scanCoupon: async (coupon: ScanCoupon) => {
     const reply = await post<DraftReply>('/api/machine/scan-offsets/coupon', coupon);
+    server.applyDraft(reply.draft, reply.draft_revision);
+    return reply;
+  },
+  cutRun: () => request<CutRunView | null>('GET', '/api/machine/cut-coupon'),
+  calibration: () => request<CalibrationRunView | null>('GET', '/api/calibration'),
+  /** The tests a calibration run can take `recipe` through, in order. */
+  calibrationChoices: (recipe: string) => request<CutCouponKind[]>('GET', `/api/calibration/steps/${encodeURIComponent(recipe)}`),
+  startCalibration: async (recipe: string, steps?: CutCouponKind[]) => {
+    const reply = await post<DraftReply>('/api/calibration/start', { recipe, steps });
+    server.applyDraft(reply.draft, reply.draft_revision);
+    return reply;
+  },
+  nextCalibration: async (changes: Record<string, string>) => {
+    const reply = await post<DraftReply & { more: boolean }>('/api/calibration/next', { changes });
+    server.applyDraft(reply.draft, reply.draft_revision);
+    return reply;
+  },
+  /** Takes `changes` into the calibration copy and loads the same test again around them. */
+  repeatCalibration: async (changes: Record<string, string>) => {
+    const reply = await post<DraftReply>('/api/calibration/repeat', { changes });
+    server.applyDraft(reply.draft, reply.draft_revision);
+    return reply;
+  },
+  cancelCalibration: () => post('/api/calibration/cancel'),
+  cutCoupon: async (coupon: CutCoupon) => {
+    const reply = await post<DraftReply>('/api/machine/cut-coupon', coupon);
     server.applyDraft(reply.draft, reply.draft_revision);
     return reply;
   },

@@ -10,6 +10,7 @@
   import NativeKeyboard from './NativeKeyboard.svelte';
   import Alarms from './Alarms.svelte';
   import Pending from './Pending.svelte';
+  import CalibrationWizard from './CalibrationWizard.svelte';
 
   let { nativeKeyboard = false }: { nativeKeyboard?: boolean } = $props();
   let completion = $state<PostflightReview | null>(null);
@@ -46,4 +47,6 @@
   {#key completion.notice.id}<FlightChecklist initial={completion} onclose={() => { dismissed = completion?.notice.id ?? ''; completion = null; }} />{/key}
 {/if}
 {#if ui.modal === 'alarms'}<Alarms onclose={() => ui.modal = null} />{/if}
+{#if ui.calibrationOpen && server.doc}<CalibrationWizard />{/if}
 {#if ui.modal === 'pending' && server.doc}<Pending onclose={() => { ui.modal = null; ui.pendingJobName = null; }} />{/if}
+

@@ -24,6 +24,7 @@ pub mod connect;
 pub mod coordinator;
 pub mod correction;
 mod correspondence;
+pub mod cut_calibration;
 pub mod defaults;
 mod display_path;
 pub mod document;

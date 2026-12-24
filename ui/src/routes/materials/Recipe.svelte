@@ -123,6 +123,12 @@
   }
   const rename = () => osk.text(tr("Material"), recipe.name, (name) => { if (name.trim()) run(() => Promise.all(members().map((r) => api.updateRecipe(r.id, { name: name.trim(), attributes: {} }))), () => (ui.selectedRecipe = recipe.id)); });
   const thickness = () => osk.number(tr("Thickness"), recipe.thickness_mm, 'mm', (v) => { if (v >= 0) run(() => api.updateRecipe(recipe.id, { thickness_mm: v, attributes: {} })); });
+  /** Opens the calibration assistant for this recipe, as saved. */
+  function calibrate(): void {
+    if (Object.keys(ed.edits).length) { ui.say(tr('Save or discard this recipe’s edits first: the test cuts with the saved recipe.'), true); return; }
+    ui.calibrationRecipe = recipe.id;
+    ui.calibrationOpen = true;
+  }
   const note = () => osk.text(tr("Setup note"), recipe.note, (text) => run(() => api.updateRecipe(recipe.id, { note: text, attributes: {} })));
   // The star marks this one recipe (tested and approved), not the whole material.
   // Raw material price for the job cost estimate: per kg for every
@@ -176,6 +182,7 @@
       {#if !engraving}<button class="btn btn-ghost" data-numpad onclick={thickness}>{tr("Thickness")}</button>{/if}
       <button class="btn btn-ghost" onclick={() => (sheet = 'inspector')}>{tr("Imported values")}</button>
       {#if !engraving}<button class="btn btn-ghost" onclick={oncopy}><i class="ic ic-copy"></i>{tr("Copy to thickness")}</button>{/if}
+      {#if !engraving}<button class="btn btn-ghost" onclick={calibrate}>{tr("Calibrate cutting")}</button>{/if}
       <button class="btn btn-ghost" onclick={toggleProcess}>{engraving ? tr("Make it a cutting recipe") : tr("Make it an engraving recipe")}</button>
       <button class="btn btn-ghost recipe-delete" onclick={remove}><i class="ic ic-trash"></i>{tr("Delete recipe")}</button>
     </div>

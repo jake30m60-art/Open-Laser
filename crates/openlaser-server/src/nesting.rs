@@ -753,7 +753,13 @@ pub async fn apply(shared: &Shared, id: u64) -> Result<()> {
     c.draft = Some(candidate);
     c.draft_changed();
     c.nesting_task = None;
-    Ok(())
+    c.queue_draft();
+    let revision = c.document().draft_revision;
+    drop(c);
+    // The applied layout gets its time, pierces and costs like any edit,
+    // with or without the machine.
+    crate::workspace::flush(shared).await?;
+    crate::machine::compile_automatically(shared, revision).await
 }
 
 fn task(c: &Coordinator, id: u64) -> Result<&Task> {

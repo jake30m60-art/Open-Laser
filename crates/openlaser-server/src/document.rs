@@ -57,6 +57,8 @@ pub struct Document {
     pub library: Arc<LibraryView>,
     /// The job being set up.
     pub draft: Option<Arc<DraftView>>,
+    /// The calibration run in progress.
+    pub calibration_run: Option<crate::cut_calibration::CalibrationRunView>,
     /// Changes even when the draft is cleared.
     pub draft_revision: u64,
     /// The immutable view of the last admitted program.
@@ -160,6 +162,7 @@ impl Serialize for Patch<'_> {
         map.serialize_entry("link", &d.link)?;
         map.serialize_entry("progress", &d.progress)?;
         map.serialize_entry("draft_revision", &d.draft_revision)?;
+        map.serialize_entry("calibration_run", &d.calibration_run)?;
         if self.previous.is_none_or(|p| p.bindings != d.revisions.bindings) {
             map.serialize_entry("bindings", &d.bindings)?;
         }
@@ -520,6 +523,8 @@ pub struct PartView {
     pub layers: Vec<LayerView>,
     /// Whether it is starred.
     pub favourite: bool,
+    /// A test coupon, which the parts lists leave out.
+    pub calibration: bool,
     /// When it last changed.
     pub updated: u64,
 }
@@ -557,6 +562,7 @@ impl PartView {
             outline: crate::display_path::thumbnail(&crate::draft::outline(&part.drawing, 64)),
             layers,
             favourite: part.favourite,
+            calibration: crate::cut_calibration::is_calibration_part(&part.tags, &part.file_name),
             updated: part.updated,
         }
     }

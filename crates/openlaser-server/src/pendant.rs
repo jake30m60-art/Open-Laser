@@ -411,8 +411,23 @@ impl Pendant {
             (Key::ZCalibrate, _) => machine::calibrate(shared).await?,
             // The screen starts it as its own Start button: checklist,
             // countdown, then the run or the resume.
+            // Fn+Start on a paused calibration coupon: the cut it stands
+            // on did not go through, so it and every cut with no more
+            // energy are skipped; held for a second, it resumes after them.
+            (Key::Start, true) => {
+                let mut c = shared.lock().await;
+                let skipped = c.skip_coupon_cells()?;
+                if skipped > 0 {
+                    c.note(
+                        format!("Calibration: {skipped} cuts skipped as not cut through"),
+                        false,
+                    );
+                }
+                drop(c);
+                self.start_held = Some(Instant::now());
+            }
             // Held for a second, it counts, as the screen's Start button.
-            (Key::Start, _) => self.start_held = Some(Instant::now()),
+            (Key::Start, false) => self.start_held = Some(Instant::now()),
             (Key::Pause, _) => machine::hold(shared).await?,
             (Key::Stop, _) => machine::stop(shared).await?,
             (Key::FastStep, _) => {

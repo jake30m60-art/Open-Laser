@@ -91,7 +91,7 @@
       {:else if template.shape.kind==='disc'}
         <label>{t('Outside diameter')} (mm)<input type="number" min="0.1" max="10000" bind:value={template.shape.diameter} oninput={edited} /></label>
       {:else}
-        <label>{t('Reference source')}<select bind:value={part}><option value="">{t('Current drawing')}</option>{#each doc.library.parts as p}<option value={p.id}>{p.name}</option>{/each}</select></label>
+        <label>{t('Reference source')}<select bind:value={part}><option value="">{t('Current drawing')}</option>{#each doc.library.parts.filter((p) => !p.calibration) as p}<option value={p.id}>{p.name}</option>{/each}</select></label>
         <button class="btn" disabled={disabled} onclick={source}>{t('Load reference')}</button>
       {/if}
     </div>

@@ -157,6 +157,9 @@ async fn guard(State(access): State<Access>, request: Request, next: Next) -> Re
         // Sketches are drawings, never machine work: any screen keeps its own.
         || path == "/api/sketches"
         || path.starts_with("/api/sketches/")
+        // The operator log only writes what a screen showed: every screen
+        // reports its own, and it never waits behind a command.
+        || path == "/api/ui-log"
         || request.method() == Method::GET
         || stopping
     {

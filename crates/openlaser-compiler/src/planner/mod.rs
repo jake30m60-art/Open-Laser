@@ -25,6 +25,16 @@ pub(crate) use pipeline::plan_speeds;
 pub use profile::Profile;
 pub use sampler::sample;
 
+/// The fastest the planner lets the head run along an arc of `radius`
+/// millimetres, in mm/s, under the machine's acceleration time (seconds)
+/// and spline accuracy rate: the same curve every cut is planned with.
+///
+/// # Errors
+/// When the inputs give no finite speed.
+pub fn arc_speed(radius: f64, acceleration_time: f64, spline_accuracy: f64) -> crate::Result<f64> {
+    corner::corner_speed(radius, crate::finite(0.5 / acceleration_time)?, spline_accuracy)
+}
+
 use crate::{Error, Result, finite};
 
 /// Passes the corner cap repair loop may take. The vendor's loop has none.

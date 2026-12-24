@@ -14,7 +14,7 @@
   import { droppedFiles, picked, type Picked } from '../../lib/recipe-import';
   import ImportRecipes from './ImportRecipes.svelte';
   import type { RecipeView } from '../../api';
-  import { recipeOrigin, type RecipeOrigin } from '../../lib/recipe-source';
+  import { CALIBRATED, recipeOrigin, type RecipeOrigin } from '../../lib/recipe-source';
 
   let { recipes, selected, onselect, onadd, selectOnExpand = true }: {
     recipes: RecipeView[];
@@ -42,11 +42,13 @@
   type Origin = RecipeOrigin | 'all' | 'favourite';
   let origin = $state<Origin>((() => { try { return (localStorage.getItem(ORIGIN_KEY) as Origin | null) ?? 'all'; } catch { return 'all'; } })());
   function chooseOrigin(next: Origin): void { origin = next; try { localStorage.setItem(ORIGIN_KEY, next); } catch { /* not kept */ } }
-  const origins = $derived(((['gweike', 'own', 'sample'] as const)).filter((o) => recipes.some((r) => recipeOrigin(r) === o)));
+  const origins = $derived(((['calibrated', 'gweike', 'own', 'sample'] as const)).filter((o) => recipes.some((r) => recipeOrigin(r) === o)));
   const shown = $derived(
     origin === 'favourite' ? recipes.filter((r) => r.favourite)
     : origin === 'all' || !origins.includes(origin) ? recipes : recipes.filter((r) => recipeOrigin(r) === origin));
-  const ORIGIN_NAMES = { gweike: 'Gweike', own: 'Own', sample: 'Samples' } as const;
+  const ORIGIN_NAMES = { calibrated: 'Calibrated', gweike: 'Gweike', own: 'Own', sample: 'Samples' } as const;
+  /** "2026-12-21" as the screen shows a day. */
+  const day = (iso: string) => { const [y, m, d] = iso.split('-'); return d && m && y ? `${d}.${m}.${y}` : iso; };
   let open = $state<string | null>(null);
   /** Engraving recipes are listed apart, under keys of their own. */
   const keyOf = (r: RecipeView) => (isEngraving(r) ? `engrave:${materialKey(r)}` : materialKey(r));
@@ -105,7 +107,7 @@
         {#each m.recipes.filter((r) => r.gas === gas) as r (r.id)}
           <button
             class="rec" class:on={r.id === selected?.id} aria-pressed={r.id === selected?.id} onclick={() => onselect(r)}
-          >{#if !engraving}<strong>{r.thickness_mm > 0 ? quantity(r.thickness_mm, 'mm') : tr("No thickness")}</strong>{/if}<MaterialSummary source={r} variant="line" />{#if r.favourite}<i class="ic ic-star-fill fav" aria-label={tr("Favourite")}></i>{/if}</button>
+          >{#if !engraving}<strong>{r.thickness_mm > 0 ? quantity(r.thickness_mm, 'mm') : tr("No thickness")}</strong>{/if}<MaterialSummary source={r} variant="line" />{#if r.attributes[CALIBRATED]}<span class="calibrated-badge"><i class="ic ic-check"></i>{tr("calibrated {0}", day(r.attributes[CALIBRATED]))}</span>{/if}{#if r.favourite}<i class="ic ic-star-fill fav" aria-label={tr("Favourite")}></i>{/if}</button>
         {/each}
       {/each}
     {/if}

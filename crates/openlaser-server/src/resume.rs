@@ -296,6 +296,47 @@ impl Recovery {
             })
     }
 
+    /// Where the program last paused, if it did.
+    #[must_use]
+    pub const fn last_pause(&self) -> Option<Checkpoint> {
+        self.last_pause
+    }
+
+    /// The drawing contour the pass at the restart point cuts.
+    #[must_use]
+    pub fn selected_source(&self) -> Option<usize> {
+        let cp = self.selected.or(self.last_pause)?;
+        self.execution.compiled.plan.get(cp.pass)?.instances.first().map(|i| i.source)
+    }
+
+    /// Skips every pass over the drawing contours `sources` and moves the
+    /// restart point to the next included pass when its own is skipped.
+    pub fn skip_sources(&mut self, sources: &BTreeSet<usize>) -> Result<()> {
+        let current = self
+            .selected
+            .or(self.last_pause)
+            .ok_or_else(|| Error::Refused("no restart point to skip from".into()))?;
+        for pass in &self.execution.compiled.plan {
+            for instance in &pass.instances {
+                if sources.contains(&instance.source) {
+                    self.skipped.insert((instance.source, instance.copy));
+                }
+            }
+        }
+        let next = if self.allowed(current.pass) {
+            Some(current)
+        } else {
+            self.adjacent(current.pass, true).map(|pass| Checkpoint { pass, fraction: 0. })
+        };
+        if let Some(cp) = next {
+            self.validate(cp)?;
+        }
+        self.selected = next;
+        self.problem = None;
+        self.revision += 1;
+        Ok(())
+    }
+
     /// Change the selection without moving or compiling anything.
     pub fn change(&mut self, change: RecoveryChange) -> Result<()> {
         let current =

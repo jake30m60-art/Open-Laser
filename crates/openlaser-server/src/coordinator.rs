@@ -103,6 +103,12 @@ pub struct Coordinator {
     pub(crate) sheet_removed: Arc<Vec<openlaser_core::geometry::Contour>>,
     pub(crate) correction: crate::correction::Store,
     pub(crate) scan_offsets: crate::scan_offsets::Store,
+    /// The cutting calibration coupon last staged, its cells and the cells
+    /// skipped while it ran.
+    pub(crate) cut_run: Option<crate::cut_calibration::CutRun>,
+    /// The calibration run in progress: a copy of a recipe taken through
+    /// every test in turn.
+    pub(crate) calibration_run: Option<crate::cut_calibration::CalibrationRun>,
     pub(crate) fonts: crate::font_store::Store,
     pub(crate) sketches: crate::sketch_store::Store,
     pub(crate) nesting_task: Option<crate::nesting::Task>,
@@ -327,6 +333,8 @@ impl Coordinator {
             sheet_removed: Arc::new(crate::stock_store::load_sheet_removed(&config.data_dir)),
             correction,
             scan_offsets,
+            cut_run: None,
+            calibration_run: None,
             fonts,
             sketches,
             nesting_task: None,
@@ -530,6 +538,7 @@ impl Coordinator {
             files: self.files.clone(),
             library: self.library_view.clone(),
             draft: self.draft_view.clone(),
+            calibration_run: self.calibration_run(),
             draft_revision: self.revisions.draft,
             execution: self.execution.clone(),
             progress,

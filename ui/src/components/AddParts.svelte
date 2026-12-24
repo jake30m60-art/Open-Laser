@@ -21,7 +21,7 @@
   let busy = $state(false);
   const parts = $derived.by(() => {
     const q = search.trim();
-    const all = [...doc.library.parts].sort((a, b) => Number(inJob.has(a.id)) - Number(inJob.has(b.id)) || b.updated - a.updated);
+    const all = doc.library.parts.filter((p) => !p.calibration).sort((a, b) => Number(inJob.has(a.id)) - Number(inJob.has(b.id)) || b.updated - a.updated);
     if (!q) return all;
     return all.map((p) => [fuzzyScore(`${p.name} ${p.tags.join(' ')} ${p.file_name}`, q), p] as const).filter(([score]) => score > 0).sort((a, b) => b[0] - a[0]).map(([, p]) => p);
   });

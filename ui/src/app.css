@@ -767,3 +767,57 @@ body.osk-open .app { padding-bottom: 0; }
 .btn > .ic { flex-shrink: 0; }
 .recipe-use { min-width: 0; }
 .recipe-body .seg { align-self: flex-start; }
+.cut-eval { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; }
+.cut-eval .eval-result { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; }
+.eval-grid { display: grid; gap: 6px; align-items: center; }
+.eval-grid .col { font-size: 12px; color: var(--ink-3); text-align: center; }
+.eval-grid .row { font-size: 12px; color: var(--ink-3); text-align: right; padding-right: 4px; white-space: nowrap; }
+.eval-cell { min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); cursor: pointer; }
+.eval-cell.on { outline: 3px solid var(--accent); outline-offset: 1px; }
+.eval-cell.pick { box-shadow: inset 0 0 0 2px var(--accent); }
+.eval-cell.good { background: color-mix(in srgb, #2f9e44 30%, var(--panel-2)); }
+.eval-cell.fair { background: color-mix(in srgb, #f08c00 30%, var(--panel-2)); }
+.eval-cell.poor { background: color-mix(in srgb, #e8590c 40%, var(--panel-2)); }
+.eval-cell.fail { background: color-mix(in srgb, #c92a2a 45%, var(--panel-2)); }
+.eval-detail { display: flex; flex-direction: column; gap: 8px; }
+.eval-detail .eval-head { display: flex; justify-content: space-between; gap: 8px; }
+.eval-detail .patterns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.eval-detail .patterns .mode-choice { min-height: 0; padding: 8px 10px; }
+.eval-detail .seg.block { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); }
+.eval-detail .seg.block button { padding-left: 0; padding-right: 0; min-width: 0; white-space: nowrap; }
+.eval-plate svg { width: 100%; display: block; }
+.eval-plate .plate { fill: color-mix(in srgb, var(--line) 35%, transparent); stroke: var(--line); stroke-width: 1; }
+.eval-plate .set-label { font-size: 11px; fill: var(--ink-3); text-anchor: middle; }
+.eval-plate .ring { fill: none; stroke: color-mix(in srgb, var(--ink-3) 45%, transparent); stroke-width: 4; }
+.eval-plate .hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; cursor: pointer; outline: none; }
+.eval-plate .strip { fill: color-mix(in srgb, var(--ink-3) 25%, transparent); stroke: var(--line); cursor: pointer; outline: none; }
+.eval-plate .ring.good { stroke: #2f9e44; } .eval-plate .strip.good { fill: #2f9e44; }
+.eval-plate .ring.fair { stroke: #f08c00; } .eval-plate .strip.fair { fill: #f08c00; }
+.eval-plate .ring.poor { stroke: #e8590c; } .eval-plate .strip.poor { fill: #e8590c; }
+.eval-plate .ring.fail { stroke: #c92a2a; stroke-dasharray: 3 3; } .eval-plate .strip.fail { fill: #c92a2a; }
+.eval-plate .ring.on { stroke-width: 7; filter: drop-shadow(0 0 3px var(--accent)); }
+.eval-plate .ring.none.on { stroke: var(--accent); }
+.eval-plate .strip.on { stroke: var(--accent); stroke-width: 3; }
+.eval-plate .strip.pick { stroke: #fff; stroke-width: 2; }
+.eval-plate .plate-note { margin-top: 4px; }
+.cut-eval .eval-plate, .cut-eval .eval-detail { grid-column: 1 / -1; }
+.cut-eval .eval-plate svg { max-height: 300px; }
+.eval-detail .patterns { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.eval-plate .row-label { font-size: 10px; fill: var(--ink-3); }
+.eval-plate .pierce { cursor: pointer; outline: none; }
+.eval-plate .pierce .pierce-hit { fill: transparent; stroke: none; }
+.eval-plate .pierce circle { fill: var(--ink-3); }
+.eval-plate .pierce line { stroke: var(--ink-3); stroke-width: 3; }
+.eval-plate .pierce.good circle { fill: #2f9e44; } .eval-plate .pierce.good line { stroke: #2f9e44; }
+.eval-plate .pierce.fair circle { fill: #f08c00; } .eval-plate .pierce.fair line { stroke: #f08c00; }
+.eval-plate .pierce.poor circle { fill: #e8590c; } .eval-plate .pierce.poor line { stroke: #e8590c; }
+.eval-plate .pierce.fail circle { fill: #c92a2a; } .eval-plate .pierce.fail line { stroke: #c92a2a; stroke-dasharray: 3 3; }
+.eval-plate .pierce.on .pierce-hit { stroke: var(--accent); stroke-width: 2.5; }
+.eval-plate .pierce.pick .pierce-hit { stroke: #fff; stroke-width: 1.5; stroke-dasharray: 3 2; }
+.calibrated-badge { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; color: #fff; background: #2f9e44; }
+.calibration-run { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 2px solid var(--accent); border-radius: 12px; background: var(--accent-soft); }
+.calibration-run ol { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.calibration-run li { color: var(--ink-3); }
+.calibration-run li.done { color: var(--ok); text-decoration: line-through; }
+.calibration-run li.now { color: var(--ink); font-weight: 700; }
+.calibration-actions { display: flex; gap: 8px; flex-wrap: wrap; }
