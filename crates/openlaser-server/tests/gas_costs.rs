@@ -17,7 +17,6 @@ use openlaser_server::gas::{
     CalibrationRequest, GasKind, Money, Nozzle, NozzleType, RunOutcome, Source,
 };
 use openlaser_server::{connect, machine};
-use std::time::Duration;
 
 async fn set_up(shared: &Shared) {
     let dxf = std::fs::read(fixture("dxf/plate-with-holes.dxf")).unwrap();
@@ -78,10 +77,8 @@ async fn compiled_usage_prices_runs_and_records_stopped_and_completed_runs() {
 
     machine::home(&shared).await.unwrap();
     until(&shared, 10, |d| d.machine.session.homed).await;
-    control.time_scale(2.);
     common::run(&shared).await.unwrap();
-    until(&shared, 20, |d| d.machine.feedback.as_ref().is_some_and(|f| f.fifo.activity == 1)).await;
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    common::well_into_a_cut(&control).await;
     machine::stop(&shared).await.unwrap();
     until(&shared, 20, |d| d.message.as_ref().is_some_and(|m| m.text.contains("stopped"))).await;
     let key = draft.key.clone();

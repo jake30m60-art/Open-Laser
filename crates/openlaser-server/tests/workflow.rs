@@ -32,8 +32,7 @@ async fn recovery_selection_works_and_a_stop_ends_the_job() {
     until(&shared, 10, |d| d.machine.session.homed).await;
     machine::compile(&shared, false).await.unwrap();
     common::run(&shared).await.unwrap();
-    until(&shared, 20, |d| d.machine.feedback.as_ref().is_some_and(|f| f.fifo.activity == 1)).await;
-    tokio::time::sleep(Duration::from_millis(1200)).await;
+    common::well_into_a_cut(&control).await;
     machine::hold(&shared).await.unwrap();
     until(&shared, 10, |d| d.can_resume).await;
     let original_id = {
@@ -90,8 +89,7 @@ async fn a_paused_job_lets_the_head_be_jogged_and_resumes() {
     until(&shared, 10, |d| d.machine.session.homed).await;
     machine::compile(&shared, false).await.unwrap();
     common::run(&shared).await.unwrap();
-    until(&shared, 20, |d| d.machine.feedback.as_ref().is_some_and(|f| f.fifo.activity == 1)).await;
-    tokio::time::sleep(Duration::from_millis(1200)).await;
+    common::well_into_a_cut(&control).await;
     machine::hold(&shared).await.unwrap();
     until(&shared, 10, |d| d.can_resume && d.machine.operation.is_none()).await;
     let before = control.view().position_mm;
@@ -358,7 +356,7 @@ async fn a_paused_job_keeps_all_it_cut_on_the_sheet() {
             .map(|m| m.points.clone())
             .collect()
     };
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    common::well_into_a_cut(&control).await;
     machine::hold(&shared).await.unwrap();
     until(&shared, 10, |d| d.can_resume && d.machine.operation.is_none()).await;
     let steps = shared.lock().await.document().recovery.unwrap().steps.clone();
@@ -389,10 +387,10 @@ async fn a_held_job_resumes_from_its_checkpoint() {
     machine::home(&shared).await.unwrap();
     until(&shared, 10, |d| d.machine.session.homed).await;
     common::run(&shared).await.unwrap();
-    until(&shared, 20, |d| d.machine.feedback.as_ref().is_some_and(|f| f.fifo.activity == 1)).await;
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    common::well_into_a_cut(&control).await;
     machine::hold(&shared).await.unwrap();
     until(&shared, 10, |d| d.can_resume).await;
+    control.time_scale(2.);
     let document = shared.lock().await.document();
     assert_eq!(document.machine.program.as_ref().map(|p| p.state), Some(ProgramState::Held));
     let checkpoint = document.machine.program.unwrap().checkpoint.unwrap();
@@ -525,12 +523,12 @@ async fn interrupted_framing_preserves_the_compiled_job() {
 async fn one_run_owns_admission_and_stop_bypasses_the_document_lock() {
     let (simulator, shared) = start("run-ownership").await;
     let control = simulator.control();
-    control.time_scale(1.);
     set_up(&shared).await;
     connect::connect(&shared).await.unwrap();
     machine::compile(&shared, false).await.unwrap();
     machine::home(&shared).await.unwrap();
     until(&shared, 10, |d| d.machine.session.homed).await;
+    control.time_scale(1.);
     let (first, second) = tokio::join!(common::run(&shared), common::run(&shared));
     assert_eq!(usize::from(first.is_ok()) + usize::from(second.is_ok()), 1);
     let mut c = shared.lock().await;

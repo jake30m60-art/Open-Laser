@@ -6,6 +6,7 @@
 #![allow(dead_code, reason = "each test file uses part of the harness")]
 
 use openlaser_controller::Simulator;
+use openlaser_controller::simulator::Control;
 use openlaser_core::LaserMode;
 use openlaser_server::Coordinator;
 use openlaser_server::bindings::Files;
@@ -56,6 +57,32 @@ pub async fn start(name: &str) -> (Simulator, Shared) {
     let shared = Coordinator::start(config(name, simulator.config())).unwrap();
     seed(&shared, &simulator).await;
     (simulator, shared)
+}
+
+/// Waits until the beam has cut a few millimetres of a contour, and slows
+/// the simulated machine for it: what the test does next lands inside that
+/// contour, also on a computer too busy to be on time.
+#[allow(clippy::expect_used, reason = "a test helper; a job that never cuts fails the test")]
+pub async fn well_into_a_cut(control: &Control) {
+    control.time_scale(0.5);
+    let mut began: Option<[f64; 2]> = None;
+    tokio::time::timeout(Duration::from_mins(1), async {
+        loop {
+            let view = control.view();
+            let at = [view.position_mm[0], view.position_mm[1]];
+            if view.pwm.iter().any(|p| p[1] > 0) {
+                let from = *began.get_or_insert(at);
+                if (at[0] - from[0]).hypot(at[1] - from[1]) > 4. {
+                    return;
+                }
+            } else {
+                began = None;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("the job cuts");
 }
 
 /// Waits until the document satisfies `done`, within `seconds`.
