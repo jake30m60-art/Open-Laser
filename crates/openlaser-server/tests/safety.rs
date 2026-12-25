@@ -557,6 +557,35 @@ async fn gas_confirmation_uses_every_compiled_process_and_skips_dry_runs() {
     openlaser_server::shutdown(&shared).await.unwrap();
 }
 
+/// Nitrogen and compressed air share a valve: the checklist names the one the
+/// recipe cuts with, and the gas is priced as that one.
+#[tokio::test]
+async fn the_checklist_names_the_supply_of_the_recipe() {
+    use openlaser_server::coordinator::RecipeChange;
+    let (_simulator, shared) = start("preflight-supply").await;
+    setup(&shared).await;
+    let id = shared.lock().await.document().draft.unwrap().recipe.as_ref().unwrap().id.clone();
+    for supply in ["Air", "N2"] {
+        let change = RecipeChange {
+            attributes: [("CutGasType", "5"), ("OpenLaserGas", supply)]
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .into(),
+            ..RecipeChange::default()
+        };
+        shared.lock().await.update_recipe(&id, change).unwrap();
+        machine::prepare(&shared).await.unwrap();
+        machine::compile(&shared, false).await.unwrap();
+        let review = preflight::review(&shared, PreflightIntent::Run).await.unwrap();
+        let ending = format!(" · {supply}");
+        assert!(
+            review.steps.iter().any(|step| step.text.ends_with(&ending)),
+            "{supply}: {:?}",
+            review.steps
+        );
+    }
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
+
 #[tokio::test]
 async fn postflight_belongs_to_completed_job_and_uses_shared_parking_actions() {
     use openlaser_server::postflight;
