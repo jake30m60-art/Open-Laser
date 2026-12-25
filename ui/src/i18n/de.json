@@ -5369,6 +5369,7 @@
   "Open, so cut without kerf compensation.": "Offen, darum ohne Schnittfuge geschnitten.",
   "{0} contours ({1})": "{0} Konturen ({1})",
   "and {0} more notes": "und {0} weitere Hinweise",
+  "and {0} more, red in the drawing": "und {0} weitere, in der Zeichnung rot",
   "Failed to fetch": "OpenLaser ist nicht erreichbar",
   "Setting {0} is not valid.": "Die Einstellung „{0}“ ist ungültig.",
   "a placement must contain 1 to {0} contours": "Ein Teil muss 1 bis {0} Konturen haben. Auf mehrere Teile aufteilen.",

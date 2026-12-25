@@ -1183,7 +1183,7 @@
         <!-- A layer without a recipe is the next step beside it, not an error of the drawing. -->
         {#if geometryError && geometryError !== 'preparing geometry' && !geometryError.startsWith('choose a recipe for the mark layer')}
           <div class="geometry-error" role="alert">{#each explain(geometryError).split('\n') as line, i}<span class:what={i === 0}>{line}</span>{/each}
-            {#if invalidContours.length}<div class="error-chips">{#each invalidContours as contour}{@const label = `${t("Show error · contour {0}", invalidNumber(contour))}${contour.problem ? ` · ${t(contour.problem)}` : ''}`}<button class="btn btn-ghost" title={label} aria-label={label} onclick={() => focusError(contour)}>{invalidNumber(contour)}</button>{/each}</div>{/if}
+            {#if invalidContours.length}<div class="error-chips">{#each invalidContours.slice(0, 7) as contour}{@const label = `${t("Show error · contour {0}", invalidNumber(contour))}${contour.problem ? ` · ${t(contour.problem)}` : ''}`}<button class="btn btn-ghost" title={label} aria-label={label} onclick={() => focusError(contour)}>{invalidNumber(contour)}</button>{/each}{#if invalidContours.length > 7}<span>{t("and {0} more, red in the drawing", invalidContours.length - 7)}</span>{/if}</div>{/if}
             {#each faultyParts as part}<button class="btn btn-primary" onclick={() => repair(part.id)}>{t("Repair drawing…")} · {partName(part.id)}</button>{/each}
             {#if culprit}<button class="btn" onclick={() => switchOff(culprit)}>{TOOL_OFF[culprit]()}</button>{/if}
           </div>
