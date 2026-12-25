@@ -5,7 +5,33 @@
 mod common;
 
 use openlaser_core::LaserMode;
-use openlaser_server::{Coordinator, coordinator::RecipeChange};
+use openlaser_server::{Coordinator, coordinator::RecipeChange, machine};
+
+/// Who tries OpenLaser without a machine has the practice machine file and
+/// the bundled recipes: every one of them makes a job with it.
+#[tokio::test]
+async fn the_practice_machine_takes_every_bundled_recipe() {
+    let mut config = common::config("practice-machine", openlaser_controller::Config::machine());
+    // As the simulator in the release package is set up.
+    config.co2_manual_focus = false;
+    let shared = Coordinator::start(config).unwrap();
+    let recipes = {
+        let mut c = shared.lock().await;
+        c.seed_defaults();
+        let bytes = std::fs::read(common::fixture("dxf/minimal-line.dxf")).unwrap();
+        let part = c.import_part("line.dxf", &bytes).unwrap();
+        c.open_part(&part.id).unwrap();
+        c.document().library.recipes.clone()
+    };
+    assert_eq!(recipes.len(), 60);
+    for recipe in recipes {
+        shared.lock().await.set_recipe(&recipe.id).unwrap();
+        machine::compile(&shared, false)
+            .await
+            .unwrap_or_else(|e| panic!("{} {} mm: {e}", recipe.name, recipe.thickness_mm));
+    }
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
 
 #[tokio::test]
 async fn bundled_metals_preserve_source_values_and_setup_edits_survive_restart() {

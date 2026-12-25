@@ -8,7 +8,7 @@
 <MC CornerAccuracyRate='0.02' SplineAccuracyRate='0.01' ManuAcc='5000' AccTime='100' XFastMoveSpeed='500' XFastMoveAcc='5000' BoundSpeed='500' EmptyMoveAccTime='100' ResumeBackLength='2' JogSlowSpeed='20' JogFastSpeed='500' afterContinueDill='1'/>
 <MP LaserDAKeepOutput='0' DirectDrillMaxHeight='6' EnableManuCrashProtect='1' ManuCrashProtectUpHeight='35' JogStopDccFactor='2' ZFSafeHeight='10' EnableVerCorrect='0' EnablePLCProcess1='0' CO2PWMOutputSync='1'/>
 <MS EnableSoftLimit='1'/><LC PtLaserFreq='5000' PtLaserPeakCurrent='30'/><EC ECIOType='0' ECType='0'/><AF AFType='0'/>
-<GC GasDelay='100' DirectGasDelay='100' ChangeGasDelay='100'/><MGP iProportionalOpenSleep='300'/>
+<FC ShortNoUpMaxLength='10'/><GC GasDelay='100' DirectGasDelay='100' ChangeGasDelay='100'/><MGP iProportionalOpenSleep='300'/>
 </PManuParam>
 <PFCParam><FCP MaxSpeed='3000' MaxAcc='30000'/></PFCParam>
 <PZFParam><ZF ZFType='1' ZFUpSpeed='100' ZFFollowSpeed='100' ZFDockHeight='3' ZFJogSpeed='30' ZFFastJogSpeed='60'/></PZFParam>
@@ -19,6 +19,8 @@
 <DI WaterWarning='3' WaterWarningType='1' LaserWarning='0' LaserWarningType='0' CO2WaterWarning='0' CO2WaterWarningType='0' CO2LaserWarning='0' CO2LaserWarningType='0' OnlyManualRelieveAlarm='0' AlarmDIStr='Door#4#1#0,,,,,,,,,,,,,,,' FunctionDIStr='a#0#0,b#0#0,c#0#0,d#0#0,LowAir#0#0,LowO2#12#1,LowN2#0#0,HighAir#0#0,HighO2#0#0,HighN2#0#0'/></PDIParam>
 <PLayerParam1><GP NoManu='0' ManuType='0' CutSpeed='50' CutPower='35' CutDuty='5' CutFreq='5000' CutPeakCurrent='100' CutGasType='5' CutAirPressure='0.85' CutHeight='0.5' UpHeight='15' NoFollow='0' LaserOnDelay='10' LaserOffBeforeDelay='0' LaserOffAfterDelay='0' PowerAdjustWithSpeed='1' PWMCurveNodes='0,10,100,100' FreqAdjustWithSpeed='0'/></PLayerParam1>
 <PCO2LayerParam1><GP NoManu='0' ManuType='0' CutSpeed='50' CutPower='35' CutDuty='5' CutFreq='5000' CutPeakCurrent='100' CutGasType='5' CutAirPressure='0.85' CutHeight='0.5' UpHeight='15' NoFollow='0' LaserOnDelay='10' LaserOffBeforeDelay='0' LaserOffAfterDelay='0' PowerAdjustWithSpeed='1' PWMCurveNodes='0,10,100,100' FreqAdjustWithSpeed='0'/></PCO2LayerParam1>
+<PCO2LayerParam7><GP NoManu='0' ManuType='0' CutSpeed='50' CutPower='35' CutDuty='5' CutFreq='5000' CutPeakCurrent='100' CutGasType='5' CutAirPressure='0.85' CutHeight='0.5' UpHeight='15' NoFollow='0' LaserOnDelay='10' LaserOffBeforeDelay='0' LaserOffAfterDelay='0' PowerAdjustWithSpeed='1' PWMCurveNodes='0,10,100,100' FreqAdjustWithSpeed='0'/></PCO2LayerParam7>
+<PCO2LayerParam11><GP NoManu='0' ManuType='0' CutSpeed='50' CutPower='35' CutDuty='5' CutFreq='5000' CutPeakCurrent='100' CutGasType='5' CutAirPressure='0.85' CutHeight='0.5' UpHeight='15' NoFollow='0' LaserOnDelay='10' LaserOffBeforeDelay='0' LaserOffAfterDelay='0' PowerAdjustWithSpeed='1' PWMCurveNodes='0,10,100,100' FreqAdjustWithSpeed='0'/></PCO2LayerParam11>
 <PMachineAxisConfig_2>
 <MAC_2 SoftLimitMaxLen="1000" WritePluse="2000" AxisReverse="1" EncoderReverse="0" GoOriginalDirection="0" SpeedRatio="5" IsRotatingShaft="0" ZoreType="0" OriginalInput="0" NegativeType="0" NegativeLimitInput="0" ForwardType="0" ForwardLimitInput="0" BrakeOutput="0" EnableZphaseSignal="0" SecondGoHome="0" SampleType="1" FastSpeed="30" SecondSpeed="20" ReturnLength="5" Acceleration="20000" AccelerationTime="125" />
 </PMachineAxisConfig_2>

@@ -15,6 +15,8 @@ Versions use Semantic Versioning, with prerelease identifiers for alpha builds.
   layers of the same job used to be run as often as the cuts.
 - **Pause in a contour cut in several passes** goes on in the round it stopped
   in. The place counted as several, one for each round, and Resume stayed locked.
+- The simulator's **practice machine** makes a job with every bundled recipe.
+  Values were missing in its machine file, so each of them was refused.
 - OpenLaser **starts in Prepare**, with the job that was open or with nothing,
   ready to sketch. The open job stays, also over a restart, until it is cleared
   or another one is opened; small series are cut without saving anything.
