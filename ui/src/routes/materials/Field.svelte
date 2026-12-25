@@ -6,6 +6,7 @@
   // whose gas has no proportional output is set at the regulator, and a
   // gas selection the machine has no valve for is shown as unwired.
   import { bare, field, gasName, isOn, pairedGas, type Editor } from '../../lib/recipe';
+  import { SUPPLY, choiceName, gasChoices, nitrogenValve, type GasChoice } from '../../lib/gas-names';
 
   let { ed, key, label, big = false, row = false, plain = false, note, value, oncommit }: {
     ed: Editor;
@@ -26,10 +27,19 @@
 
   const f = $derived(field(key));
   const v = $derived(value ?? ed.values[key] ?? '');
-  const changed = $derived(key in ed.edits);
+  /** The cutting gas also says what is connected to the nitrogen valve; the
+   *  other gases of the recipe then take the same. */
+  const cutting = $derived(key === 'CutGasType');
+  const changed = $derived(key in ed.edits || (cutting && SUPPLY in ed.edits));
   const wired = (selector: number) => ed.a.gases.includes(selector);
   /** The wired selections, plus the recipe's own when it is not wired. */
   const choices = $derived([...new Set([...ed.a.gases, ...(v !== '' && Number.isFinite(Number(v)) ? [Number(v)] : [])])].sort((a, b) => a - b));
+  const options = $derived<GasChoice[]>(cutting ? gasChoices(choices) : choices.map((selector) => ({ selector, supply: nitrogenValve(selector) ? ed.supply : null })));
+  const chosen = (o: GasChoice) => v === String(o.selector) && (!cutting || o.supply === ed.supply);
+  function choose(o: GasChoice): void {
+    if (cutting && o.supply) ed.setMany({ [key]: String(o.selector), [SUPPLY]: o.supply });
+    else ed.set(key, String(o.selector));
+  }
   const gasKey = $derived(pairedGas(key));
   const regulator = $derived(gasKey !== null && ed.a.gas && !ed.a.pressure(Number(ed.values[gasKey] ?? -1)));
   const tap = () => ed.tap(key, oncommit ? { value: v, commit: oncommit } : undefined);
@@ -39,7 +49,8 @@
   {#if ed.a.fixedGas !== null}
     <div class="box static"><b>{gasName(ed.a.fixedGas)}</b>{#if !wired(ed.a.fixedGas)}<span class="unit">{t("valve not assigned")}</span>{/if}</div>
   {:else}
-  <div class="chips">{#each choices as s (s)}<button class="chip" class:on={v === String(s)} class:warn={!wired(s)} onclick={() => ed.set(key, String(s))}>{wired(s) ? gasName(s) : t("Unwired {0}", s)}</button>{/each}</div>
+  <div class="chips" class:pairs={options.length === 4}>{#each options as o (`${o.selector}${o.supply ?? ''}`)}<button class="chip" class:on={chosen(o)} class:warn={!wired(o.selector)} onclick={() => choose(o)}>{wired(o.selector) ? choiceName(o, choices) : t("Unwired {0}", o.selector)}</button>{/each}</div>
+  {#if cutting && nitrogenValve(v) && ed.supply === null}<small class="muted">{t("Choose what is connected to this valve: the gas costs go by it.")}</small>{/if}
   {/if}
 {/snippet}
 
@@ -66,3 +77,8 @@
     {#if note}<small class="muted">{t(note)}</small>{/if}
   </div>
 {/if}
+
+<style>
+  /* Four gases in two rows of two, so that a long name stays on one line. */
+  .chips.pairs { display: grid; grid-template-columns: 1fr 1fr; }
+</style>

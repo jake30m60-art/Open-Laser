@@ -267,7 +267,15 @@ impl Coordinator {
                 (&recovery.original.job, recovery.original.dry_run, steps)
             }
         };
-        let steps: Vec<_> = resolve_gas_checks(&steps, job)
+        // The nitrogen valve carries what the job's recipe is made for, so the
+        // check names that rather than the valve.
+        let supply = match intent {
+            PreflightIntent::Run => self.draft.as_ref().and_then(|d| d.current.recipe.as_ref()),
+            PreflightIntent::Resume => None,
+        }
+        .map(|r| r.gas.as_str())
+        .filter(|gas| matches!(*gas, crate::recipes::AIR | crate::recipes::NITROGEN));
+        let steps: Vec<_> = resolve_gas_checks(&steps, job, supply)
             .into_iter()
             .map(|step| {
                 if matches!(
@@ -451,8 +459,18 @@ fn required_gas_tests(job: &openlaser_compiler::program::Job) -> Vec<(u8, f64)> 
     gases.into_iter().collect()
 }
 
-fn resolve_gas_checks(steps: &[Check], job: &openlaser_compiler::program::Job) -> Vec<Check> {
+fn resolve_gas_checks(
+    steps: &[Check],
+    job: &openlaser_compiler::program::Job,
+    supply: Option<&str>,
+) -> Vec<Check> {
     let gases = required_gas_tests(job);
+    let name = |selector: u8| {
+        let selector = selector.to_string();
+        supply
+            .filter(|_| crate::recipes::nitrogen_valve(&selector))
+            .map_or_else(|| crate::recipes::gas_name(&selector), str::to_owned)
+    };
     steps
         .iter()
         .flat_map(|step| match step.action {
@@ -461,11 +479,7 @@ fn resolve_gas_checks(steps: &[Check], job: &openlaser_compiler::program::Job) -
             ) => gases
                 .iter()
                 .map(|&(selector, pressure)| Check {
-                    text: format!(
-                        "{} · {}",
-                        step.text,
-                        crate::recipes::gas_name(&selector.to_string())
-                    ),
+                    text: format!("{} · {}", step.text, name(selector)),
                     action: Some(CheckAction::GasTest { selector, pressure, duration_ms }),
                     auto_check: false,
                 })

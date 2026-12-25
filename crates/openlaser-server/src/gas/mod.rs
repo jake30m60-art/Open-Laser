@@ -38,8 +38,11 @@ pub enum GasKind {
     Nitrogen,
     /// Oxygen.
     Oxygen,
-    /// Compressed air.
+    /// Air on the machine's own air valve.
     Air,
+    /// Compressed air through the nitrogen valve, where a fiber laser takes
+    /// either: the recipe says which one is connected.
+    CompressedAir,
 }
 
 /// The highest valve selector: the machine files define six, 0 to 5; see
@@ -52,7 +55,7 @@ pub const MAX_GAS_PRESSURE_BAR: f64 = 100.;
 
 impl GasKind {
     /// Every gas, in the order the settings list them.
-    pub const ALL: [Self; 3] = [Self::Nitrogen, Self::Oxygen, Self::Air];
+    pub const ALL: [Self; 4] = [Self::Nitrogen, Self::CompressedAir, Self::Oxygen, Self::Air];
 
     /// The gas a valve selector carries: selectors 0 to 5 are low air, low
     /// oxygen, low nitrogen, high air, high oxygen and high nitrogen.
@@ -62,6 +65,17 @@ impl GasKind {
             0 => Self::Air,
             1 => Self::Oxygen,
             _ => Self::Nitrogen,
+        }
+    }
+
+    /// What really flows when the recipe is made for compressed `air`: the
+    /// nitrogen valve then carries that. One valve holds one supply, so it
+    /// goes for the whole job.
+    #[must_use]
+    pub const fn supplied(self, air: bool) -> Self {
+        match self {
+            Self::Nitrogen if air => Self::CompressedAir,
+            other => other,
         }
     }
 }
@@ -130,7 +144,7 @@ pub enum Source {
         /// The price per standard cubic metre.
         price_per_m3: Money,
     },
-    /// A compressor, paid for the hours the valve is open. Air only.
+    /// A compressor, paid for the hours the valve is open. For air only.
     Compressor {
         /// Running cost per hour.
         cost_per_hour: Money,
@@ -192,6 +206,14 @@ impl Supply {
         }
     }
 
+    const fn compressor() -> Self {
+        Self {
+            source: Source::Compressor { cost_per_hour: Money(0.) },
+            flow: Flow::Estimated,
+            calibration: None,
+        }
+    }
+
     /// The price of a standard cubic metre, once one is entered.
     #[must_use]
     pub fn price_per_m3(&self) -> Option<Money> {
@@ -241,7 +263,7 @@ impl Supply {
             }
             Source::Bulk { price_per_m3 } => money(price_per_m3),
             Source::Compressor { cost_per_hour } => {
-                if gas != GasKind::Air {
+                if !matches!(gas, GasKind::Air | GasKind::CompressedAir) {
                     return Err(Error::Request("only air can come from a compressor".into()));
                 }
                 money(cost_per_hour)
@@ -291,6 +313,9 @@ pub struct GasCosts {
     pub oxygen: Supply,
     /// Air.
     pub air: Supply,
+    /// Compressed air through the nitrogen valve.
+    #[serde(default = "Supply::compressor")]
+    pub compressed_air: Supply,
     /// The shop's rates for the job cost estimate.
     #[serde(default)]
     pub shop: ShopRates,
@@ -334,11 +359,8 @@ impl Default for GasCosts {
             currency: "$".into(),
             nitrogen: Supply::cylinders(),
             oxygen: Supply::cylinders(),
-            air: Supply {
-                source: Source::Compressor { cost_per_hour: Money(0.) },
-                flow: Flow::Estimated,
-                calibration: None,
-            },
+            air: Supply::compressor(),
+            compressed_air: Supply::compressor(),
             shop: ShopRates::default(),
         }
     }
@@ -352,6 +374,7 @@ impl GasCosts {
             GasKind::Nitrogen => &self.nitrogen,
             GasKind::Oxygen => &self.oxygen,
             GasKind::Air => &self.air,
+            GasKind::CompressedAir => &self.compressed_air,
         }
     }
 
@@ -360,6 +383,7 @@ impl GasCosts {
             GasKind::Nitrogen => &mut self.nitrogen,
             GasKind::Oxygen => &mut self.oxygen,
             GasKind::Air => &mut self.air,
+            GasKind::CompressedAir => &mut self.compressed_air,
         }
     }
 
@@ -375,18 +399,20 @@ impl GasCosts {
         self.shop.validate()
     }
 
-    /// `usage` in litres and money with `nozzle` fitted.
+    /// `usage` in litres and money with `nozzle` fitted; `air` when the
+    /// recipe takes compressed air on the nitrogen valve.
     #[must_use]
-    pub fn price(&self, usage: &Usage, nozzle: Option<Nozzle>) -> Consumption {
+    pub fn price(&self, usage: &Usage, nozzle: Option<Nozzle>, air: bool) -> Consumption {
         let gases: Vec<GasLine> = usage
             .gases
             .iter()
             .map(|time| {
-                let supply = self.supply(time.gas);
-                let flow = supply.rate(time.gas, nozzle, time.pressure);
+                let gas = time.gas.supplied(air);
+                let supply = self.supply(gas);
+                let flow = supply.rate(gas, nozzle, time.pressure);
                 let litres = flow.map(|f| Liters(f.0 * time.seconds.0 / 60.));
                 GasLine {
-                    gas: time.gas,
+                    gas,
                     pressure: time.pressure,
                     seconds: time.seconds,
                     flow,
@@ -546,6 +572,8 @@ pub(crate) struct ActiveRun {
     pub job: Option<openlaser_library::Id>,
     pub name: String,
     pub nozzle: Option<Nozzle>,
+    /// Whether the recipe takes compressed air on the nitrogen valve.
+    pub air: bool,
     pub started: u64,
 }
 
@@ -702,7 +730,7 @@ impl Store {
             finished: openlaser_library::now(),
             outcome,
             fraction: fraction.clamp(0., 1.),
-            consumption: self.costs.price(usage, active.nozzle),
+            consumption: self.costs.price(usage, active.nozzle, active.air),
             currency: self.costs.currency.clone(),
         };
         if let Err(error) = self.runs.upsert(record) {
@@ -724,7 +752,8 @@ impl Store {
                 let compiled = d.compiled.as_ref()?;
                 let nozzle = d.recipe.as_ref().and_then(|r| Nozzle::of_attributes(&r.attributes));
                 let usage = compiled.whole.as_ref().map_or(&compiled.usage, |whole| &whole.usage);
-                Some(self.costs.price(usage, nozzle))
+                let air = d.recipe.as_ref().is_some_and(|r| crate::recipes::takes_air(&r.gas));
+                Some(self.costs.price(usage, nozzle, air))
             });
             self.view = Arc::new(GasView {
                 revision: self.revision,
@@ -796,6 +825,11 @@ impl crate::Coordinator {
                     .recipe
                     .as_ref()
                     .and_then(|r| Nozzle::of_attributes(&r.attributes)),
+                air: draft
+                    .current
+                    .recipe
+                    .as_ref()
+                    .is_some_and(|r| crate::recipes::takes_air(&r.gas)),
                 started: openlaser_library::now(),
             }
         });
@@ -869,11 +903,11 @@ mod tests {
     #[test]
     fn refills_bulk_and_compressor_price_the_gas_used() {
         let mut costs = GasCosts::default();
-        let unpriced = costs.price(&usage(), Some(NOZZLE));
+        let unpriced = costs.price(&usage(), Some(NOZZLE), false);
         assert_eq!(unpriced.cost, None, "unpriced gases have no total");
         costs.nitrogen.source = Source::Refill { price: Money(90.), volume: CubicMeters(9.) };
         costs.air.source = Source::Compressor { cost_per_hour: Money(2.) };
-        let priced = costs.price(&usage(), Some(NOZZLE));
+        let priced = costs.price(&usage(), Some(NOZZLE), false);
         let n2 = priced.gases[0];
         let lpm = flow::estimate(GasKind::Nitrogen, NOZZLE, Bar(12.)).0;
         assert!((n2.litres.unwrap().0 - lpm * 2.).abs() < 1e-9);
@@ -883,10 +917,43 @@ mod tests {
 
         costs.nitrogen.source = Source::Bulk { price_per_m3: Money(4.) };
         costs.nitrogen.flow = Flow::Manual { rate: LitersPerMinute(300.) };
-        let manual = costs.price(&usage(), None);
+        let manual = costs.price(&usage(), None, false);
         assert_eq!(manual.gases[0].litres, Some(Liters(600.)));
         assert!((manual.gases[0].cost.unwrap().0 - 2.4).abs() < 1e-9);
-        assert_eq!(costs.price(&usage(), None).gases[1].litres, None, "no nozzle, no estimate");
+        assert_eq!(
+            costs.price(&usage(), None, false).gases[1].litres,
+            None,
+            "no nozzle, no estimate"
+        );
+    }
+
+    #[test]
+    fn compressed_air_on_the_nitrogen_valve_has_its_own_price() {
+        let mut costs = GasCosts::default();
+        costs.nitrogen.source = Source::Refill { price: Money(360.), volume: CubicMeters(115.) };
+        costs.compressed_air.source = Source::Compressor { cost_per_hour: Money(6.) };
+        costs.air.source = Source::Compressor { cost_per_hour: Money(2.) };
+        costs.validate().unwrap();
+        let nitrogen = costs.price(&usage(), Some(NOZZLE), false);
+        assert_eq!(nitrogen.gases[0].gas, GasKind::Nitrogen);
+        let air = costs.price(&usage(), Some(NOZZLE), true);
+        assert_eq!(air.gases[0].gas, GasKind::CompressedAir);
+        assert!((air.gases[0].cost.unwrap().0 - 0.2).abs() < 1e-9, "two minutes at 6 an hour");
+        assert_eq!(air.gases[1], nitrogen.gases[1], "the air valve stays what it is");
+    }
+
+    #[test]
+    fn prices_saved_before_compressed_air_are_kept() {
+        let root = scratch("before-air");
+        let mut costs = GasCosts::default();
+        costs.nitrogen.source = Source::Refill { price: Money(360.), volume: CubicMeters(115.) };
+        let mut saved =
+            serde_json::to_value(SavedCosts { version: 1, costs: costs.clone() }).unwrap();
+        saved["costs"].as_object_mut().unwrap().remove("compressed_air").unwrap();
+        std::fs::write(root.join(COSTS_FILE), saved.to_string()).unwrap();
+        let store = Store::open(&root);
+        assert!(store.error.is_none());
+        assert_eq!(store.costs(), &costs);
     }
 
     #[test]

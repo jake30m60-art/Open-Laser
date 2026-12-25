@@ -23,6 +23,32 @@ export const gasName = (selector: number | string): string => {
   return ownName(n) ?? t(GAS[n] ?? 'Selection {0}', selector);
 };
 
+/** The recipe value that says what is connected to the nitrogen valve it cuts
+ *  with: fiber lasers take nitrogen and compressed air through the same one. */
+export const SUPPLY = 'OpenLaserGas';
+export type Supply = 'Air' | 'N2';
+export const SUPPLIES: Supply[] = ['N2', 'Air'];
+const isSupply = (name: string | undefined): name is Supply => name === 'Air' || name === 'N2';
+export const nitrogenValve = (selector: number | string): boolean => Number(selector) % 3 === 2;
+
+/** What a recipe takes through the nitrogen valve: as staged, else as its gas
+ *  says; null for another valve or a recipe that names neither. */
+export function supplyOf(gas: string, values: Record<string, string>): Supply | null {
+  if (!nitrogenValve(values['CutGasType'] ?? -1)) return null;
+  const chosen = values[SUPPLY];
+  return isSupply(chosen) ? chosen : isSupply(gas) ? gas : null;
+}
+
+/** One gas to choose: its valve, and on the nitrogen valve the supply. */
+export type GasChoice = { selector: number; supply: Supply | null };
+/** The valves as gases to choose from, the nitrogen valve once for each supply. */
+export const gasChoices = (selectors: number[]): GasChoice[] =>
+  selectors.flatMap((selector): GasChoice[] => (nitrogenValve(selector) ? SUPPLIES.map((supply) => ({ selector, supply })) : [{ selector, supply: null }]));
+/** A choice by name; with low and high pressure both wired, the valve too. */
+export const choiceName = ({ selector, supply }: GasChoice, selectors: number[]): string =>
+  supply === null ? gasName(selector)
+    : selectors.filter(nitrogenValve).length > 1 ? `${t(supply)} · ${gasName(selector)}` : t(supply);
+
 /** A recipe's gas as the machine names it: a standard selection name takes the machine's own. */
 export const gasLabel = (name: string): string => {
   const i = GAS.indexOf(name);

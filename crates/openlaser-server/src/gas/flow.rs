@@ -74,7 +74,7 @@ pub fn gas_factor(gas: GasKind) -> f64 {
     const NITROGEN: f64 = 28.014;
     const OXYGEN: f64 = 31.998;
     match gas {
-        GasKind::Air => 1.,
+        GasKind::Air | GasKind::CompressedAir => 1.,
         GasKind::Nitrogen => (AIR / NITROGEN).sqrt(),
         GasKind::Oxygen => (AIR / OXYGEN).sqrt(),
     }

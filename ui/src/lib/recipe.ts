@@ -10,7 +10,7 @@ import type { CapabilitiesView, LaserMode } from '../api';
 import policy from '../api/bindings/recipe-policy.json';
 import { displayNumber, unitLabel } from './units.svelte';
 import { plural } from './format';
-import { gasName } from './gas-names';
+import { gasName, type Supply } from './gas-names';
 
 /** The recipe under edit, as the pages and sheets take it. */
 export interface Editor {
@@ -21,6 +21,8 @@ export interface Editor {
   editing: string | null;
   laser: LaserMode;
   a: Available;
+  /** What the recipe takes through the nitrogen valve, when it says. */
+  supply: Supply | null;
   set: (key: string, value: string) => void;
   setMany: (edits: Values) => void;
   /** Opens the control for a key: the keypad, the keyboard, or a flip. */
@@ -92,6 +94,7 @@ const FIELDS: Record<string, Field> = {
   CutFreq: says(hertz('Cut Freq'), 'PWM pulses per second.'),
   CutPeakCurrent: says(percent('Peak Current'), PEAK),
   CutGasType: gas('Gas Type'),
+  OpenLaserGas: text('Gas on the nitrogen valve'),
   CutAirPressure: says(n('Gas Pressure', 'bar', 0, 100), 'Setpoint of the pressure regulator.'),
   AdvFixHeightCutPos: n('Absolute cut height', 'mm', 0, 1000),
   LaserOnDelay: says(ms('Laser On Delay'), 'Wait after the beam turns on, before moving.'),

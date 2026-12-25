@@ -569,6 +569,11 @@ mode and recipe actions, and under it the recipe's summary. Under
 manual optical focus and lens focal length. Gas selection is beside the head
 setup controls. Cutting and piercing process values remain separate.
 
+The nitrogen valve is offered twice, as **N2** and as **Air** (compressed air):
+the machine switches the same valve, and the recipe says what is connected to
+it. The checklist names that gas before a job, and the job's gas cost uses its
+price from **Settings → Costs, gas & backup**, where each has its own.
+
 Recipe fields use M-Laser's names, so a recipe reads the same in both. Every
 screen summarises a recipe the same way: Cut Speed, Peak Current, Cut Power,
 Cut Freq, Gas with its pressure, Nozzle, Focus, Lens, Cut Height and Pierce.

@@ -12,6 +12,7 @@
   import { airRecipeUsesNitrogen } from '../../lib/recipe-source';
   import { PRICE_PER_KG, PRICE_PER_M2, density, materialPrice, pricePerM2 } from '../../lib/costing';
   import { money } from '../../lib/gas';
+  import { supplyOf } from '../../lib/gas-names';
   import { numberAtLeast } from '../../lib/prompt';
   import Piercing from './Piercing.svelte';
   import Options from './Options.svelte';
@@ -94,7 +95,7 @@
     };
     ask(numeric(current) ? inputValue(Number(current), f.unit ?? '', system) : '');
   }
-  const ed = $derived<Editor>({ values, edits, editing, laser: recipe.laser, a, set: onset, setMany: (many) => { for (const [key, value] of Object.entries(many)) onset(key, value); }, tap });
+  const ed = $derived<Editor>({ values, edits, editing, laser: recipe.laser, a, supply: supplyOf(recipe.gas, values), set: onset, setMany: (many) => { for (const [key, value] of Object.entries(many)) onset(key, value); }, tap });
 
   // The rare actions: the material's name and star cover every recipe of it.
   const art = $derived(pictureOf(recipe.name, recipe.photo));
@@ -190,7 +191,7 @@
     <span><b>{tr("Setup")}</b><span class="text">{noteLine || tr('No setup note yet')}</span></span>
     <button class="btn btn-ghost" onclick={note}>{tr("Edit setup")}</button>
   </div>
-  {#if airRecipeUsesNitrogen(recipe, values)}
+  {#if ed.supply !== 'N2' && airRecipeUsesNitrogen(recipe, values)}
     <p class="gas-source-warning" role="alert">{tr("Air recipe on the N₂ valve, as on the machine's own fiber layers: it cuts with whatever is connected to the N₂ inlet. Check the supply before cutting.")}</p>
   {/if}
   {#if !engraving}<div class="recipe-tabs">

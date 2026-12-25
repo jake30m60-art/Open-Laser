@@ -3,4 +3,4 @@
 /**
  * An assist gas, whatever valve or pressure route carries it.
  */
-export type GasKind = "nitrogen" | "oxygen" | "air";
+export type GasKind = "nitrogen" | "oxygen" | "air" | "compressed_air";

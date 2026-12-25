@@ -10,6 +10,11 @@ describe('checklist texts', () => {
     setLocale('de');
     expect(checkText(gas)).toBe('Gasversorgung ist bereit · Stickstoff, Hochdruck');
   });
+  it('names what must be connected to the nitrogen valve', () => {
+    setLocale('de');
+    expect(checkText({ ...gas, text: 'Gas supply is ready · Air' })).toBe('Gasversorgung ist bereit · Druckluft');
+    expect(checkText({ ...gas, text: 'Gas supply is ready · N2' })).toBe('Gasversorgung ist bereit · Stickstoff');
+  });
   it('keeps the words of the operator', () => {
     setLocale('de');
     expect(checkText({ ...gas, text: 'Flasche offen · High N₂' })).toBe('Flasche offen · Stickstoff, Hochdruck');

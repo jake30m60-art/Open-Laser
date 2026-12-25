@@ -4,6 +4,11 @@ Versions use Semantic Versioning, with prerelease identifiers for alpha builds.
 
 ## Unreleased
 
+- **Nitrogen and compressed air apart**, though both come through the nitrogen
+  valve: the recipe says which one it cuts with, each has its own price under
+  Gas costs, and a job is priced by its recipe. The checklist names the gas that
+  must be connected. Recipes imported as AIR or N2 are told apart already;
+  prices entered for nitrogen stay with nitrogen.
 - **Large format**: a drawing longer than the table is divided into sections
   that are cut one after another, the sheet pushed on between them. Boundaries go
   where little is cut and can be dragged. Two crosses engraved in the waste, both

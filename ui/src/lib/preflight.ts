@@ -1,5 +1,5 @@
 import { t } from '../i18n/index';
-import { GAS, gasName } from './gas-names';
+import { GAS, SUPPLIES, gasName } from './gas-names';
 import { distance, unitLabel } from '../lib/units.svelte';
 import type { Anchor, Check, CheckAction } from '../api';
 
@@ -22,6 +22,9 @@ export function checkText({ text, action }: Pick<Check, 'text' | 'action'>): str
   if (action?.kind === 'gas_test') {
     const gas = ` · ${GAS[action.selector]}`;
     if (text.endsWith(gas)) return `${t(text.slice(0, -gas.length))} · ${gasName(action.selector)}`;
+    // On the nitrogen valve the recipe says what must be connected.
+    const supply = SUPPLIES.find((s) => text.endsWith(` · ${s}`));
+    if (supply) return `${t(text.slice(0, -supply.length - 3))} · ${t(supply)}`;
   }
   return t(text);
 }

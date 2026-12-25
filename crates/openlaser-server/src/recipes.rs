@@ -215,6 +215,45 @@ pub fn gas_name(selector: &str) -> String {
         .map_or_else(|| format!("Controller gas {selector}"), |name| (*name).to_owned())
 }
 
+/// The recipe value that says which supply its nitrogen valve carries:
+/// [`AIR`] or [`NITROGEN`].
+pub const SUPPLY: &str = "OpenLaserGas";
+/// A recipe's gas when it is compressed air, as the vendor's files name it.
+pub const AIR: &str = "Air";
+/// A recipe's gas when it is nitrogen, as the vendor's files name it.
+pub const NITROGEN: &str = "N2";
+
+/// Whether a recipe of this gas cuts with compressed air.
+#[must_use]
+pub fn takes_air(gas: &str) -> bool {
+    gas == AIR
+}
+
+/// Whether the gas selection is a nitrogen valve, which carries whatever is
+/// connected to it.
+#[must_use]
+pub fn nitrogen_valve(selector: &str) -> bool {
+    selector
+        .trim()
+        .parse()
+        .is_ok_and(|s| crate::gas::GasKind::of_selector(s) == crate::gas::GasKind::Nitrogen)
+}
+
+/// The gas a recipe has once `change` made its values `attributes`, when the
+/// change is to its gas: the valve names it, and on the nitrogen valve the
+/// supply chosen for it.
+#[must_use]
+pub fn changed_gas(change: &Attributes, attributes: &Attributes) -> Option<String> {
+    let selector = attributes.get("CutGasType")?;
+    if !change.contains_key("CutGasType") && !change.contains_key(SUPPLY) {
+        return None;
+    }
+    Some(match attributes.get(SUPPLY).map(String::as_str) {
+        Some(supply @ (AIR | NITROGEN)) if nitrogen_valve(selector) => supply.to_owned(),
+        _ => gas_name(selector),
+    })
+}
+
 /// The assist gas by name. The vendor's file names say AIR, N2 or O2;
 /// otherwise the bank's gas selector names it.
 fn gas(words: &str, attributes: &Attributes) -> String {
@@ -241,6 +280,26 @@ mod tests {
         let imported = from_file("Basswood-3MM_CO2 CUTTING.xml", source).unwrap();
         assert_eq!(imported.gas, "High N₂");
         assert_eq!(imported.attributes["CutGasType"], "5");
+    }
+
+    #[test]
+    fn the_nitrogen_valve_takes_the_supply_the_recipe_names() {
+        let of = |pairs: &[(&str, &str)]| -> Attributes {
+            pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
+        };
+        let saved = of(&[("CutGasType", "5")]);
+        let gas = |change: &[(&str, &str)]| {
+            let change = of(change);
+            let mut after = saved.clone();
+            after.extend(change.clone());
+            changed_gas(&change, &after)
+        };
+        assert_eq!(gas(&[(SUPPLY, "Air")]).as_deref(), Some("Air"));
+        assert_eq!(gas(&[(SUPPLY, "N2"), ("CutGasType", "5")]).as_deref(), Some("N2"));
+        assert_eq!(gas(&[("CutGasType", "1")]).as_deref(), Some("Low O₂"));
+        assert_eq!(gas(&[(SUPPLY, "Air"), ("CutGasType", "1")]).as_deref(), Some("Low O₂"));
+        assert_eq!(gas(&[("CutSpeed", "9")]), None, "another value leaves the gas alone");
+        assert!(takes_air("Air") && !takes_air("N2") && !takes_air("High Air"));
     }
 
     #[test]

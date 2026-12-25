@@ -7,24 +7,27 @@ import { ownName } from './gas-names';
 import { quantity, toDisplay, units } from './units.svelte';
 import { server } from '../stores/server.svelte';
 
-export const GAS_NAMES: Record<GasKind, string> = { nitrogen: 'N₂', oxygen: 'O₂', air: 'Air' };
-export const GAS_COLORS: Record<GasKind, string> = { nitrogen: 'var(--gas-n2)', oxygen: 'var(--gas-o2)', air: 'var(--gas-air)' };
-export const GASES: GasKind[] = ['nitrogen', 'oxygen', 'air'];
+export const GAS_NAMES: Record<GasKind, string> = { nitrogen: 'N₂', compressed_air: 'Compressed air', oxygen: 'O₂', air: 'Air' };
+export const GAS_COLORS: Record<GasKind, string> = { nitrogen: 'var(--gas-n2)', compressed_air: 'var(--gas-hp-air)', oxygen: 'var(--gas-o2)', air: 'var(--gas-air)' };
+export const GASES: GasKind[] = ['nitrogen', 'compressed_air', 'oxygen', 'air'];
+/** Air, on its own valve or on the nitrogen valve: a compressor makes it. */
+export const isAir = (gas: GasKind): boolean => gas === 'air' || gas === 'compressed_air';
 
 /** The gas a valve selector carries: low/high air, oxygen, nitrogen. */
 export const gasOfSelector = (selector: number): GasKind => (['air', 'oxygen', 'nitrogen'] as const)[selector % 3]!;
 
-/** A gas as the machine names its valves: compressed air on the nitrogen
- *  valve is not nitrogen, and is priced as what it is. The gas itself when a
- *  valve of it has no name of its own. */
+/** A gas as the machine names its valves, or the gas itself when a valve of it
+ *  has no name of its own. The nitrogen valve carries nitrogen or compressed
+ *  air, each priced as what it is, so these two go by the gas. */
 export function gasKindName(gas: GasKind): string {
+  if (gas === 'nitrogen' || gas === 'compressed_air') return t(GAS_NAMES[gas]);
   const valves = new Set((server.doc?.files?.capabilities ?? []).flatMap((c) => routesFor(c.gases, gas)).map((r) => r.selector));
   const names = [...valves].sort((a, b) => a - b).map(ownName);
   return names.length && names.every((n) => n !== null) ? [...new Set(names)].join(' / ') : t(GAS_NAMES[gas]);
 }
 
 /** The machine's valve routes that carry `gas`. */
-export const routesFor = (routes: GasRouteView[], gas: GasKind): GasRouteView[] => routes.filter(r => r.valve && gasOfSelector(r.selector) === gas);
+export const routesFor = (routes: GasRouteView[], gas: GasKind): GasRouteView[] => routes.filter(r => r.valve && gasOfSelector(r.selector) === (gas === 'compressed_air' ? 'nitrogen' : gas));
 
 /** Money to two decimals after the shop's symbol. */
 export const money = (value: number | null | undefined, currency: string): string =>
@@ -92,7 +95,7 @@ export function priced(costs: GasCosts, gas: GasKind): boolean {
 }
 
 /** Standard litres per kilogram at 20 °C, for weighing a cylinder. */
-export const LITRES_PER_KG: Record<GasKind, number> = { nitrogen: 858, oxygen: 751, air: 831 };
+export const LITRES_PER_KG: Record<GasKind, number> = { nitrogen: 858, compressed_air: 831, oxygen: 751, air: 831 };
 /** Standard atmosphere in bar: a cylinder's pressure drop over this is its litres per litre of water capacity. */
 const ATMOSPHERE_BAR = 1.01325;
 

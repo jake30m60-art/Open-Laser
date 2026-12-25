@@ -240,6 +240,10 @@ Der Kopf tastet am Konturanfang an, hebt um die Schnitthöhe ab und hält sie.
   Gweike). Bei Gweikes „air“-Dateien ist das **N₂-Ventil** gewählt – wie bei
   den Faser-Schichten aus Mlaser. Geschnitten wird mit dem, was am N₂-Eingang
   hängt. Vor dem Schnitt die Versorgung prüfen.
+- **Stickstoff** und **Druckluft** sind im Rezept zwei eigene Gase, geschaltet
+  wird dasselbe Ventil. Die Checkliste sagt, was angesteckt sein muss, und die
+  Kosten rechnen mit dem Preis des Gases im Rezept (Einstellungen → Kosten, Gas
+  und Sicherung).
 - Werte im Rezept antippen zum Ändern, **Rezept speichern** übernimmt. Schneidet
   der offene Auftrag mit diesem Rezept, kommt die Änderung dort von selbst an.
 

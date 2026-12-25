@@ -11,7 +11,7 @@
   import { ui } from '../stores/ui.svelte';
   import { osk } from '../lib/osk.svelte';
   import { numberAtLeast } from '../lib/prompt';
-  import { GASES, GAS_COLORS, gasKindName, calibrationStatus, money, pricePerM3 } from '../lib/gas';
+  import { GASES, GAS_COLORS, gasKindName, isAir, calibrationStatus, money, pricePerM3 } from '../lib/gas';
   import GasCalibration from './GasCalibration.svelte';
   import { withBusy } from '../lib/busy';
   import { quantity, toDisplay, unitLabel } from '../lib/units.svelte';
@@ -126,9 +126,10 @@
     {@const supply = costs[gas]}
     <section class="supply" style="--gas:{GAS_COLORS[gas]}">
       <div class="gas-head"><span class="swatch"></span><strong>{gasKindName(gas)}</strong><span class="derived">{priceText(gas)}</span></div>
+      {#if gas === 'nitrogen' || gas === 'compressed_air'}<small class="which">{gas === 'nitrogen' ? tl("For recipes that cut with nitrogen") : tl("For recipes that cut with compressed air on the nitrogen valve")}</small>{/if}
       <div class="setting"><div class="lbl">{tl("Source")}</div>
         <div class="seg" role="group" aria-label={t('{0} source', gasKindName(gas))}>
-          {#if gas === 'air'}
+          {#if isAir(gas)}
             <button
               class:on={supply.source.kind === 'compressor'}
               aria-pressed={supply.source.kind === 'compressor'}
@@ -136,9 +137,9 @@
             >{tl("Compressor")}</button>
           {/if}
           <button class:on={supply.source.kind === 'refill'} aria-pressed={supply.source.kind === 'refill'} onclick={() => setSource(gas, 'refill')}>
-            {gas === 'air' ? t('Cylinder') : t('Refills')}
+            {isAir(gas) ? t('Cylinder') : t('Refills')}
           </button>
-          {#if gas !== 'air'}
+          {#if !isAir(gas)}
             <button class:on={supply.source.kind === 'bulk'} aria-pressed={supply.source.kind === 'bulk'} onclick={() => setSource(gas, 'bulk')}>
               {t('Bulk per {0}', unitLabel('m³'))}
             </button>
@@ -209,5 +210,6 @@
   .derived { margin-left: auto; font-size: var(--t-sm); font-weight: 600; color: var(--ink-2); }
   .supply .seg button { min-height: 44px; padding: 0 12px; }
   .supply .setting .lbl { min-width: 56px; }
+  .which { color: var(--ink-3); font-size: var(--t-sm); }
   small.calibrated { color: var(--ink-2); }
 </style>

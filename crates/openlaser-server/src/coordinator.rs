@@ -1189,11 +1189,13 @@ impl Coordinator {
                 return Err(Error::Request("the gas selection is 0 to 5".into()));
             }
             let gas = gas.to_string();
+            // The same valve keeps the supply the source names for it.
             if recipe.attributes.get("CutGasType") != Some(&gas) {
                 recipe.attributes.remove(crate::cut_calibration::CALIBRATED);
+                recipe.attributes.remove(recipes::SUPPLY);
+                recipe.gas = recipes::gas_name(&gas);
+                recipe.attributes.insert("CutGasType".into(), gas);
             }
-            recipe.gas = recipes::gas_name(&gas);
-            recipe.attributes.insert("CutGasType".into(), gas);
         }
         let recipe = self.library.add_recipe(recipe)?;
         self.library_changed();
@@ -1344,8 +1346,8 @@ impl Coordinator {
             apply_change(&mut recipe.gas, change.gas);
             apply_change(&mut recipe.favourite, change.favourite);
             apply_change(&mut recipe.note, change.note);
-            if let Some(value) = change.attributes.get("CutGasType") {
-                recipe.gas = recipes::gas_name(value);
+            if let Some(gas) = recipes::changed_gas(&change.attributes, &attributes) {
+                recipe.gas = gas;
             }
             recipe.attributes = attributes;
         })?;

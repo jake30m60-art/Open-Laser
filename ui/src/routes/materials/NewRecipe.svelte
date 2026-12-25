@@ -14,7 +14,7 @@
   import { osk } from '../../lib/osk.svelte';
   import { explain, plural } from '../../lib/format';
   import { gasName } from '../../lib/recipe';
-  import { gasLabel } from '../../lib/gas-names';
+  import { SUPPLY, choiceName, gasChoices, gasLabel, supplyOf, type Supply } from '../../lib/gas-names';
   import { summaryLine } from '../../lib/summary';
   import { CARDS, materialLabel, cardUrl, type MaterialCard } from '../../lib/materials';
   import { calibratedLabel } from '../../lib/recipe-choice';
@@ -30,6 +30,7 @@
     name: '',
     thickness_mm: 1,
     gas: null as number | null,
+    supply: null as Supply | null,
     values: null as Values | null,
   });
   let search = $state('');
@@ -67,7 +68,7 @@
   const paged = $derived(tiles.slice(page * per, page * per + per));
 
   /** Where the values can start from: recipes of the material, then the machine's banks. */
-  type Source = { values: Values; label: string; meta: string; gas: string | null };
+  type Source = { values: Values; label: string; meta: string; gas: string | null; supply: Supply | null };
   const sources = $derived.by((): Source[] => {
     const own = recipes
       .filter((r) => r.laser === draft.laser && r.name === draft.name)
@@ -77,6 +78,7 @@
       label: `${materialLabel(r.name)} · ${mm(r.thickness_mm)} · ${gasLabel(r.gas)}`,
       meta: [calibratedLabel(r), summaryLine(r)].filter(Boolean).join(' · '),
       gas: r.attributes['CutGasType'] ?? null,
+      supply: supplyOf(r.gas, r.attributes),
     }));
     for (const b of doc.files.banks.filter((b) => b.laser === draft.laser)) {
       list.push({
@@ -84,6 +86,7 @@
         label: `${t('Machine bank {0}', b.bank)}${b.name ? ` · ${b.name}` : ''}${b.disabled ? ` · ${t('disabled')}` : ''}`,
         meta: summaryLine({ laser: b.laser, gas: b.summary.gas === null ? '' : gasName(b.summary.gas), summary: b.summary }),
         gas: b.summary.gas ?? null,
+        supply: null,
       });
     }
     return list;
@@ -99,7 +102,7 @@
   });
   function choose(source: Source): void {
     draft.values = source.values;
-    if (source.gas !== null) draft.gas = Number(source.gas);
+    if (source.gas !== null) { draft.gas = Number(source.gas); draft.supply = source.supply; }
   }
   function setLaser(laser: LaserMode): void {
     if (laser === draft.laser) return;
@@ -130,6 +133,7 @@
         values: draft.values,
         gas: draft.gas,
       });
+      if (draft.supply) await api.updateRecipe(id, { attributes: { [SUPPLY]: draft.supply } });
       ui.selectedRecipe = id;
       ui.say(t("{0} {1} added.", materialLabel(name), mm(draft.thickness_mm)));
       onadded(id);
@@ -189,9 +193,9 @@
     <div class="field">
       <h3>{t("Assist gas")}</h3>
       <div class="chips">
-        {#each gases as selector (selector)}
-          <button class="chip" class:on={draft.gas === selector} onclick={() => (draft.gas = selector)}>
-            {gasName(selector)}
+        {#each gasChoices(gases) as o (`${o.selector}${o.supply ?? ''}`)}
+          <button class="chip" class:on={draft.gas === o.selector && draft.supply === o.supply} onclick={() => { draft.gas = o.selector; draft.supply = o.supply; }}>
+            {choiceName(o, gases)}
           </button>
         {/each}
       </div>

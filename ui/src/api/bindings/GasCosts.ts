@@ -23,6 +23,10 @@ oxygen: Supply,
  */
 air: Supply,
 /**
+ * Compressed air through the nitrogen valve.
+ */
+compressed_air: Supply,
+/**
  * The shop's rates for the job cost estimate.
  */
 shop: ShopRates, };
