@@ -87,10 +87,10 @@
     : !origin ? { ok: false, reason: t('set a job origin first') } : readiness.position);
 
   const canJog = $derived(readiness.xy_jog.some(axis => axis.some(direction => direction.ok)));
-  /** The head controller is following the sheet: the Follow button, or a cut. */
+  /** The head is down at the sheet: the Follow button, a cut, or held at a cross. */
   /** The pendant key held down now, so its button on screen lights up. */
   const lit = (key: string, withFn = false) => doc.pendant?.key === key && (doc.pendant.with_fn === withFn || key === 'Follow' || key === 'Frame');
-  const following = $derived(feedback ? [104, 117].includes(feedback.head.command) : false);
+  const following = $derived(doc.head_lowered || (feedback ? [104, 117].includes(feedback.head.command) : false));
   const jogTitle = $derived(canJog ? '' : plain(readiness.jog.reason).text);
   // The pendant's Fast/Step key sets the speed shown here too: Slow and
   // Fast as the screen's own, Step as the pendant's 1 mm steps.

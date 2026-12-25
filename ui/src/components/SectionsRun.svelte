@@ -12,7 +12,7 @@
   import { explain } from '../lib/format';
   import { plain, serverText } from '../lib/plain';
   import { askNewSheet } from '../lib/new-sheet';
-  import { crossesTilt, DISTANCE_WORTH_A_LOOK, sectionsOf, sectionStep, toPush } from '../lib/sections';
+  import { atCross, crossAt, crossesTilt, DISTANCE_WORTH_A_LOOK, sectionsOf, sectionStep, toPush } from '../lib/sections';
   import { distance, unitLabel } from '../lib/units.svelte';
   import { server } from '../stores/server.svelte';
   import { ui } from '../stores/ui.svelte';
@@ -26,6 +26,33 @@
   const corner = $derived(doc.draft?.sheet_corner);
   /** A later section was opened to look at it; it is not the one cut next. */
   const looking = $derived(!!s && step?.kind === 'cut' && s.active !== s.done);
+
+  const feedback = $derived(doc.machine.feedback);
+  /** The cross a press takes: the one the head is at. */
+  const here = $derived(s && feedback ? crossAt(s, feedback.position_mm) : 0);
+  const near = $derived(!!s && !!feedback && !doc.machine.operation && atCross(s, feedback.position_mm));
+  /** The head can go down over the sheet for a fine spot. */
+  const lowers = $derived(doc.bindings?.head_enabled ?? false);
+  const lower = () => machine(() => api.machine('follow', { height }));
+  /** Takes the cross, and goes on to the other one when that is missing. */
+  const take = (cross: 0 | 1) => {
+    const other = cross ? 0 : 1, goOn = !s!.found[other];
+    return withBusy((b) => (busy = b), async () => {
+      await api.changeSections({ kind: 'found', mark: cross });
+      if (goOn) await api.machine('go-cross', { cross: other });
+    });
+  };
+  /** The head is down over the sheet, following it or held at that height. */
+  const low = $derived(doc.head_lowered || (feedback ? [104, 117].includes(feedback.head.command) : false));
+  const HEIGHTS = [3, 4, 5];
+  let height = $state(savedHeight());
+  function savedHeight(): number {
+    try { const saved = Number(localStorage.getItem('ol-cross-height')); return HEIGHTS.includes(saved) ? saved : 4; } catch { return 4; }
+  }
+  function choose(value: number): void {
+    height = value;
+    try { localStorage.setItem('ol-cross-height', String(value)); } catch { /* Kept until the next start. */ }
+  }
 
   let busy = $state(false);
   const change = (value: SectionsChange): Promise<void> => withBusy((b) => (busy = b), () => api.changeSections(value));
@@ -69,6 +96,25 @@
   {:else if pointer}<HoldButton onhold={() => light(true)} disabled={locked}>{t("Red light")}</HoldButton>{/if}
 {/snippet}
 
+<!-- To and fro between the crosses, before they are taken and after. A head
+     that is down goes up, across and down again by itself. -->
+{#snippet aim()}
+  <div class="pair">
+    {@render drives(0, t("To the left cross"))}{@render drives(1, t("To the right cross"))}
+  </div>
+  {#if lowers}
+    <div class="lower">
+      {#if low}<button class="btn btn-move lit" disabled={!access.canControl} onclick={() => machine(() => api.machine('raise-head'))}><i class="ic ic-arrow-up"></i>{t("Head up")}</button>
+      {:else}<HoldButton onhold={lower} disabled={locked || !doc.readiness.calibrate.ok} title={plain(doc.readiness.calibrate.reason).text}><i class="ic ic-arrow-down"></i>{t("Lower the head")}</HoldButton>{/if}
+      <div class="heights" role="group" aria-label={t("Height above the sheet")}>
+        {#each HEIGHTS as value (value)}<button aria-pressed={value === height} disabled={locked || low} onclick={() => choose(value)}>{distance(value)}</button>{/each}
+        <small>{unitLabel('mm')}</small>
+      </div>
+    </div>
+  {/if}
+  {@render lamp()}
+{/snippet}
+
 {#if s && step}
   <section class="sections-run" aria-label={t("Large format")}>
     <header>
@@ -88,30 +134,29 @@
           <p class="do"><b>1</b><span>{push > 0 ? t("Push the sheet about {0} mm to the front.", distance(push, 0)) : t("Push the sheet about {0} mm to the back.", distance(-push, 0))}</span></p>
         {/if}
       {:else}
-        <p class="done"><i class="ic ic-check"></i><span>{step.cross ? t("Left cross taken") : t("Right cross taken")}</span>
+        <p class="done"><i class="ic ic-check"></i><span>{s.found[0] ? t("Left cross taken") : t("Right cross taken")}</span>
           <button class="text-button" disabled={locked} onclick={() => change({ kind: 'again' })}>{t("Search again")}</button></p>
       {/if}
-      <p class="do"><b>{(push ? 2 : 1) + step.cross}</b><span>{step.cross ? t("Put the red light exactly on the right cross.") : t("Put the red light exactly on the left cross.")}</span></p>
-      <div class="pair">
-        {@render drives(step.cross, t("Go to the cross"))}
-        {@render lamp()}
-      </div>
-      {#if step.cross}<p class="tip">{t("If it misses: push the sheet straight and search again, or move the head there and the cut turns along.")}</p>
-      {:else if pointer}<p class="tip">{t("Lower Z carefully until the spot is fine, then move X and Y slowly.")}</p>
-      {:else}<p class="tip">{t("This laser's red light is not switched by OpenLaser. Use the one at the head.")}</p>{/if}
-      <HoldButton class="btn take" kind="zero" onhold={() => change({ kind: 'found', mark: step.cross })} disabled={locked || !doc.machine.session.homed}
-        title={doc.machine.session.homed ? '' : plain('home XY first').text}>{step.cross ? t("Take the right cross here") : t("Take the left cross here")}</HoldButton>
+      {@const first = !s.found[0] && !s.found[1]}
+      {@const rough = first && lowers && !low}
+      <p class="do"><b>{(push ? 2 : 1) + (first ? 0 : 1)}</b><span>{#if rough && !near}{t("Go to the first cross. The head stays up there.")}
+        {:else if rough}{here ? t("Move the sheet until the right cross lies roughly under the red light.") : t("Move the sheet until the left cross lies roughly under the red light.")}
+        {:else}{here ? t("Put the red light exactly on the right cross.") : t("Put the red light exactly on the left cross.")}{/if}</span></p>
+      {#if rough && near}<HoldButton class="btn take" onhold={lower} disabled={locked || !doc.readiness.calibrate.ok} title={plain(doc.readiness.calibrate.reason).text}>{t("Roughly aligned, lower the head")}</HoldButton>{/if}
+      {@render aim()}
+      {#if !first}<p class="tip">{t("If it misses: push the sheet straight and search again, or move the head there and the cut turns along.")}</p>
+      {:else if low}<p class="tip">{t("Move the sheet or the head for it. The head then goes up, across and down again by itself.")}</p>
+      {:else if !pointer}<p class="tip">{t("This laser's red light is not switched by OpenLaser. Use the one at the head.")}</p>{/if}
+      <HoldButton class="btn {rough ? '' : 'take'}" kind="zero" onhold={() => take(here)} disabled={locked || !doc.machine.session.homed}
+        title={doc.machine.session.homed ? '' : plain('home XY first').text}>{first ? (here ? t("Take the right cross, go on to the left one") : t("Take the left cross, go on to the right one")) : here ? t("Take the right cross here") : t("Take the left cross here")}</HoldButton>
     {:else if s.aligned}
       {@const off = s.distance_off ?? 0}
       {@const wide = Math.abs(off) > DISTANCE_WORTH_A_LOOK}
       <p class="done"><i class="ic ic-check"></i><span>{t("Sheet found, turned by {0}°", (doc.draft?.sheet_angle_deg ?? 0).toFixed(2))}</span></p>
       {#if tilt !== null}<p class="says">{Math.abs(tilt) < 0.05 ? t("Both crosses lie level.") : tilt > 0 ? t("The right cross lies {0} mm farther back than the left one.", distance(tilt, 1)) : t("The right cross lies {0} mm farther forward than the left one.", distance(-tilt, 1))}</p>{/if}
       <p class="says" class:warn={wide}>{Math.abs(off) < 0.05 ? t("They are as far apart as engraved.") : t("The crosses are {0} mm off their engraved distance.", distance(Math.round(Math.abs(off) * 100) / 100, 2))}{#if wide}{' '}{t("Better search both again.")}{/if}</p>
-      <div class="pair">
-        {@render drives(0, t("Check left"))}{@render drives(1, t("Check right"))}
-        {@render lamp()}
-        <HoldButton class="btn btn-move {pointer ? '' : 'wide'}" kind="zero" onhold={() => change({ kind: 'again' })} disabled={locked}>{t("Search both crosses again")}</HoldButton>
-      </div>
+      {@render aim()}
+      <HoldButton class="btn btn-move" kind="zero" onhold={() => change({ kind: 'again' })} disabled={locked}>{t("Search both crosses again")}</HoldButton>
     {:else if s.started}
       <p>{t("The origin is where it was. If the sheet still lies as before, just start.")}</p>
     {:else}
@@ -147,11 +192,15 @@
   .tip { color:var(--ink-3); }
   .warn { color:var(--warn); }
   .pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
-  .pair:has(> :only-child) { grid-template-columns:1fr; }
+  .lower { display:grid; grid-template-columns:1fr auto; gap:8px; align-items:center; }
+  .heights { display:flex; align-items:center; gap:4px; }
+  .heights button { min-width:44px; min-height:52px; border:1px solid var(--line); border-radius:10px; background:transparent; color:var(--ink); font:inherit; font-weight:600; cursor:pointer; }
+  .heights button[aria-pressed='true'] { background:var(--accent); color:var(--accent-ink); border-color:transparent; }
+  .heights button:disabled { opacity:.4; cursor:default; }
+  .heights small { color:var(--ink-3); }
   .sections-run :global(.btn-move) { min-height:52px; min-width:0; padding:0 8px; }
   .sections-run :global(.take) { width:100%; min-height:56px; background:var(--accent); color:var(--accent-ink); border-color:transparent; }
   .sections-run :global(.take:disabled) { opacity:.4; }
   .text-button { min-height:44px; padding:0 8px; border:0; background:transparent; color:var(--accent); font:inherit; font-size:var(--t-sm); font-weight:600; cursor:pointer; }
   .text-button:disabled { opacity:.4; cursor:default; }
-  .sections-run :global(.wide) { grid-column:1 / -1; }
 </style>

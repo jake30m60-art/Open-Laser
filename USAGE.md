@@ -500,16 +500,24 @@ becomes a job of its own, and each of those can be divided.
    next section are engraved first, then the section is cut.
 2. Push the sheet to the front. The **Large format** card on Run says how far,
    roughly.
-3. Hold **Go to the cross**: the head drives there and the red light comes on. Put
-   it exactly on the left cross with the jog keys; lowering Z carefully makes the
-   spot finer. Hold **Take the left cross here**, then do the same with the right
-   one. A laser without an output for its red light is not lit by OpenLaser: use
-   the light at the head.
+3. Hold **To the left cross**: the head drives there and stays up, and the red
+   light comes on. Move the sheet until the cross lies roughly under it, then
+   hold **Roughly aligned, lower the head**: the head goes down to 3, 4 or 5 mm
+   over the sheet and follows it, which makes the spot fine. Keep your hands
+   away while it moves. Move the sheet or jog the head until the spot is exactly
+   on the cross and hold **Take the left cross, go on to the right one**: the
+   head goes up, across and down again, to the same Z as at the first cross and
+   without feeling for the sheet there. If it finds no sheet when it is lowered,
+   it goes up by itself and the job stays as it is; Z is then calibrated again
+   before the cut. Do the same there. **To the left cross**
+   and **To the right cross** go to and fro as often as you like, also before
+   anything is taken, and you may begin at the right one. A laser without an
+   output for its red light is not lit by OpenLaser: use the light at the head.
 4. The sheet's place and angle are known now, and the cut turns along. The card
    shows how far off level the crosses lie, and whether they are as far apart as
    engraved. More than 1 mm off, the second cross is refused.
-5. **Check left** and **Check right** go to both once more. Then start, and go on
-   like this to the last section.
+5. The same two buttons go to both crosses once more to check them. Then start,
+   and go on like this to the last section.
 
 Nothing is cut before both crosses are found. A dry run and **Frame** work for
 the section that is up and do not count as cut. After **Stop** a section starts

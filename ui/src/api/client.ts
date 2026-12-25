@@ -113,6 +113,8 @@ type MachineBody = {
   xy?: [number, number];
   /** The cross of a large job to drive to: the left one, 0, or the right one, 1. */
   cross?: 0 | 1;
+  /** How high the head follows the sheet, in mm; the job's cut height without one. */
+  height?: number;
   /** The red pointer on to stay, or off. */
   on?: boolean;
   fast?: boolean;

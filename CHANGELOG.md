@@ -14,6 +14,15 @@ Versions use Semantic Versioning, with prerelease identifiers for alpha builds.
   saved job. Sheets longer than the table can be picked for it, and nesting onto
   one offers the edge margin the crosses need. Tested with the
   simulator only: try it on scrap first.
+- **To and fro between the crosses** of a large job, also before they are taken.
+  **Lower the head** lets it follow 3, 4 or 5 mm over the sheet for a fine red
+  spot; between the crosses it goes up, across and down again by itself, to the
+  same Z as before and without feeling for the sheet, which may be missing there.
+- **A Z fault at a cross**, such as no sheet under the head, no longer stops the
+  job: the head goes up by itself, a message says so, and a cross already taken
+  stays taken. **Head up** also works from the lower limit.
+- **Jogging while the head follows** the sheet is no longer refused with "the head
+  is busy", and Go to origin, Go to X/Y and Start raise a following head first.
 - **Sheet at an angle**: Run and the simulation show the parts turned with the
   sheet even when the job is refused or not compiled yet. They were drawn square
   beside the turned sheet.

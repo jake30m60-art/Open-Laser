@@ -28,7 +28,7 @@ async fn an_open_door_stops_only_the_laser() {
     connect::connect(&shared).await.unwrap();
     machine::home(&shared).await.unwrap();
     until(&shared, 10, |d| d.machine.session.homed && d.machine.operation.is_none()).await;
-    machine::follow(&shared).await.unwrap();
+    machine::follow(&shared, None).await.unwrap();
     machine::raise_head(&shared).await.unwrap();
     until(&shared, 10, |d| d.machine.operation.is_none()).await;
 

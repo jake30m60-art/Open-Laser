@@ -7,7 +7,7 @@
 //! judgement: stationary feedback within one pulse of the target.
 
 use super::{
-    Operation, Step, admit_alarms, admit_idle, admit_positioning,
+    Operation, Step, admit_alarms, admit_idle, admit_idle_or_following, admit_travel,
     home::{self, Home},
 };
 use crate::Bindings;
@@ -438,13 +438,13 @@ impl Motion {
             admit_idle(snapshot)?;
             self.table_recovery = snapshot.table_limit_alarms();
         } else {
-            admit_positioning(snapshot, blocked)?;
+            admit_travel(snapshot, blocked)?;
         }
         self.target = self.target(snapshot)?;
         if self.head_enabled
             && !self.head_low
             && snapshot.head.referenced()
-            && !snapshot.head.at_upper_reference()
+            && (!snapshot.head.at_upper_reference() || snapshot.head_following())
         {
             if self.retraction.is_some() {
                 self.phase = Phase::Retracting;
@@ -520,7 +520,7 @@ pub(crate) fn admit_xy_jog(
     if !snapshot.outputs_off(0) {
         return Err("outputs are on".into());
     }
-    admit_idle(snapshot)?;
+    admit_idle_or_following(snapshot)?;
     if snapshot.xy_limit_alarms()
         && (!snapshot.stationary() || snapshot.status.fifo_activity() != 0)
     {
@@ -795,6 +795,27 @@ mod tests {
         assert!(
             matches!(motion.step(&upper, None, now).unwrap(), Step::Send(ref writes) if writes.contains(&request([1000, 0], false).write().unwrap()))
         );
+    }
+
+    /// Under a following head a jog that keeps it low goes at once, while its
+    /// Z axis works; a positioning lets go of the sheet and raises it first.
+    #[test]
+    fn a_following_head_is_jogged_low_or_raised_first() {
+        let now = Instant::now();
+        let mut bindings = bindings();
+        bindings.head_enabled = true;
+        let following = snapshot_with(&[], &[], &[(2, 0x8000_0000), (3, 104), (6, 5000)]);
+        assert!(following.head_following());
+        let jog = request([1000, 0], false).write().unwrap();
+        let mut low = Motion::new(request([1000, 0], false), &verified(), true, now)
+            .unwrap()
+            .keeping_the_head_low();
+        assert_eq!(low.step(&following, None, now).unwrap(), Step::Send(vec![jog]));
+        let mut across =
+            Motion::positioning(request([1000, 0], false), &verified(), &bindings, now).unwrap();
+        let Step::Send(first) = across.step(&following, None, now).unwrap() else { panic!() };
+        assert_eq!(first[..2], [requests::head_cancel(), requests::head_home()]);
+        assert_eq!(across.phase(), "raising head");
     }
 
     /// A step move sends one jog, waits while the axis moves, and finishes

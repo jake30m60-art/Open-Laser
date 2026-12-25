@@ -33,6 +33,9 @@ struct MachineRequest {
     fast: bool,
     /// The cross of a large job to drive to: the left one, 0, or the right.
     cross: Option<usize>,
+    /// How high the head follows the sheet, in millimetres; the job's cut
+    /// height without one.
+    height: Option<f64>,
     /// Whether the red pointer is switched on to stay.
     on: Option<bool>,
 }
@@ -130,8 +133,8 @@ async fn calibrate(State(shared): State<Shared>, body: Body) -> Reply {
 }
 
 async fn follow(State(shared): State<Shared>, body: Body) -> Reply {
-    input(&shared, body)?;
-    machine::follow(&shared).await?;
+    let request = input(&shared, body)?;
+    machine::follow(&shared, request.height).await?;
     Ok(ok())
 }
 

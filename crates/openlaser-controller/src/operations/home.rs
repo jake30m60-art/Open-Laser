@@ -5,7 +5,7 @@
 //! The same machine relieves the head reference alarms by searching the
 //! head alone.
 
-use super::{Operation, Step, admit_idle};
+use super::{Operation, Step, admit_idle, admit_idle_or_following};
 use crate::bindings::{Bindings, HomeOutputs};
 use crate::snapshot::Snapshot;
 use crate::state::OperationKind;
@@ -106,10 +106,20 @@ impl Home {
         if !snapshot.outputs_off(0) {
             return Err("outputs are on".into());
         }
-        admit_idle(snapshot)?;
+        if self.head {
+            admit_idle_or_following(snapshot)?;
+        } else {
+            admit_idle(snapshot)?;
+        }
         self.started = Some(now);
         if self.head {
-            let mut writes = vec![requests::head_home()];
+            let mut writes = Vec::new();
+            // A following head lets go of the sheet first, as before every
+            // lift that ends the edge search.
+            if snapshot.head_following() {
+                writes.push(requests::head_cancel());
+            }
+            writes.push(requests::head_home());
             if !snapshot.alarms_clear() {
                 writes.push(requests::alarm_clear());
             }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SectionsView } from '../api';
-import { boundariesBeside, boundariesOf, crossesTilt, crossPath, draggedBoundaries, movedBoundaries, otherSections, sameBoundaries, sectionStep, sectionsBox, tableFit, withBoundaries } from './sections';
+import { boundariesBeside, boundariesOf, atCross, crossAt, crossesTilt, crossPath, draggedBoundaries, movedBoundaries, otherSections, sameBoundaries, sectionStep, sectionsBox, tableFit, withBoundaries } from './sections';
 
 const section = (from: number, to: number, marks: SectionsView['sections'][number]['marks'] = null) =>
   ({ from, to, cuts: 1, paths: [[[0, from], [100, to]]] as [number, number][][], marks });
@@ -32,6 +32,15 @@ describe('a job cut in sections', () => {
     expect(sectionStep(job({ active: 1, done: 1, found: [false, true] }))).toEqual({ kind: 'find', cross: 0 });
     expect(sectionStep(job({ active: 1, done: 1, found: [true, true], aligned: true }))).toEqual({ kind: 'cut' });
     expect(sectionStep(job({ active: 2, done: 3 }))).toEqual({ kind: 'finished' });
+  });
+  it('takes the cross the head is at', () => {
+    const s = job({ active: 1, done: 1, targets: [[100, 400], [900, 402]] });
+    expect(crossAt(s, [103, 390, 0])).toBe(0);
+    expect(crossAt(s, [880, 420, 0])).toBe(1);
+    expect(crossAt(job(), [880, 420, 0])).toBe(0);
+    expect(atCross(s, [880, 420, 0])).toBe(true);
+    expect(atCross(s, [500, 400, 0])).toBe(false);
+    expect(atCross(job(), [100, 400, 0])).toBe(false);
   });
   it('measures the boundaries from the lower end and moves them in the drawing', () => {
     const { sections } = job();

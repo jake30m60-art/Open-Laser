@@ -46,6 +46,8 @@ pub struct Document {
     pub machine: openlaser_controller::State,
     /// Whether head calibration applies to the current material.
     pub calibration: crate::setup::CalibrationView,
+    /// The operator let the head down over the sheet and it is still there.
+    pub head_lowered: bool,
     /// The operating mode the host is set to.
     pub mode: Option<LaserMode>,
     /// The machine files, once bound.
@@ -159,6 +161,7 @@ impl Serialize for Patch<'_> {
         map.serialize_entry("pendant", &d.pendant)?;
         map.serialize_entry("machine", &d.machine)?;
         map.serialize_entry("calibration", &d.calibration)?;
+        map.serialize_entry("head_lowered", &d.head_lowered)?;
         map.serialize_entry("mode", &d.mode)?;
         map.serialize_entry("bindings_error", &d.bindings_error)?;
         map.serialize_entry("can_resume", &d.can_resume)?;

@@ -20,7 +20,7 @@ async fn follow_lowers_the_head_and_raise_takes_it_up() {
     until(&shared, 10, |d| d.machine.session.homed && d.machine.operation.is_none()).await;
     let control = simulator.control();
     control.clear_writes();
-    machine::follow(&shared).await.unwrap();
+    machine::follow(&shared, None).await.unwrap();
     let without_recipe =
         control.writes().into_iter().find(|w| w.words.first() == Some(&104)).unwrap();
     machine::raise_head(&shared).await.unwrap();
@@ -52,7 +52,7 @@ async fn follow_lowers_the_head_and_raise_takes_it_up() {
 
     let control = simulator.control();
     control.clear_writes();
-    machine::follow(&shared).await.unwrap();
+    machine::follow(&shared, None).await.unwrap();
     assert!(
         control.writes().iter().any(|w| w.words.first() == Some(&104)),
         "the Follow button sends the head's follow command"

@@ -168,6 +168,9 @@ pub struct Coordinator {
     /// Whether the operator last placed the head, by the Z keys or Follow;
     /// see `machine::head_moved`.
     pub(crate) head_by_operator: bool,
+    /// How high in millimetres the operator let the head down over the
+    /// sheet, following it or held there; none once it is up again.
+    pub(crate) lowered: Option<f64>,
     /// Why the most recent parameter read could not match the machine files.
     pub(crate) parameter_problem: Option<String>,
     /// The job being set up.
@@ -331,6 +334,7 @@ impl Coordinator {
                 .map_err(|e| e.to_string())?,
             calibration: None,
             head_by_operator: false,
+            lowered: None,
             sheet_store,
             sheet_persistence_error: None,
             completed_sheet: None,
@@ -547,6 +551,7 @@ impl Coordinator {
             gas: self.gas.view(self.revisions.draft, self.draft_view.as_deref()),
             revision: self.revision,
             calibration: self.calibration_view(&machine),
+            head_lowered: self.lowered.is_some(),
             machine,
             mode: self.mode,
             bindings: self.binding_view.clone(),
@@ -2361,16 +2366,23 @@ impl Coordinator {
             })
     }
 
-    /// Manual Follow uses machine settings independently of the job recipe.
-    pub(crate) fn follow_action(
-        &self,
-    ) -> Result<openlaser_controller::operations::head::HeadAction> {
-        self.manual_follow()
+    /// The head goes up before a move across the table: it no longer follows
+    /// the sheet and is not where the operator put it.
+    pub(crate) fn head_rises(&mut self) {
+        crate::machine::MANUAL_FOLLOW.store(false, std::sync::atomic::Ordering::SeqCst);
+        (self.head_by_operator, self.lowered) = (false, None);
     }
 
-    /// Following at the job recipe's cut height, else the machine's edge-seek
-    /// follow height (`EdgeSeekFollowHeight`), at its follow speed (`ZFFollowSpeed`).
-    fn manual_follow(&self) -> Result<openlaser_controller::operations::head::HeadAction> {
+    /// Following at `asked` millimetres, else the job recipe's cut height,
+    /// else the machine's edge-seek follow height (`EdgeSeekFollowHeight`), at
+    /// its follow speed (`ZFFollowSpeed`). Tells the height with the command.
+    pub(crate) fn follow_action(
+        &self,
+        asked: Option<f64>,
+    ) -> Result<(openlaser_controller::operations::head::HeadAction, f64)> {
+        if asked.is_some_and(|height| !(0.3..=10.).contains(&height)) {
+            return Err(Error::Request("the follow height must be 0.3 to 10 mm".into()));
+        }
         let bundle =
             self.bundle.as_ref().ok_or_else(|| Error::Refused("no machine files".into()))?;
         let scale = self.scale()?;
@@ -2392,7 +2404,8 @@ impl Coordinator {
             .and_then(|r| r.attributes.get("CutHeight"))
             .and_then(|v| v.trim().parse::<f64>().ok())
             .filter(|v| v.is_finite() && *v > 0.);
-        let height = cut
+        let height = asked
+            .or(cut)
             .or_else(|| read("GraphParam", "GRP", "EdgeSeekFollowHeight"))
             .unwrap_or(1.)
             .clamp(0.3, 10.);
@@ -2402,10 +2415,11 @@ impl Coordinator {
             clippy::cast_sign_loss,
             reason = "0.3 to 10 mm and a follow speed, both small and positive"
         )]
-        Ok(openlaser_controller::operations::head::HeadAction::Follow {
+        let action = openlaser_controller::operations::head::HeadAction::Follow {
             speed_tenths: (speed * 10.).round().max(1.) as u32,
             height: (height * f64::from(scale)).round() as u32,
-        })
+        };
+        Ok((action, height))
     }
 
     pub(crate) fn idle(&self) -> Result<()> {

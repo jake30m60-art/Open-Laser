@@ -100,6 +100,9 @@ pub(super) struct Plant {
     travel: [Option<Travel>; AXIS_COUNT],
     pub(super) referenced: [bool; AXIS_COUNT],
     head_command: u32,
+    /// The head follows for the operator's Follow button: unlike a follow in
+    /// a program it keeps reporting the command, as the machine does.
+    head_follows: bool,
     head_status: u32,
     head_limits: u32,
     pub(super) head_reference_ready: bool,
@@ -170,6 +173,7 @@ impl Plant {
             travel: [None; AXIS_COUNT],
             referenced: [false; AXIS_COUNT],
             head_command: 0,
+            head_follows: false,
             head_status: 0,
             head_limits: 0,
             head_reference_ready: false,
@@ -634,7 +638,14 @@ impl Plant {
                 // The Follow button: down to the sheet and following it, as
                 // FIFO opcode 0x68.
                 self.head_sequence.clear();
-                self.head_move(104, *speed, self.surface - f64::from(height & 0xffff), false);
+                // Without a sheet under it the head runs down onto its limit.
+                let target = if self.over_sheet() {
+                    self.surface - f64::from(height & 0xffff)
+                } else {
+                    self.surface + 100_001.
+                };
+                self.head_move(104, *speed, target, false);
+                self.head_follows = true;
             }
             [103, speed, height] => {
                 // An absolute height below the origin, like FIFO opcode 0x67.
@@ -770,6 +781,7 @@ impl Plant {
         }
         self.head_status = 0x10;
         self.head_command = command;
+        self.head_follows = false;
         self.travel[3] = Some(Travel {
             target,
             speed: f64::from(speed.max(1)) * HEAD_SPEED,
@@ -890,6 +902,10 @@ impl Plant {
             return;
         }
         self.head_status = match self.head_command {
+            104 if self.head_follows => {
+                self.head_status = 0x10;
+                return;
+            }
             102 => {
                 self.head_reference_ready = true;
                 1

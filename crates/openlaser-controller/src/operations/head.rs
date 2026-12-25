@@ -6,7 +6,7 @@
 //! following on its own, so the operation ends once the command is
 //! acknowledged, as the vendor's button does.
 
-use super::{Operation, Step, admit, admit_motion};
+use super::{Operation, Step, admit_alarms, admit_motion};
 use crate::snapshot::Snapshot;
 use crate::state::OperationKind;
 use openlaser_protocol::requests::{self, Write};
@@ -24,6 +24,14 @@ pub enum HeadAction {
     },
     /// Retract to the safe height the stop raises to, as configured.
     Raise,
+    /// Go this far down from where the head stands, as a held Z key does,
+    /// and stay there without following the sheet.
+    Lower {
+        /// Speed in tenths.
+        speed_tenths: i32,
+        /// Thousandths of a millimetre, positive down.
+        travel: i32,
+    },
     /// Retract to this height.
     Retract {
         /// Retract speed in tenths.
@@ -34,12 +42,17 @@ pub enum HeadAction {
 }
 
 impl HeadAction {
+    const fn lifts(self) -> bool {
+        matches!(self, Self::Raise | Self::Retract { .. })
+    }
+
     fn write(self) -> Write {
         match self {
             Self::Follow { speed_tenths, height } => requests::head_follow(speed_tenths, height),
             Self::Retract { speed_tenths, height_thousandths } => {
                 requests::head_retract(speed_tenths, height_thousandths)
             }
+            Self::Lower { speed_tenths, travel } => requests::head_move(speed_tenths, travel),
             // Resolved to a retract before an operation is made.
             Self::Raise => requests::head_cancel(),
         }
@@ -55,6 +68,12 @@ pub struct Head {
 }
 
 impl Head {
+    /// Whether it takes the head away from the sheet.
+    #[must_use]
+    pub const fn lifts(&self) -> bool {
+        self.action.lifts()
+    }
+
     /// A head command not yet sent.
     #[must_use]
     pub const fn new(action: HeadAction) -> Self {
@@ -87,17 +106,25 @@ impl Operation for Head {
         if self.sent {
             return Ok(Step::Wait);
         }
-        if !snapshot.head.referenced() {
+        let up = self.action.lifts();
+        // A head on its lower limit has lost its reference and may still go up.
+        let may_go = snapshot.head.referenced() || (up && snapshot.head_limit_alarms() != 0);
+        if !may_go {
             return Err("the head has no reference; run Go Origin first".into());
         }
         if snapshot.status.fifo_activity() == 1 {
             return Err("a program is running".into());
         }
         // Following needs idle axes and head; retracting goes up, away from
-        // the sheet, and ends a follow, so it only needs the alarms clear.
-        match self.action {
-            HeadAction::Follow { .. } => admit_motion(snapshot, blocked)?,
-            HeadAction::Raise | HeadAction::Retract { .. } => admit(snapshot, blocked, 0)?,
+        // the sheet, and ends a follow. It is the way out of every head
+        // fault but the upper limit, as the Z up key is.
+        if up {
+            admit_alarms(snapshot.head_jog_alarms_clear(true), blocked)?;
+            if !snapshot.outputs_off(0) {
+                return Err("outputs are on".into());
+            }
+        } else {
+            admit_motion(snapshot, blocked)?;
         }
         self.sent = true;
         Ok(Step::Send(vec![self.action.write()]))

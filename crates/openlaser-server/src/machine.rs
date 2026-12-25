@@ -441,21 +441,89 @@ pub async fn calibrate(shared: &Shared) -> Result<()> {
     Ok(())
 }
 
-/// The Follow button: the head goes down to the job recipe's cut height and
-/// follows the sheet, as a cut's follow record sends it. The head
-/// controller keeps following until the head is raised or stopped.
-pub async fn follow(shared: &Shared) -> Result<()> {
+/// The Follow button: the head goes down to the job recipe's cut height, or
+/// to `height` millimetres, and follows the sheet, as a cut's follow record
+/// sends it. The head controller keeps following until the head is raised or
+/// stopped.
+pub async fn follow(shared: &Shared, height: Option<f64>) -> Result<()> {
+    follow_at(shared, height, Instant::now()).await
+}
+
+async fn follow_at(shared: &Shared, height: Option<f64>, requested: Instant) -> Result<()> {
+    let asked = height.is_some();
     head_moved(shared).await;
     shared.ensure_running()?;
+    let (action, height) = {
+        let c = shared.lock().await;
+        c.idle()?;
+        c.follow_action(height)?
+    };
+    shared.machine.head_at(action, requested).await?;
+    MANUAL_FOLLOW.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut c = shared.lock().await;
+    (c.head_by_operator, c.lowered) = (true, Some(height));
+    c.publish();
+    drop(c);
+    if asked {
+        watch_lowered(shared);
+    }
+    Ok(())
+}
+
+/// Lowers the head to where it stood over the sheet before, `z` millimetres
+/// below its upper end, without feeling for the sheet: there may be none.
+async fn lower_to(shared: &Shared, z: f64, height: f64, requested: Instant) -> Result<()> {
     let action = {
         let c = shared.lock().await;
         c.idle()?;
-        c.follow_action()?
+        let (follow, _) = c.follow_action(None)?;
+        let openlaser_controller::operations::head::HeadAction::Follow { speed_tenths, .. } =
+            follow
+        else {
+            return Err(Error::Refused("the head has no speed of its own".into()));
+        };
+        let travel = ((z.min(HEAD_BOTTOM_SOFT_MM) - c.position()?[2]) * 1000.).round();
+        if travel < 10. {
+            return Ok(());
+        }
+        #[allow(clippy::cast_possible_truncation, reason = "rounded, within the head's travel")]
+        openlaser_controller::operations::head::HeadAction::Lower {
+            speed_tenths: speed_tenths.min(10_000).cast_signed(),
+            travel: travel as i32,
+        }
     };
-    shared.machine.head(action).await?;
+    shared.machine.head_at(action, requested).await?;
     MANUAL_FOLLOW.store(true, std::sync::atomic::Ordering::SeqCst);
-    shared.lock().await.head_by_operator = true;
+    {
+        let mut c = shared.lock().await;
+        (c.head_by_operator, c.lowered) = (true, Some(height));
+        c.publish();
+    }
+    watch_lowered(shared);
     Ok(())
+}
+
+/// Takes the head up by itself when it meets a fault while it is down at a
+/// cross, such as no sheet under it. The job and its crosses stay as they are.
+fn watch_lowered(shared: &Shared) {
+    let shared = Arc::clone(shared);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if shared.ensure_running().is_err() || shared.lock().await.lowered.is_none() {
+                return;
+            }
+            let state = shared.machine.state();
+            if state.motion_blocked.is_some() && state.operation.is_none() {
+                break;
+            }
+        }
+        let text = match raise_head(&shared).await {
+            Ok(()) => "The head found no sheet or met a Z fault and went up again. The job stays as it is; move the sheet under the head and lower it again.".to_owned(),
+            Err(error) => format!("Cross: {error}"),
+        };
+        shared.lock().await.note(text, true);
+    });
 }
 
 /// Whether the last manual head command was Follow, not yet raised: the
@@ -467,17 +535,37 @@ pub static MANUAL_FOLLOW: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 /// operator placed it, a jog leaves it there (still following, after
 /// Follow), for taking points by hand close over the sheet.
 pub async fn head_moved(shared: &Shared) {
-    shared.lock().await.head_by_operator = false;
+    let mut c = shared.lock().await;
+    (c.head_by_operator, c.lowered) = (false, None);
 }
 
 /// The Follow button again: the head retracts to the safe height the stop
-/// raises it to.
+/// raises it to. From a limit it lost its reference on it goes up all the
+/// same, and finds the reference again there.
 pub async fn raise_head(shared: &Shared) -> Result<()> {
     head_moved(shared).await;
     shared.ensure_running()?;
     shared.lock().await.idle()?;
     MANUAL_FOLLOW.store(false, std::sync::atomic::Ordering::SeqCst);
+    let faulted = shared.machine.state().motion_blocked.is_some();
     shared.machine.head(openlaser_controller::operations::head::HeadAction::Raise).await?;
+    if faulted {
+        let shared = Arc::clone(shared);
+        tokio::spawn(async move {
+            for _ in 0..200 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                let state = shared.machine.state();
+                if state.motion_blocked.is_none()
+                    && state.feedback.is_some_and(|f| f.head.command == 0)
+                {
+                    break;
+                }
+            }
+            if let Err(error) = shared.machine.home(true).await {
+                shared.lock().await.note(format!("Head up: {error}"), true);
+            }
+        });
+    }
     Ok(())
 }
 
@@ -846,10 +934,11 @@ pub async fn go_bed_point(shared: &Shared, point: openlaser_library::Anchor) -> 
 pub(crate) async fn move_to(shared: &Shared, target: [f64; 2]) -> Result<()> {
     shared.ensure_running()?;
     let completed = {
-        let coordinator = shared.lock().await;
+        let mut coordinator = shared.lock().await;
         let Some(motion) = positioning_request(&coordinator, Position::Xy(target), true)? else {
             return Ok(());
         };
+        coordinator.head_rises();
         coordinator.machine.start_positioning(motion, Instant::now()).await?
     };
     completed.finished().await?;
@@ -875,22 +964,27 @@ enum Position<'a> {
 
 /// Drives to one of the two crosses the active section of a large job is
 /// found by, where it is expected or known to lie, and lights it. The head
-/// goes up first, as before every such move.
+/// goes up first, as before every such move. When it was down at the cross
+/// before, it goes down again on this one to the same Z, without following:
+/// there may be no sheet under it here.
 pub async fn go_cross(shared: &Shared, mark: usize) -> Result<()> {
     shared.ensure_running()?;
     let requested = Instant::now();
-    let completed = {
-        let coordinator = shared.lock().await;
-        let target = coordinator
-            .draft
-            .as_ref()
-            .and_then(crate::draft::Draft::sections_view)
-            .and_then(|s| s.targets)
-            .and_then(|t| t.get(mark).copied())
-            .ok_or_else(|| Error::Refused("cut the first section first".into()))?;
+    let (completed, low) = {
+        let mut coordinator = shared.lock().await;
+        // Where it stands over the sheet now, no nearer than the clearance.
+        let low = coordinator.lowered.map(|height| {
+            let clear = height.max(CROSS_CLEARANCE_MM);
+            (coordinator.position().map_or(0., |at| at[2]) - (clear - height), clear)
+        });
+        let target = cross_target(&coordinator, mark, low.is_some())?;
         match positioning_request(&coordinator, Position::Xy(target), true)? {
-            Some(motion) => Some(coordinator.machine.start_positioning(motion, requested).await?),
-            None => None,
+            Some(motion) => {
+                let started = coordinator.machine.start_positioning(motion, requested).await?;
+                coordinator.head_rises();
+                (Some(started), low)
+            }
+            None => (None, None),
         }
     };
     let target = Arc::clone(shared);
@@ -898,6 +992,12 @@ pub async fn go_cross(shared: &Shared, mark: usize) -> Result<()> {
         let outcome = match completed {
             Some(completed) => completed.finished().await.map_err(Error::from),
             None => Ok(()),
+        };
+        // Down again only for the press that came from a following head, and
+        // not after a stop in between.
+        let outcome = match (outcome, low) {
+            (Ok(()), Some((z, height))) => lower_to(&target, z, height, requested).await,
+            (other, _) => other,
         };
         let outcome = match outcome {
             Ok(()) if has_pointer(&target).await => pointer(&target, true).await,
@@ -908,6 +1008,34 @@ pub async fn go_cross(shared: &Shared, mark: usize) -> Result<()> {
         }
     });
     Ok(())
+}
+
+/// The least height the head goes down to by itself on a cross.
+const CROSS_CLEARANCE_MM: f64 = 3.;
+/// How far off its expected place a cross is taken to be aimed at still.
+const AIMED_WITHIN_MM: f64 = 60.;
+
+/// Where the head goes for a cross. With the head low and none taken yet, the
+/// operator is aiming at the other one: as far as that lies off its expected
+/// place, this one does too.
+fn cross_target(
+    coordinator: &crate::coordinator::Coordinator,
+    mark: usize,
+    aiming: bool,
+) -> Result<[f64; 2]> {
+    let view = coordinator.draft.as_ref().and_then(crate::draft::Draft::sections_view);
+    let (targets, known) = view
+        .and_then(|s| Some((s.targets?, s.aligned || s.found != [false; 2])))
+        .ok_or_else(|| Error::Refused("cut the first section first".into()))?;
+    let (Some(&target), Some(&other)) = (targets.get(mark), targets.get(1 - mark.min(1))) else {
+        return Err(Error::Request("there is no such cross".into()));
+    };
+    let [x, y, _] = coordinator.position()?;
+    let off = [x - other[0], y - other[1]];
+    if aiming && !known && off[0].hypot(off[1]) < AIMED_WITHIN_MM {
+        return Ok([target[0] + off[0], target[1] + off[1]]);
+    }
+    Ok(target)
 }
 
 async fn has_pointer(shared: &Shared) -> bool {
@@ -940,8 +1068,9 @@ async fn go_position(shared: &Shared, point: Position<'_>, fast: bool) -> Result
     shared.ensure_running()?;
     let requested = Instant::now();
     let completed = {
-        let coordinator = shared.lock().await;
+        let mut coordinator = shared.lock().await;
         let Some(motion) = positioning_request(&coordinator, point, fast)? else { return Ok(()) };
+        coordinator.head_rises();
         // Keep reviewed state fixed until the controller owns this move.
         // The completion wait runs outside the coordinator lock.
         coordinator.machine.start_positioning(motion, requested).await?
@@ -970,7 +1099,10 @@ fn positioning_request(
     let feedback = state
         .feedback
         .filter(|f| {
-            f.age_ms <= crate::coordinator::FRESH_FEEDBACK_MS && f.stationary && f.head.command == 0
+            // A following head goes up first, as part of the move.
+            f.age_ms <= crate::coordinator::FRESH_FEEDBACK_MS
+                && f.stationary
+                && matches!(f.head.command, 0 | 104)
         })
         .ok_or_else(|| Error::Refused("wait for fresh, stationary machine feedback".into()))?;
     if !state.session.homed || feedback.referenced != [true, true] {

@@ -58,6 +58,19 @@ export function sectionStep(s: SectionsView | null | undefined): SectionStep | n
   return { kind: 'cut' };
 }
 
+/** The cross the head is at, or nearer to: the one a press takes. */
+export function crossAt(s: SectionsView, [x, y]: readonly number[]): 0 | 1 {
+  if (!s.targets) return 0;
+  const [left, right] = s.targets.map((at) => Math.hypot(at[0] - x!, at[1] - y!));
+  return right! < left! ? 1 : 0;
+}
+
+/** Whether the head is about at a cross, as when the sheet only needs moving
+ *  a little to lie right under it. */
+export function atCross(s: SectionsView, [x, y]: readonly number[]): boolean {
+  return !!s.targets?.some((at) => Math.hypot(at[0] - x!, at[1] - y!) < 60);
+}
+
 /** How far the sheet has to be pushed towards the front before its crosses are
  *  looked for; none once it lies about where they are. */
 export const toPush = (s: SectionsView): number => (Math.abs(s.push ?? 0) >= 1 ? s.push! : 0);

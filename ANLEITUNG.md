@@ -206,14 +206,23 @@ Der Kopf tastet am Konturanfang an, hebt um die Schnitthöhe ab und hält sie.
    hinten über. Nullpunkt setzen und starten wie immer. Zuerst werden die zwei
    Kreuze für den nächsten Abschnitt graviert, dann wird geschnitten.
 2. Blech nach vorn schieben. Die Karte **Großformat** sagt, wie weit ungefähr.
-3. **Zum Kreuz fahren** halten: Der Kopf fährt hin und das Rotlicht geht an. Den
-   Punkt mit den Pfeiltasten genau auf das linke Kreuz stellen; Z vorsichtig nach
-   unten macht ihn feiner. Dann **Linkes Kreuz hier übernehmen** halten. Beim
-   CO₂-Laser schaltet OpenLaser das Rotlicht nicht, nimm dort das am Kopf.
-4. Mit dem rechten Kreuz genauso. Jetzt sind Lage und Drehung des Blechs bekannt,
+3. **Zum linken Kreuz** halten: Der Kopf fährt hin und bleibt oben, das Rotlicht
+   geht an. Blech verschieben, bis das Kreuz ungefähr darunter liegt. Dann
+   **Ungefähr ausgerichtet, Kopf absenken** halten: Der Kopf geht auf 3, 4 oder
+   5 mm über das Blech, folgt ihm, und der Punkt wird fein. Hände dabei weg.
+4. Blech oder Kopf fein nachstellen, bis der Punkt genau auf dem Kreuz steht, und
+   **Linkes Kreuz übernehmen, weiter zum rechten** halten. Der Kopf fährt hoch,
+   rüber und wieder runter, dort auf dieselbe Z-Höhe wie am ersten Kreuz, ohne
+   nach dem Blech zu tasten. Findet er beim Absenken kein Blech, fährt er von
+   selbst hoch, und der Auftrag bleibt, wie er ist; vor dem Schneiden dann Z neu
+   kalibrieren. Dort genauso stellen und übernehmen. Mit den Knöpfen
+   **Zum linken Kreuz** und **Zum rechten Kreuz** geht es hin und her, so oft du
+   willst, auch bevor etwas übernommen ist; rechts anfangen geht auch. Beim
+   CO₂-Laser schaltet OpenLaser das Rotlicht nicht, nimm dort das am Kopf. Jetzt
+   sind Lage und Drehung des Blechs bekannt,
    der Schnitt dreht sich mit. Die Karte zeigt, ob der Abstand der Kreuze stimmt;
    ist er mehr als 1 mm daneben, wird das Kreuz nicht angenommen.
-5. **Links prüfen** und **Rechts prüfen** fahren zur Kontrolle noch einmal hin.
+5. Mit denselben zwei Knöpfen kannst du zur Kontrolle noch einmal hinfahren.
    Dann starten. So geht es weiter bis zum letzten Abschnitt.
 
 - **Pause** und **Fortsetzen** gehen wie sonst. Nach **Stopp** beginnt der

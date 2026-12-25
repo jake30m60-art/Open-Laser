@@ -412,7 +412,7 @@ impl Pendant {
                 if following {
                     machine::raise_head(shared).await?;
                 } else {
-                    machine::follow(shared).await?;
+                    machine::follow(shared, None).await?;
                 }
             }
             (Key::Laser, _) => machine::pulse(shared, PULSE.0, PULSE.1).await?,

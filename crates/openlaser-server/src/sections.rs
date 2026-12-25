@@ -1193,6 +1193,7 @@ impl Coordinator {
         if let Err(error) = draft.align_section() {
             // Both are found anew: which of them was off is not known.
             draft.search_again(true);
+            self.lowered = None;
             self.reprepare();
             self.note(error.to_string(), true);
             return Ok(());
@@ -1218,6 +1219,17 @@ impl Coordinator {
         let started = self.sections().is_some_and(|s| s.started);
         if change.divides() && started {
             return Err(refused("a section of this sheet is already cut; start a new sheet first"));
+        }
+        // The sheet may be moved for these: the head stays up at the first
+        // cross until the operator has seen it lie there.
+        if matches!(
+            change,
+            SectionsChange::Again {}
+                | SectionsChange::Cut {}
+                | SectionsChange::Back {}
+                | SectionsChange::Restart {}
+        ) {
+            self.lowered = None;
         }
         match change {
             SectionsChange::On {} => return self.divide_job(),

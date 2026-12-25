@@ -307,6 +307,13 @@ impl Snapshot {
         self.head.command() == 0
     }
 
+    /// Whether the head holds its height over the sheet for the operator's
+    /// Follow. It reports that command for as long as it follows.
+    #[must_use]
+    pub const fn head_following(&self) -> bool {
+        self.head.command() == 104
+    }
+
     /// Every axis reports zero speed and no motion phase, and the head
     /// has no active command. A coarse axis class alone does not mean this.
     #[must_use]

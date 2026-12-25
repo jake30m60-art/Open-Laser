@@ -86,6 +86,10 @@ machine: State,
  */
 calibration: CalibrationView,
 /**
+ * The operator let the head down over the sheet and it is still there.
+ */
+head_lowered: boolean,
+/**
  * The operating mode the host is set to.
  */
 mode: LaserMode | null,

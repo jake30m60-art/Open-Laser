@@ -332,6 +332,12 @@ impl Machine {
         self.ask(|reply| Command::Head(action, reply)).await
     }
 
+    /// As [`Self::head`] for a press made at `requested`: a stop since then
+    /// cancels it.
+    pub async fn head_at(&self, action: HeadAction, requested: Instant) -> Result<()> {
+        self.ask_at(requested, |reply| Command::Head(action, reply)).await
+    }
+
     /// A jog or a positioning move; answers when the axes are stationary at
     /// the target, or after a held jog is released.
     pub async fn travel(&self, request: motion::Request) -> Result<()> {
@@ -579,6 +585,7 @@ impl Job {
             Self::Run(run, _) if run.preparing_head() => {
                 Concession::HeadHome { other_head_faults: home::other_head_faults(snapshot) }
             }
+            Self::Head(head, _) if head.lifts() => outputs::head_concession(snapshot, true),
             Self::Home(..) | Self::Parameters(..) | Self::Mode(..) => {
                 Concession::ManualPositioning {
                     other_head_faults: home::other_head_faults(snapshot),

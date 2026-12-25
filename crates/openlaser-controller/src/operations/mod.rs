@@ -92,11 +92,18 @@ pub(crate) fn admit_alarms(clear: bool, blocked: Option<&str>) -> Result<(), Str
 /// A laser-off manual move can precede referencing. Alarms, idle feedback
 /// and output checks still apply.
 pub(crate) fn admit_positioning(snapshot: &Snapshot, blocked: Option<&str>) -> Result<(), String> {
+    admit_travel(snapshot, blocked)?;
+    admit_idle(snapshot)
+}
+
+/// As [`admit_positioning`], also from under a following head: the move
+/// either raises it first or leaves it following.
+pub(crate) fn admit_travel(snapshot: &Snapshot, blocked: Option<&str>) -> Result<(), String> {
     admit_alarms(snapshot.positioning_alarms_clear(), blocked)?;
     if !snapshot.outputs_off(0) {
         return Err("outputs are on".into());
     }
-    admit_idle(snapshot)
+    admit_idle_or_following(snapshot)
 }
 
 /// Admission for anything that moves: the shared checks, then idle axes
@@ -118,4 +125,14 @@ pub(crate) fn admit_idle(snapshot: &Snapshot) -> Result<(), String> {
         return Err("the head is busy".into());
     }
     Ok(())
+}
+
+/// Idle axes, and a head that is idle or only follows the sheet: X and Y may
+/// move under a following head, as they do in the edge search and in a cut.
+/// Its Z axis is busy all the time, so only X and Y must be at rest then.
+pub(crate) fn admit_idle_or_following(snapshot: &Snapshot) -> Result<(), String> {
+    if !snapshot.head_following() {
+        return admit_idle(snapshot);
+    }
+    if snapshot.xy_stationary() { Ok(()) } else { Err("the axes are moving".into()) }
 }

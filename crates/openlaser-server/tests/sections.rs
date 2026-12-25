@@ -16,6 +16,7 @@ use openlaser_server::bindings::Files;
 use openlaser_server::coordinator::{Config, NewRecipe, Shared, Values};
 use openlaser_server::document::{Compiled, Document, DraftView, PathKind};
 use openlaser_server::inventory::NewStock;
+use openlaser_server::machine::JogRequest;
 use openlaser_server::nesting::{self, NestRequest, StockChoice, StockSource};
 use openlaser_server::placement::PlacementChange;
 use openlaser_server::sections::{MarkPlace, SectionsChange, SectionsView};
@@ -251,6 +252,193 @@ async fn a_long_panel_is_cut_in_sections_found_by_their_crosses() {
     change(&shared, SectionsChange::Restart {}).await.unwrap();
     let now = sections(&shared).await;
     assert_eq!((now.active, now.done, now.started, now.own_boundaries), (0, 0, false, false));
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
+
+/// Before either cross is taken the head goes to and fro between them. Where
+/// it followed the sheet it goes up, across and down again, as far off as the
+/// operator aims at the first, and is jogged and taken from down there.
+#[tokio::test]
+async fn the_head_goes_between_the_crosses_and_follows_again() {
+    let (simulator, shared) = panel("sections-follow").await;
+    first_section(&shared).await;
+    let targets = sections(&shared).await.targets.unwrap();
+    let low = |d: &openlaser_server::document::Document| {
+        d.machine.operation.is_none()
+            && d.machine.light
+            && d.machine.feedback.as_ref().is_some_and(|f| f.head.command == 104 && f.stationary)
+    };
+    // At the same Z as over the first cross, 4 mm over a sheet 20 mm down.
+    let held = |d: &openlaser_server::document::Document| {
+        d.machine.operation.is_none()
+            && d.machine.light
+            && d.head_lowered
+            && d.machine.feedback.as_ref().is_some_and(|f| {
+                f.head.command == 0 && f.stationary && (f.head.height_mm - 16.).abs() < 0.05
+            })
+    };
+    let control = simulator.control();
+
+    // With the head up it stays up, to either cross.
+    for mark in [1, 0] {
+        control.clear_writes();
+        machine::go_cross(&shared, mark).await.unwrap();
+        stands(&shared, targets[mark]).await;
+        until(&shared, 10, |d| d.machine.light && d.machine.operation.is_none()).await;
+        assert!(!control.writes().iter().any(|w| w.words.first() == Some(&104)));
+    }
+
+    assert!(machine::follow(&shared, Some(40.)).await.is_err());
+    machine::follow(&shared, Some(4.)).await.unwrap();
+    until(&shared, 10, low).await;
+    // Aimed 1 mm to the right with the jog keys, the head still down.
+    let step =
+        JogRequest { axis: 0, positive: true, step_mm: Some(1.), fast: false, diagonal: None };
+    machine::jog(&shared, step, None).await.unwrap();
+    let aimed = targets.map(|t| [t[0] + 1., t[1]]);
+    stands(&shared, aimed[0]).await;
+    until(&shared, 10, low).await;
+    until(&shared, 10, |d| {
+        d.machine.feedback.as_ref().is_some_and(|f| (f.head.height_mm - 16.).abs() < 0.05)
+    })
+    .await;
+
+    for mark in [1, 0, 1] {
+        control.clear_writes();
+        machine::go_cross(&shared, mark).await.unwrap();
+        stands(&shared, aimed[mark]).await;
+        until(&shared, 10, held).await;
+        let sent: Vec<_> = control
+            .writes()
+            .into_iter()
+            .filter(|w| matches!(w.words.first(), Some(3 | 101 | 102 | 104 | 109)))
+            .map(|w| w.words)
+            .collect();
+        let order: Vec<_> = sent.iter().map(|w| w[0]).collect();
+        let at = |code| order.iter().position(|c| *c == code).unwrap();
+        assert!(at(102) < at(109), "up before down: {order:?}");
+        assert!(!order.contains(&104), "no feeling for a sheet that may be missing: {order:?}");
+        assert_eq!(sent[at(109)][2], 16_000);
+    }
+
+    // Either may be taken first, from down there.
+    change(&shared, SectionsChange::Found { mark: 1 }).await.unwrap();
+    machine::go_cross(&shared, 0).await.unwrap();
+    stands(&shared, aimed[0]).await;
+    until(&shared, 10, held).await;
+    change(&shared, SectionsChange::Found { mark: 0 }).await.unwrap();
+    assert!(sections(&shared).await.aligned);
+
+    // Looked for once more: the head stays up at the first cross, until the
+    // operator lowers it there.
+    change(&shared, SectionsChange::Again {}).await.unwrap();
+    control.clear_writes();
+    machine::go_cross(&shared, 1).await.unwrap();
+    stands(&shared, aimed[1]).await;
+    until(&shared, 10, |d| d.machine.light && d.machine.operation.is_none()).await;
+    assert!(!control.writes().iter().any(|w| w.words.first() == Some(&104)));
+    machine::follow(&shared, Some(4.)).await.unwrap();
+    until(&shared, 10, low).await;
+
+    // A stop on the way: the head does not go down.
+    control.clear_writes();
+    machine::go_cross(&shared, 0).await.unwrap();
+    machine::stop(&shared).await.unwrap();
+    until(&shared, 20, |d| d.machine.operation.is_none()).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!control.writes().iter().any(|w| matches!(w.words.first(), Some(104 | 109))));
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
+
+/// No sheet under the right cross: the head goes down to the Z it had over the
+/// left one and nothing else happens. No sheet under the first one either: it
+/// goes up by itself, and the job goes on from there to its last section.
+#[tokio::test]
+async fn a_missing_sheet_or_a_z_fault_does_not_end_the_job() {
+    let (simulator, shared) = panel("sections-no-sheet").await;
+    first_section(&shared).await;
+    let targets = sections(&shared).await.targets.unwrap();
+    let control = simulator.control();
+    let up = |d: &openlaser_server::document::Document| {
+        d.machine.operation.is_none()
+            && !d.head_lowered
+            && d.machine.motion_blocked.is_none()
+            && d.machine.session.homed
+            && d.machine.feedback.as_ref().is_some_and(|f| {
+                f.head.command == 0 && f.head.referenced && f.head.height_mm < 0.05
+            })
+    };
+    let lit =
+        |d: &openlaser_server::document::Document| d.machine.light && d.machine.operation.is_none();
+
+    // No sheet anywhere near: lowered, the head runs onto its lower limit.
+    control.sheet_bounds([-900., -900.], [-800., -800.]);
+    machine::go_cross(&shared, 0).await.unwrap();
+    stands(&shared, targets[0]).await;
+    until(&shared, 10, lit).await;
+    machine::follow(&shared, Some(4.)).await.unwrap();
+    until(&shared, 10, |d| d.machine.motion_blocked.is_some()).await;
+    until(&shared, 20, up).await;
+    let message = shared.lock().await.document().message.unwrap();
+    assert!(message.error && message.text.contains("no sheet"), "{}", message.text);
+    let now = sections(&shared).await;
+    assert_eq!((now.done, now.active, now.found), (1, 1, [false; 2]));
+
+    // The sheet lies under the left cross only.
+    let [x, y] = targets[0];
+    control.sheet_bounds([x - 20., y - 20.], [x + 20., y + 20.]);
+    machine::follow(&shared, Some(4.)).await.unwrap();
+    until(&shared, 10, |d| {
+        d.machine.feedback.as_ref().is_some_and(|f| (f.head.height_mm - 16.).abs() < 0.05)
+    })
+    .await;
+    change(&shared, SectionsChange::Found { mark: 0 }).await.unwrap();
+    machine::go_cross(&shared, 1).await.unwrap();
+    stands(&shared, targets[1]).await;
+    until(&shared, 10, |d| {
+        d.head_lowered
+            && d.machine.motion_blocked.is_none()
+            && d.machine.feedback.as_ref().is_some_and(|f| (f.head.height_mm - 16.).abs() < 0.05)
+    })
+    .await;
+
+    // A Z fault down there: up again, and the first cross stays taken.
+    control.head_on_limit(false);
+    until(&shared, 10, |d| d.machine.motion_blocked.is_some()).await;
+    until(&shared, 20, up).await;
+    assert_eq!(sections(&shared).await.found, [true, false]);
+    machine::go_cross(&shared, 1).await.unwrap();
+    stands(&shared, targets[1]).await;
+    until(&shared, 10, lit).await;
+    change(&shared, SectionsChange::Found { mark: 1 }).await.unwrap();
+    assert!(sections(&shared).await.aligned);
+    // On its limit the head lost its reference: Z is calibrated again before
+    // the cut, and the sheet stays found over that.
+    assert!(!shared.lock().await.document().calibration.current);
+    common::calibrate(&shared).await;
+    assert!(sections(&shared).await.aligned);
+    machine::compile(&shared, false).await.unwrap();
+    common::run(&shared).await.unwrap();
+    cut(&shared, 2).await;
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
+
+/// The next section starts from a head that still follows the sheet.
+#[tokio::test]
+async fn a_section_starts_from_a_following_head() {
+    let (_simulator, shared) = panel("sections-follow-start").await;
+    first_section(&shared).await;
+    for mark in [0, 1] {
+        machine::go_cross(&shared, mark).await.unwrap();
+        let at = sections(&shared).await.targets.unwrap()[mark];
+        stands(&shared, at).await;
+        until(&shared, 10, |d| d.machine.light && d.machine.operation.is_none()).await;
+        change(&shared, SectionsChange::Found { mark }).await.unwrap();
+    }
+    machine::follow(&shared, Some(4.)).await.unwrap();
+    machine::compile(&shared, false).await.unwrap();
+    common::run(&shared).await.unwrap();
+    cut(&shared, 2).await;
     openlaser_server::shutdown(&shared).await.unwrap();
 }
 
