@@ -19,16 +19,17 @@
   import CreateText from '../components/CreateText.svelte';
   import MaterialSummary from '../components/MaterialSummary.svelte';
   import { withBusy } from '../lib/busy';
+  import { frameOf } from '../lib/frame';
+  import { cutLines, largerThanTable } from '../lib/sections';
 
-  let { edit }: { edit: (tool:FeatureId | 'leadout' | 'nest' | 'layout') => void } = $props();
+  let { edit }: { edit: (tool:FeatureId | 'leadout' | 'nest' | 'sections' | 'layout') => void } = $props();
   const doc = $derived(server.doc!);
   const draft = $derived(doc.draft);
   const part = $derived(onlyPart(draft, doc.library.parts));
   const job = $derived(doc.library.jobs.find(j => j.id === draft?.job));
-  const outline = $derived(
-    draft?.preview?.contours.flatMap(c => c.paths.filter(p => p.kind === 'cut').map(p => p.points)) ?? part?.outline ?? [],
-  );
+  const outline = $derived(cutLines(draft) ?? part?.outline ?? []);
   const active = $derived(draft ? TOOLS.filter(t => t.optional && isOn(draft.features,t.id)).length : 0);
+  const outsize = $derived(largerThanTable(server.canvasDraft?.preview, frameOf(doc).bed));
   let busy = $state(false);
   let material = $state(false);
   let search = $state('');
@@ -66,7 +67,7 @@
       material = false;
     });
   }
-  function openTool(tool: FeatureId | 'leadout' | 'nest'): void {
+  function openTool(tool: FeatureId | 'leadout' | 'nest' | 'sections'): void {
     tools = false;
     edit(tool);
   }
@@ -94,6 +95,9 @@
         <i class="ic ic-arrow-right"></i>
       </button>
       <div class="phone-action-list phone-setup-options">
+        {#if outsize || draft.sections}<button disabled={blocked} onclick={() => edit('sections')}>
+          <span>{t("Large format")}<small>{draft.sections ? t('{0} sections', draft.sections.sections.length) : t('Larger than the table')}</small></span><i class="ic ic-arrow-right"></i>
+        </button>{/if}
         <button disabled={blocked} onclick={() => adding = true}>
           <span>{t("Parts")}<small>{partsHint}</small></span><i class="ic ic-plus"></i>
         </button>
@@ -118,7 +122,7 @@
     {/if}
   </div>
   {#if draft}<div class="phone-run-footer">
-    <SetupHint disabled={blocked} onstep={(step) => { if (step.kind === 'part') adding = true; else if (step.kind === 'layer') ui.layerSheet = step.layer!; else material = true; }} />
+    <SetupHint disabled={blocked} onstep={(step) => { if (step.kind === 'part') adding = true; else if (step.kind === 'layer') ui.layerSheet = step.layer!; else if (step.kind === 'large') edit('sections'); else material = true; }} />
     <div class="phone-secondary-actions">
       <button class="btn btn-ghost" disabled={blocked || !draft.recipe} onclick={save}>{saveLabel(draft)}</button>
     </div>
@@ -150,6 +154,9 @@
       </button>
     {/each}
     <button onclick={() => openTool('nest')}>{t("Nest parts")}<i class="ic ic-arrow-right"></i></button>
+    <button onclick={() => openTool('sections')}>
+      <span>{t("Large format")}<small>{draft?.sections ? t('{0} sections', draft.sections.sections.length) : t('For work longer than the table')}</small></span><i class="ic ic-arrow-right"></i>
+    </button>
   </div>
 </Modal>{/if}
 {#if preflight}<PreflightEditor scope="job" onclose={() => preflight = false} />{/if}

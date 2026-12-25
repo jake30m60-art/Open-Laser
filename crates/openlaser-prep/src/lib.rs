@@ -39,6 +39,7 @@ mod order;
 mod outline;
 mod places;
 mod provenance;
+pub mod sections;
 mod shape;
 pub mod simplify;
 pub mod smooth;

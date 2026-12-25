@@ -6,6 +6,7 @@
   // progress from the controller's item tag, and the three controls.
   import { untrack } from 'svelte';
   import SheetStrip from '../components/SheetStrip.svelte';
+  import SectionsDrawing from '../components/SectionsDrawing.svelte';
   import RemnantInspector from '../components/RemnantInspector.svelte';
   import Recovery from '../components/Recovery.svelte';
   import RunSide from './RunSide.svelte';
@@ -14,7 +15,7 @@
   import SimulationSide from '../components/SimulationSide.svelte';
   import RunChip from '../components/RunChip.svelte';
   import Menu from '../components/Menu.svelte';
-  import type { NamedGate } from '../lib/plain';
+  import { plain, type NamedGate } from '../lib/plain';
   import { access } from '../lib/access.svelte';
   import MaterialSummary from '../components/MaterialSummary.svelte';
   import FlightChecklist from '../components/FlightChecklist.svelte';
@@ -26,6 +27,7 @@
   import { ui } from '../stores/ui.svelte';
   import { frameOf } from '../lib/frame';
   import { sheetOnBed } from '../lib/sheet';
+  import { crossPath, sectionsOf } from '../lib/sections';
   import { LAYERS } from '../lib/layers';
   import { explain, laserLabel, plural, recipeLabel, seconds } from '../lib/format';
   import { boxOf, boxOfBounds, pathOf } from '../lib/svg';
@@ -131,6 +133,12 @@
   });
   /** A rectangular sheet where it lies on the bed. */
   const sheetBed = $derived(sheetOnBed(draft, frame.zero, true));
+  /** The other sections of a large job, around the one that is up. */
+  const sections = $derived(sectionsOf(draft));
+  const turned = $derived.by(() => {
+    const at = draft?.sheet_corner ?? null, angle = draft?.sheet_angle_deg ?? 0;
+    return at && angle ? `rotate(${angle} ${at[0] - frame.zero[0]} ${at[1] - frame.zero[1]})` : '';
+  });
 
   const camera = $derived(runView(`${draft?.job ?? draft?.key ?? 'empty'}/${draft?.sheets?.active ?? 0}`));
   const view = $derived(camera.view);
@@ -203,7 +211,7 @@
     if (recovering) return doc.can_resume ? t('Resume starts at the selected recovery point.') : t('Choose and prepare the restart point.');
     if (paused) {
       if (machine.operation?.kind === 'program') return t('Pausing · waiting for the head to stop.');
-      return doc.can_resume ? t('Paused · Resume returns to the saved position.') : recovery?.problem ?? t('Paused · saving the position.');
+      return doc.can_resume ? t('Paused · Resume returns to the saved position.') : recovery?.problem ? plain(recovery.problem).text : t('Paused · saving the position.');
     }
     if (execution && running) {
       if (execution.frame) return t('Framing · laser off.');
@@ -343,6 +351,15 @@
     {#if !live && !simulating}
       <!-- Everything cut on this sheet so far, grey where it was cut. -->
       {#each doc.sheet_cuts ?? [] as points}<path class="path done" d={pathOf(points, false)} vector-effect="non-scaling-stroke"/>{/each}
+    {/if}
+    {#if sections && !recovering}
+      <g transform="translate({frame.zero[0]} {frame.zero[1]}) {turned}"><SectionsDrawing {sections} mark={Math.max(mark, 5 * view.shownMmPerPixel)} faint /></g>
+      {#if !live && sections.targets}
+        <!-- The crosses to find on the pushed sheet; those found stand out. -->
+        {#each sections.targets as at, i}
+          <g class="target" class:found={sections.found[i] || sections.aligned}><circle cx={at[0]} cy={at[1]} r={mark * 3} vector-effect="non-scaling-stroke" /><path d={crossPath(at, Math.max(sections.mark_size, mark * 4))} vector-effect="non-scaling-stroke" /></g>
+        {/each}
+      {/if}
     {/if}
     <g transform="translate({frame.zero[0]} {frame.zero[1]})">
     {#each engravingLayers as layer}
@@ -506,6 +523,8 @@
 .run-correction { flex:none; }
 .run-meta { white-space:nowrap; gap:10px; align-items:center; }
 .stock-reference { fill:var(--accent); fill-opacity:.035; stroke:var(--accent); stroke-width:1; }
+.target { fill:none; stroke:var(--hold); stroke-width:2.5; }
+.target.found { stroke:var(--ok); }
 .stock-cutout { fill:var(--ink-3); fill-opacity:.2; stroke:var(--ink-3); stroke-width:1; }
 .path.skipped { opacity:0.25; stroke-dasharray:5 5; } .path.restart-selected { stroke:var(--hold); stroke-width:3; opacity:1; }
 .sheet-complete { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:14px 22px; border-top:1px solid var(--line); }

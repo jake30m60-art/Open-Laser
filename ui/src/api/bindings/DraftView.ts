@@ -13,6 +13,7 @@ import type { PlacementView } from "./PlacementView";
 import type { Preview } from "./Preview";
 import type { Profile } from "./Profile";
 import type { RecipeView } from "./RecipeView";
+import type { SectionsView } from "./SectionsView";
 import type { SheetNavigation } from "./SheetNavigation";
 
 /**
@@ -132,6 +133,10 @@ sheet_corner: [number, number] | null,
  * the machine paths turn by it about the sheet corner.
  */
 sheet_angle_deg: number | null,
+/**
+ * The sections of a job longer than the Y travel, if it is divided.
+ */
+sections: SectionsView | null,
 /**
  * The anchor point in drawing coordinates, once prepared.
  */

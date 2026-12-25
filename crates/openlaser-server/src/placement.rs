@@ -124,6 +124,12 @@ impl Coordinator {
         if self.held.is_some() {
             return Gate::closed("resume keeps the retained origin");
         }
+        // The key that sets the origin takes a cross while one is looked for.
+        if self.cross_to_find().is_none()
+            && let Err(error) = self.not_by_crosses()
+        {
+            return Gate::closed(error.to_string());
+        }
         match self.draft.as_ref().map(|draft| head_position(draft, state)) {
             Some(Ok(_)) => Gate::open(),
             Some(Err(error)) => Gate::closed(error.to_string()),
@@ -136,6 +142,9 @@ impl Coordinator {
         self.idle()?;
         if self.held.is_some() {
             return Err(Error::Refused("resume keeps the retained sheet position".into()));
+        }
+        if !matches!(change, PlacementChange::NewRun {}) {
+            self.not_by_crosses()?;
         }
         let draft =
             self.draft.as_mut().ok_or_else(|| Error::Refused("open a part first".into()))?;
@@ -183,6 +192,9 @@ impl Coordinator {
         draft.compiled = None;
         self.execution_changed(None);
         self.draft_changed();
+        if !matches!(change, PlacementChange::NewRun {}) {
+            self.work_moved();
+        }
         Ok(())
     }
 
@@ -207,6 +219,7 @@ impl Coordinator {
             if moved {
                 pin_head(draft, &state, false)?;
                 self.draft_changed();
+                self.work_moved();
             }
         }
         Ok(())
@@ -280,6 +293,9 @@ pub(crate) async fn prepare_revision(shared: &Shared, revision: Option<u64>) -> 
             c.check_draft(revision)?;
         }
         let dry_run = c.draft.as_ref().is_some_and(|d| d.dry_run);
+        if let Some(reason) = c.sections_gate().reason {
+            return Err(Error::Refused(reason));
+        }
         c.capture_placement()?;
         let compiled = c.draft.as_ref().and_then(|d| d.compiled.as_ref());
         if compiled.is_some_and(|p| {

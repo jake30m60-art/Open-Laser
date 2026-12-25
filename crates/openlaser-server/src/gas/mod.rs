@@ -723,7 +723,8 @@ impl Store {
             let estimate = draft.and_then(|d| {
                 let compiled = d.compiled.as_ref()?;
                 let nozzle = d.recipe.as_ref().and_then(|r| Nozzle::of_attributes(&r.attributes));
-                Some(self.costs.price(&compiled.usage, nozzle))
+                let usage = compiled.whole.as_ref().map_or(&compiled.usage, |whole| &whole.usage);
+                Some(self.costs.price(usage, nozzle))
             });
             self.view = Arc::new(GasView {
                 revision: self.revision,

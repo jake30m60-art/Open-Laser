@@ -54,6 +54,7 @@ pub mod preflight;
 pub mod recipes;
 pub mod resume;
 pub mod scan_offsets;
+pub mod sections;
 pub mod setup;
 pub mod sheet_sizes;
 pub mod sheets;

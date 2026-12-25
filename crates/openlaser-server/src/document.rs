@@ -889,6 +889,8 @@ pub struct DraftView {
     /// The sheet's angle on the bed as measured, degrees counter-clockwise;
     /// the machine paths turn by it about the sheet corner.
     pub sheet_angle_deg: Option<f64>,
+    /// The sections of a job longer than the Y travel, if it is divided.
+    pub sections: Option<crate::sections::SectionsView>,
     /// The anchor point in drawing coordinates, once prepared.
     pub dock: Option<[f64; 2]>,
     /// How many edits can be undone.
@@ -1086,6 +1088,17 @@ pub enum PathKind {
     Cleaning,
 }
 
+/// What every section of a divided job takes together.
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct WholeJob {
+    /// The predictable duration of all of them, in seconds; pushing the
+    /// sheet on is not in it.
+    pub seconds: f64,
+    /// Laser time, gas time, pierces and cut length of all of them.
+    pub usage: crate::gas::Usage,
+}
+
 /// The compiled program, summarised.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1115,6 +1128,8 @@ pub struct Compiled {
     #[serde(skip)]
     #[cfg_attr(feature = "typescript", ts(skip))]
     pub pass_usage: Arc<crate::gas::JobUsage>,
+    /// All sections together, when this is one of several.
+    pub whole: Option<WholeJob>,
 }
 
 /// The compiled program without its moves, as the draft sends it.
@@ -1140,6 +1155,8 @@ pub struct CompiledSummary<'a> {
     pub blocks: usize,
     /// Laser time, gas time, pierces and cut length of one run.
     pub usage: &'a crate::gas::Usage,
+    /// All sections together, when this is one of several.
+    pub whole: Option<&'a WholeJob>,
 }
 
 impl<'a> From<&'a Compiled> for CompiledSummary<'a> {
@@ -1154,6 +1171,7 @@ impl<'a> From<&'a Compiled> for CompiledSummary<'a> {
             pierces: &compiled.pierces,
             blocks: compiled.blocks,
             usage: &compiled.usage,
+            whole: compiled.whole.as_ref(),
         }
     }
 }
@@ -1366,6 +1384,7 @@ mod tests {
             }],
             usage: crate::gas::Usage::default(),
             pass_usage: Arc::default(),
+            whole: None,
         }));
         let document = Document { draft: Some(Arc::new(draft)), ..Document::default() };
         let full = serde_json::to_vec(&Patch { document: &document, previous: None }).unwrap();

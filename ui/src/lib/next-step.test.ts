@@ -4,7 +4,7 @@ import { nextStep } from './next-step';
 
 type State = { program?: string; recovery?: string; resumable?: boolean; connected?: boolean; age?: number; homed?: boolean; head?: boolean;
   headHomed?: boolean; calibrated?: boolean; quality?: string | null; stale?: string | null; draft?: boolean; captured?: boolean;
-  mode?: 'head' | 'fixed'; zero?: [number, number] };
+  mode?: 'head' | 'fixed'; zero?: [number, number]; laser?: 'fiber' | 'co2' };
 
 // Only the fields nextStep reads; the rest of the document is irrelevant here.
 function doc(s: State = {}): Document {
@@ -16,8 +16,8 @@ function doc(s: State = {}): Document {
       session: { homed: s.homed ?? true },
       program: s.program ? { state: s.program } : null,
     },
-    files: {},
-    bindings: { head_enabled: s.head ?? true, extent: [[0, 100], [0, 100]] },
+    files: { capabilities: [{ laser: 'fiber', height_control: true }, { laser: 'co2', height_control: false }] },
+    bindings: { mode: s.laser ?? 'fiber', head_enabled: s.head ?? true, extent: [[0, 100], [0, 100]] },
     can_resume: s.resumable ?? false,
     recovery: s.recovery ? { state: s.recovery } : null,
     calibration: { current: s.calibrated ?? true, quality: s.quality ?? null, stale: s.stale ?? null },
@@ -39,6 +39,11 @@ describe('nextStep', () => {
     expect(nextStep(doc())).toBeNull();
   });
 
+  it('asks for no Z calibration where CO2 cuts at a height set by hand', () => {
+    expect(nextStep(doc({ laser: 'co2', calibrated: false }))).toBeNull();
+    expect(nextStep(doc({ laser: 'co2', calibrated: false, captured: false }))).toBe('Next: set origin');
+  });
+
   it('skips the origin when a loaded job carries an absolute one', () => {
     expect(nextStep(doc({ mode: 'fixed', captured: true }))).toBeNull();
     expect(nextStep(doc({ mode: 'fixed', captured: false }))).toBe('Next: set origin');
@@ -50,6 +55,25 @@ describe('nextStep', () => {
     expect(nextStep(doc({ zero: [10, 60] }))).toBe('Next: move the origin, the cut leaves the travel');
     expect(nextStep(doc({ zero: [0, 0], captured: false }))).toBe('Next: set origin');
     expect(nextStep(doc({ zero: [0, 0], program: 'running' }))).toBeNull();
+  });
+
+  it('sends a job larger than the table to Large format', () => {
+    const large = doc({ zero: [0, 0] });
+    large.draft!.preview!.contours[0]!.paths[1]!.points.push([50, 180]);
+    expect(nextStep(large)).toBe('Next: the job is larger than the table, divide it under Large format');
+  });
+
+  it('asks for the crosses of a sheet that was pushed on, not for its origin', () => {
+    const sections = (more: object) => {
+      const d = doc({ zero: [10, -400], captured: false });
+      d.draft!.sections = { sections: [{}, {}], active: 1, done: 1, aligned: false, found: [false, false], ...more } as never;
+      return d;
+    };
+    expect(nextStep(sections({}))).toBe('Next: push the sheet on and find both crosses');
+    expect(nextStep(sections({ done: 2 }))).toBe('Next: start a new sheet');
+    const found = sections({ aligned: true });
+    found.draft!.placement = { ...found.draft!.placement, mode: 'fixed', captured: true };
+    expect(nextStep(found)).toBeNull();
   });
 
   it('stays quiet while a program runs or is paused', () => {

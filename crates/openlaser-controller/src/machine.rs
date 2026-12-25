@@ -22,7 +22,7 @@ use crate::operations::mode::Switch;
 use crate::operations::motion::{self, Motion};
 use crate::operations::outputs::{self, Outputs, Plan};
 use crate::operations::relief::Relief;
-use crate::operations::{Operation, Step, admit_alarms, parameters};
+use crate::operations::{Operation, Step, admit, admit_alarms, parameters};
 use crate::session::{Quality, Session, Verified};
 use crate::snapshot::{Capture, Snapshot};
 use crate::state::{
@@ -54,6 +54,39 @@ const MAX_MISSED_POLLS: u8 = 3;
 /// and lease renewals bypass this queue.
 const COMMAND_QUEUE: usize = 64;
 
+/// How long the pointer stays on without the head being moved.
+const LIGHT_TIMEOUT: Duration = Duration::from_mins(10);
+
+/// The red pointer, switched on to stay while the operator aims the head
+/// with it. Only moves of the operator's own hand may accompany it: jogs,
+/// positioning and the head's keys. Anything else switches it off first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Light {
+    /// Switches it on.
+    pub on: Write,
+    /// Switches it off.
+    pub off: Write,
+}
+
+impl Light {
+    /// Its one output in the standard bank, and only when both writes are
+    /// that output's.
+    fn mask(&self) -> Option<u16> {
+        let [9999, 2, mask, values] = self.on.words.as_slice() else { return None };
+        let mask = u16::try_from(*mask).ok().filter(|m| m.is_power_of_two())?;
+        (*values == u32::from(mask) && self.off.words == [9999, 2, u32::from(mask), 0])
+            .then_some(mask)
+    }
+}
+
+/// The pointer while it is on.
+struct Lit {
+    light: Light,
+    mask: u16,
+    /// When the head was last moved by hand.
+    used: Instant,
+}
+
 /// A parameter bank to apply: the axis index and its fourteen words.
 pub type Bank = (u8, [u32; PARAMETER_BANK_WORDS]);
 
@@ -80,6 +113,7 @@ enum Command {
     SwitchMode(Reply<()>),
     Relieve(Option<u32>, Reply<()>),
     Outputs(Plan, Option<Lease>, Reply<()>, Reply<()>),
+    Light(Light, bool, Reply<()>),
     ReadParameters(Reply<Verified>),
     ApplyParameters(Vec<Bank>, Reply<Verified>),
     Initialize(Box<parameters::Initialization>, Reply<Verified>),
@@ -104,9 +138,39 @@ impl Command {
                 | Command::SwitchMode(..)
                 | Command::Relieve(..)
                 | Command::Outputs(..)
+                | Command::Light(_, true, _)
                 | Command::ApplyParameters(..)
                 | Command::Initialize(..)
         )
+    }
+
+    /// The operator's own hand on the head, which the pointer may light.
+    fn aims(&self) -> bool {
+        match self {
+            Self::Travel(..) | Self::Head(..) => true,
+            Self::Outputs(plan, ..) => plan.head_jog().is_some(),
+            _ => false,
+        }
+    }
+
+    /// Whether the pointer goes off before this: whatever starts anything
+    /// but a move of the operator's own.
+    fn darkens(&self) -> bool {
+        matches!(
+            self,
+            Self::Home { .. }
+                | Self::Calibrate(..)
+                | Self::Edge(..)
+                | Self::Run(..)
+                | Self::SwitchMode(..)
+                | Self::Relieve(..)
+                | Self::Outputs(..)
+                | Self::ReadParameters(..)
+                | Self::ApplyParameters(..)
+                | Self::Initialize(..)
+                | Self::Disconnect(..)
+                | Self::Shutdown(..)
+        ) && !self.aims()
     }
 
     const fn urgent(&self) -> bool {
@@ -132,6 +196,7 @@ impl Command {
             | Self::Home { reply, .. }
             | Self::SwitchMode(reply)
             | Self::Relieve(_, reply)
+            | Self::Light(_, _, reply)
             | Self::Disconnect(reply)
             | Self::Release(_, reply)
             | Self::Axis(_, _, reply)
@@ -418,6 +483,13 @@ impl Machine {
         Ok(Completion(completion))
     }
 
+    /// Switches the red pointer on to stay while the head is aimed by hand,
+    /// or off. It goes off by itself before anything else runs, on Stop, and
+    /// when the head is not moved for a while.
+    pub async fn light(&self, light: Light, on: bool) -> Result<()> {
+        self.ask(|reply| Command::Light(light, on, reply)).await
+    }
+
     /// Adds the other XY axis to this press's held jog, or lets one of its
     /// two axes go while the other keeps running.
     pub async fn jog_axis(&self, lease: Lease, change: AxisChange) -> Result<()> {
@@ -521,6 +593,15 @@ impl Job {
         }
     }
 
+    /// The operator's own hand on the head, which the pointer may light.
+    fn aims(&self) -> bool {
+        match self {
+            Self::Motion(..) | Self::Head(..) => true,
+            Self::Outputs(outputs, _) => outputs.head_jog().is_some(),
+            _ => false,
+        }
+    }
+
     /// Answers the requester with a failure.
     fn fail(self, error: Error) {
         match self {
@@ -600,6 +681,8 @@ struct Task {
     stopped_at: Option<Instant>,
     released_at: Option<Instant>,
     active: Option<Active>,
+    /// The pointer, while it is switched on to stay.
+    light: Option<Lit>,
     program: Option<ProgramView>,
     last_error: Option<String>,
 }
@@ -636,6 +719,7 @@ impl Task {
             stopped_at: None,
             released_at: None,
             active: None,
+            light: None,
             program: None,
             last_error: None,
             refused: None,
@@ -660,6 +744,14 @@ impl Task {
             }
             if self.lease_expired() {
                 if let Err(error) = self.release().await {
+                    self.last_error = Some(error.to_string());
+                }
+                self.publish();
+            }
+            if self.active.is_none()
+                && self.light.as_ref().is_some_and(|lit| lit.used.elapsed() > LIGHT_TIMEOUT)
+            {
+                if let Err(error) = self.light_off().await {
                     self.last_error = Some(error.to_string());
                 }
                 self.publish();
@@ -721,6 +813,15 @@ impl Task {
             command.refuse(Error::Refused(reason.into()));
             return;
         }
+        if let Err(error) = self.light_before(&command).await {
+            command.refuse(error);
+            return;
+        }
+        self.perform(requested, command).await;
+    }
+
+    /// Carries out an admitted command.
+    async fn perform(&mut self, requested: Instant, command: Command) {
         match command {
             Command::Connect(route, reply) => {
                 if let Some((endpoint, host)) = route {
@@ -765,19 +866,16 @@ impl Task {
             Command::SwitchMode(reply) => {
                 self.launch(self.prepare_switch(), reply, Job::Mode);
             }
-            Command::Relieve(id, reply) => {
-                if id.is_some_and(|id| catalogue::relief(id) == catalogue::Relief::HeadHome) {
-                    self.launch(self.prepare_home(true), reply, Job::Home);
-                } else {
-                    let job = move |relief, reply| Job::Relief(relief, id, reply);
-                    self.launch(self.prepare_relief(id), reply, job);
-                }
-            }
+            Command::Relieve(id, reply) => self.relieve_alarm(id, reply),
             Command::Outputs(plan, lease, reply, admitted) => {
                 let prepared = self
                     .own_press(lease.as_ref())
                     .and_then(|()| self.prepare_outputs(plan, requested));
                 self.launch_owned(prepared, reply, admitted, lease, Job::Outputs);
+            }
+            Command::Light(light, on, reply) => {
+                let outcome = self.switch_light(light, on).await;
+                self.answer(reply, outcome);
             }
             Command::ReadParameters(reply) => {
                 self.parameters(None, reply);
@@ -800,7 +898,8 @@ impl Task {
             Command::Stop(reply) => {
                 self.stopped_at = Some(Instant::now());
                 let outcome = self.stop().await;
-                self.answer(reply, outcome);
+                let dark = self.light_off().await;
+                self.answer(reply, outcome.and(dark));
             }
             Command::Hold(reply) => {
                 let outcome = self.hold().await;
@@ -814,6 +913,15 @@ impl Task {
                 let outcome = self.change_axis(&lease, change).await;
                 self.answer(reply, outcome);
             }
+        }
+    }
+
+    fn relieve_alarm(&mut self, id: Option<u32>, reply: Reply<()>) {
+        if id.is_some_and(|id| catalogue::relief(id) == catalogue::Relief::HeadHome) {
+            self.launch(self.prepare_home(true), reply, Job::Home);
+        } else {
+            let job = move |relief, reply| Job::Relief(relief, id, reply);
+            self.launch(self.prepare_relief(id), reply, job);
         }
     }
 
@@ -1149,6 +1257,68 @@ impl Task {
         self.session.rebind();
         self.bindings = Some(bindings);
         Ok(())
+    }
+
+    /// What a command means for the pointer: a move by hand keeps it on,
+    /// anything else that starts something switches it off first.
+    async fn light_before(&mut self, command: &Command) -> Result<()> {
+        if command.aims()
+            && let Some(lit) = &mut self.light
+        {
+            lit.used = Instant::now();
+        }
+        if command.darkens() && self.active.is_none() { self.light_off().await } else { Ok(()) }
+    }
+
+    async fn switch_light(&mut self, light: Light, on: bool) -> Result<()> {
+        if on { self.light_on(light).await } else { self.light_out(&light).await }
+    }
+
+    async fn light_on(&mut self, light: Light) -> Result<()> {
+        let mask =
+            light.mask().ok_or_else(|| Error::Refused("this pointer cannot be left on".into()))?;
+        self.ready()?;
+        // The last poll may still show what an operation just switched off.
+        let link = self.link.as_mut().ok_or(Error::Disconnected)?;
+        let fresh = Snapshot::capture(link, &mut self.details).await.map_err(Error::from)?;
+        // Switched on again, it is on already.
+        let snapshot = Snapshot { lit: mask, ..fresh };
+        admit(&snapshot, self.monitor.blocked().as_deref(), 0).map_err(Error::Refused)?;
+        let on = light.on.clone();
+        // Noted before it is sent: were the reply lost, it still goes off.
+        self.light = Some(Lit { light, mask, used: Instant::now() });
+        self.cleanup(&[on]).await?;
+        if let Some(refused) = self.refused.take() {
+            self.light = None;
+            return Err(Error::Refused(refused));
+        }
+        Ok(())
+    }
+
+    /// Switches the pointer off when it was switched on to stay.
+    async fn light_off(&mut self) -> Result<()> {
+        match self.light.take() {
+            Some(lit) if self.link.is_some() => self.cleanup(&[lit.light.off]).await,
+            _ => Ok(()),
+        }
+    }
+
+    /// Switches the pointer off on request, also one left on before the
+    /// connection was made.
+    async fn light_out(&mut self, light: &Light) -> Result<()> {
+        if self.light.is_some() {
+            return self.light_off().await;
+        }
+        self.idle()?;
+        self.connected()?;
+        light.mask().ok_or_else(|| Error::Refused("this pointer cannot be left on".into()))?;
+        self.cleanup(std::slice::from_ref(&light.off)).await
+    }
+
+    /// The latest feedback as an operator's own move sees it: the pointer
+    /// lighting it is no obstacle.
+    fn aimed(&self, snapshot: &Snapshot) -> Snapshot {
+        Snapshot { lit: self.light.as_ref().map_or(0, |lit| lit.mask), ..*snapshot }
     }
 
     async fn stop(&mut self) -> Result<()> {
@@ -1553,6 +1723,7 @@ impl Task {
     }
 
     async fn advance_operation(&mut self, mut active: Active, snapshot: &Snapshot) {
+        let snapshot = &if active.job.aims() { self.aimed(snapshot) } else { *snapshot };
         let parameters = match &active.job {
             Job::Run(..) => self.homed_with_parameters().map(|_| ()),
             Job::Motion(motion, _) if motion.recovering_limit(snapshot) => Ok(()),
@@ -1599,6 +1770,7 @@ impl Task {
     fn mark_fault(&mut self, reason: String) {
         self.invalidate(&reason);
         self.link = None;
+        self.light = None;
         self.snapshot = None;
         self.capture = None;
         self.connection = Connection::Faulted { reason };
@@ -1864,6 +2036,7 @@ impl Task {
             identity: self.identity,
             configured_mode: self.bindings.as_ref().map(|bindings| bindings.mode),
             feedback: self.snapshot.as_ref().and_then(feedback_view),
+            light: self.light.is_some(),
             session: SessionView {
                 homed: self.session.is_homed(),
                 mode: self.session.applied_mode(),
@@ -1886,7 +2059,7 @@ impl Task {
                     |snapshot| {
                         let blocked =
                             self.monitor.blocked_for(outputs::head_concession(snapshot, up));
-                        outputs::admit_head_jog(snapshot, blocked.as_deref(), up).err()
+                        outputs::admit_head_jog(&self.aimed(snapshot), blocked.as_deref(), up).err()
                     },
                 )
             }),
@@ -1932,7 +2105,7 @@ impl Task {
         let snapshot = self.snapshot.as_ref()?;
         let blocked =
             self.monitor.blocked_for(motion::xy_concession(snapshot, axis, positive, false));
-        motion::admit_xy_jog(snapshot, blocked.as_deref(), axis, positive).err()
+        motion::admit_xy_jog(&self.aimed(snapshot), blocked.as_deref(), axis, positive).err()
     }
 }
 

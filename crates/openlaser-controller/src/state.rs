@@ -330,6 +330,8 @@ pub struct State {
     #[serde(skip)]
     #[cfg_attr(feature = "typescript", ts(skip))]
     pub head_recovery: bool,
+    /// The red pointer is switched on to stay, for aiming the head by hand.
+    pub light: bool,
     /// The active operation.
     pub operation: Option<OperationView>,
     /// The last program.

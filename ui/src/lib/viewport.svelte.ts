@@ -1,8 +1,8 @@
 // The canvas view: which rectangle of the drawing is on screen. Drawing
 // coordinates have Y up and the SVG viewBox has Y down, so the view keeps
 // SVG units and the stage flips its content once. Zooming out stops at
-// the bed with a quarter of it around; zooming in stops at a few
-// millimetres across.
+// the bed with a quarter of it around, or at a larger drawing once it was
+// fitted; zooming in stops at a few millimetres across.
 import type { Box } from './svg';
 
 /** The room around the bed at the farthest zoom, as a share of its size. */
@@ -64,7 +64,7 @@ export class Viewport {
 
   /** Zoom relative to the whole bed, which is 100%. */
   get percent(): number {
-    return Math.round((this.farthest() / this.w) * 100);
+    return Math.round(((this.limit ? this.widthFor(this.limit, MARGIN) : this.farthest()) / this.w) * 100);
   }
 
   /** Drawing millimetres per screen pixel. */
@@ -175,9 +175,11 @@ export class Viewport {
     return Math.max(w, h * this.aspect);
   }
 
-  /** The widest view: the bed with a quarter of it around, or eight times the last fit. */
+  /** The widest view: the bed with a quarter of it around or the last fit,
+   *  whichever is larger; without a bed eight times the last fit. */
   private farthest(): number {
-    return this.limit ? this.widthFor(this.limit, MARGIN) : (this.fittedBox ? this.widthFor(this.fittedBox.box, this.fittedBox.margin) : this.w) * 8;
+    const fitted = this.fittedBox ? this.widthFor(this.fittedBox.box, this.fittedBox.margin) : 0;
+    return this.limit ? Math.max(this.widthFor(this.limit, MARGIN), fitted) : (fitted || this.w) * 8;
   }
 
   private clamped(w: number): number {

@@ -3,6 +3,7 @@ import type { PassView } from "./PassView";
 import type { Path } from "./Path";
 import type { PreviewContour } from "./PreviewContour";
 import type { Usage } from "./Usage";
+import type { WholeJob } from "./WholeJob";
 
 /**
  * The compiled program without its moves, as the draft sends it.
@@ -43,4 +44,8 @@ blocks: number,
 /**
  * Laser time, gas time, pierces and cut length of one run.
  */
-usage: Usage, };
+usage: Usage,
+/**
+ * All sections together, when this is one of several.
+ */
+whole: WholeJob | null, };

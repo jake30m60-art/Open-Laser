@@ -212,6 +212,9 @@ pub type Shared = Arc<SharedState>;
 /// Control delivery is independent of the document and geometry lock.
 pub struct SharedState {
     pub(crate) font_import: Mutex<()>,
+    /// Held while the open draft is worked out from start to end, so two that
+    /// want the same do not take each other's result for outdated.
+    pub(crate) working_out: Mutex<()>,
     /// Direct handle for stop, release and lease renewal.
     pub machine: Machine,
     coordinator: Mutex<Coordinator>,
@@ -409,6 +412,7 @@ impl Coordinator {
         });
         let shared = Arc::new(SharedState {
             font_import: Mutex::new(()),
+            working_out: Mutex::new(()),
             machine: machine.clone(),
             coordinator: Mutex::new(coordinator),
             stop_epoch: AtomicU64::new(0),
@@ -660,6 +664,7 @@ impl Coordinator {
         let compile = self.compile_gate();
         let frame = self.run_gate(motion(true, &machine.blocked), &compile);
         // Framing is laser off above the sheet; cutting also needs Z calibrated.
+        let frame = if frame.ok { self.sections_gate() } else { frame };
         let run = if frame.ok { self.calibration_gate(machine) } else { frame.clone() };
         // An open door stops the laser only: cutting, engraving and a
         // resumed job wait for it, everything else works with it open.
@@ -691,7 +696,8 @@ impl Coordinator {
                 let resume = motion(true, &machine.blocked);
                 if resume.ok { self.door_gate(machine) } else { resume }
             } else {
-                Gate::closed("nothing is held")
+                let blocked = self.recovery.as_ref().and_then(crate::resume::Recovery::blocked);
+                Gate::closed(blocked.unwrap_or("nothing is held"))
             },
             hold: if running { Gate::open() } else { Gate::closed("no program is running") },
             stop: if connected { Gate::open() } else { Gate::closed("connect the machine first") },
@@ -1723,6 +1729,7 @@ impl Coordinator {
                 .unwrap_or_default();
             draft.current.features.leads = Some(leads);
         }
+        self.fit_mark();
         self.reprepare();
         Ok(())
     }
@@ -1764,7 +1771,7 @@ impl Coordinator {
     }
 
     /// The draft, or the refusal to work without one.
-    fn draft_mut(&mut self) -> Result<&mut Draft> {
+    pub(crate) fn draft_mut(&mut self) -> Result<&mut Draft> {
         self.draft.as_mut().ok_or_else(|| Error::Refused("open a part first".into()))
     }
 
@@ -1960,6 +1967,7 @@ impl Coordinator {
         if !origin.iter().all(|v| v.is_finite()) {
             return Err(Error::Request("the origin is not finite".into()));
         }
+        self.not_by_crosses()?;
         let draft = self.draft_mut()?;
         let bounds = crate::placement::reference_bounds(draft)
             .ok_or_else(|| Error::Refused("nothing prepared".into()))?;
@@ -1977,12 +1985,14 @@ impl Coordinator {
             draft.compiled = None;
         }
         self.draft_changed();
+        self.work_moved();
         Ok(())
     }
 
     /// Chooses which point of the layout the origin stands for; the layout
     /// stays where it is.
     pub fn set_anchor(&mut self, anchor: openlaser_library::Anchor) -> Result<()> {
+        self.not_by_crosses()?;
         self.draft_mut()?.remember();
         self.draft_mut()?.current.anchor = anchor;
         self.draft_mut()?.current.origin_point = None;
@@ -1999,6 +2009,7 @@ impl Coordinator {
         clear: bool,
         angle_deg: Option<f64>,
     ) -> Result<()> {
+        self.not_by_crosses()?;
         if angle_deg.is_some_and(|a| !a.is_finite() || a.abs() > 45.) {
             return Err(Error::Request("the sheet angle must be within ±45°".into()));
         }
@@ -2045,6 +2056,7 @@ impl Coordinator {
     /// coordinates, or for the anchor again with `None`. The layout stays
     /// where it is; a fixed origin moves with the point it stands for.
     pub fn set_origin_point(&mut self, point: Option<[f64; 2]>) -> Result<()> {
+        self.not_by_crosses()?;
         if point.is_some_and(|p| !p.iter().all(|v| v.is_finite())) {
             return Err(Error::Request("the origin point is not finite".into()));
         }
@@ -2105,10 +2117,11 @@ impl Coordinator {
         let mut draft = draft.clone();
         draft.scan_tables = self.scan_tables(&draft);
         draft.scan_runups = self.scan_runups(&draft)?;
+        draft.travel = self.extent();
         Ok(Some(Preparation {
             revision: self.revisions.draft,
-            draft: draft.clone(),
             drawing: draft.drawing()?.clone(),
+            draft: Box::new(draft),
             extent: self.extent(),
         }))
     }
@@ -2117,7 +2130,7 @@ impl Coordinator {
         if self.draft.is_none() || self.revisions.draft != work.revision {
             return Err(changed());
         }
-        self.draft = Some(work.draft);
+        self.draft = Some(*work.draft);
         self.draft_worked_out();
         Ok(())
     }
@@ -2172,9 +2185,13 @@ impl Coordinator {
             }
             _ => None,
         };
-        let layered = crate::layers::layered(draft, &prepared, |recipe| {
-            draft::settings(bundle, recipe, binder)
-        })?;
+        let layered = |prepared: &draft::Prepared| {
+            crate::layers::layered(draft, prepared, |recipe| {
+                draft::settings(bundle, recipe, binder)
+            })
+        };
+        let rest = crate::sections::Rest::of(draft, layered)?;
+        let layered = layered(&prepared)?;
         Ok(CompileInputs {
             correction: if draft.calibration {
                 None
@@ -2188,6 +2205,7 @@ impl Coordinator {
             settings,
             film,
             layered,
+            rest,
             scale: binder.scale,
         })
     }
@@ -2445,7 +2463,8 @@ fn install_compiled(draft: &mut Draft, result: Result<draft::CompiledJob>) {
 
 pub(crate) struct Preparation {
     revision: u64,
-    pub draft: Draft,
+    // On the heap: every request that edits the job carries this along.
+    pub draft: Box<Draft>,
     pub drawing: Arc<openlaser_core::geometry::Drawing>,
     pub extent: Option<[[f64; 2]; 2]>,
 }
@@ -2468,6 +2487,8 @@ pub struct CompileInputs {
     pub film: Option<Settings>,
     /// Which recipe cuts each contour when layers have their own.
     pub layered: crate::layers::Layered,
+    /// The other sections of a divided job.
+    pub(crate) rest: Option<crate::sections::Rest>,
     /// The controller's scale.
     pub scale: i32,
 }

@@ -20,6 +20,9 @@ use std::sync::Arc;
 struct CutArea {
     outline: Contour,
     passes: Vec<usize>,
+    /// An earlier section of the same sheet cut it out.
+    #[serde(default)]
+    before: bool,
 }
 
 /// Immutable sheet geometry and source metadata belonging to one original run.
@@ -46,7 +49,7 @@ impl SheetPlan {
     pub(crate) fn areas_cut(&self, executed: &[usize]) -> Vec<Contour> {
         self.areas
             .iter()
-            .filter(|a| a.passes.iter().any(|pass| executed.contains(pass)))
+            .filter(|a| a.before || a.passes.iter().any(|pass| executed.contains(pass)))
             .map(|a| a.outline.clone())
             .collect()
     }
@@ -647,8 +650,10 @@ fn cut_areas(draft: &Draft, placed: &Drawing, shift: &Transform) -> Vec<CutArea>
     // shapes. Recover material regions from geometry, not selection groups.
     for group in openlaser_prep::groups(&placed.contours) {
         let passes = cutting_passes(draft, &group);
+        let before = passes.is_empty() && draft.cut_in_other_sections(&group);
         for outline in footprints(&placed.contours, &group) {
-            areas.push(CutArea { outline: shift.contour(&outline), passes: passes.clone() });
+            let outline = shift.contour(&outline);
+            areas.push(CutArea { outline, passes: passes.clone(), before });
         }
     }
     areas
@@ -737,10 +742,14 @@ impl Coordinator {
     }
 
     /// The stock in drawing coordinates: the nested stock, or else the
-    /// whole bed where the sheet lies.
+    /// whole bed where the sheet lies. A job longer than the bed lies on a
+    /// sheet at least as large as the drawing.
     fn sheet_outline(&self, draft: &Draft, drawing: &Drawing) -> Result<Contour> {
         if let Some(nesting) = &crate::nesting::placed_nesting(draft) {
             return crate::nesting::stock(drawing, nesting);
+        }
+        if let Some(bounds) = draft.divided_sheet() {
+            return rectangle(bounds);
         }
         let extent = self.extent().ok_or_else(|| Error::Refused("no sheet dimensions".into()))?;
         let offset = Point::from(draft.current.sheet_offset.unwrap_or([0., 0.]));
@@ -975,8 +984,8 @@ mod tests {
             outline: rect(0., 100.),
             existing: vec![rect(10., 5.)],
             areas: vec![
-                CutArea { outline: rect(30., 10.), passes: vec![1, 2] },
-                CutArea { outline: rect(60., 10.), passes: vec![3] },
+                CutArea { outline: rect(30., 10.), passes: vec![1, 2], before: false },
+                CutArea { outline: rect(60., 10.), passes: vec![3], before: false },
             ],
             parent: None,
             boundary_known: false,

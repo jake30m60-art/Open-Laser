@@ -108,9 +108,9 @@ braucht. Die ausführliche (englische) Anleitung ist [USAGE.md](USAGE.md).
 2. Bearbeitung oben einstellen: **Anschnitt / Auslauf**, **Mikrostege**,
    **Kühlpunkte**, **Schnittfuge**, **Brücken**; links **Schnittreihenfolge**,
    **Startpunkt**, **Gemeinsame Kanten**, **Flycutting**, **Gravieren**,
-   **Nesting**, **Biegekante**. Die Reihenfolge der Werkzeuge änderst du unter
-   Einstellungen → Allgemein → **Anordnen**. Gezoomt wird mit dem Mausrad oder
-   zwei Fingern.
+   **Nesting**, **Großformat**, **Biegekante**. Die Reihenfolge der Werkzeuge
+   änderst du unter Einstellungen → Allgemein → **Anordnen**. Gezoomt wird mit
+   dem Mausrad oder zwei Fingern.
 3. **Einzelne Kontur:** antippen, dann steht rechts alles zu ihr. Ein Tipp ins
    Leere bringt das normale Menü zurück.
    - **Innenkontur / Außenkontur** legt Anschnitt, Auslauf und Schnittfuge
@@ -140,13 +140,31 @@ braucht. Die ausführliche (englische) Anleitung ist [USAGE.md](USAGE.md).
    Ecke, der Rest des Blechs bleibt am Stück. Anschnitte halten nur dort Platz,
    wo sie liegen. Reinigt das Rezept den Einstich, bleibt auch dieser Kreis
    frei. *Quer zur Faser* zählt immer ab der Zeichnung.
-8. **Ebenen:** Eine DXF bringt ihre eigenen Ebenen mit. Beim Öffnen legt
+8. **Großformat** ist für Zeichnungen, die länger sind als der Tisch. **In
+   Abschnitte teilen** legt die Grenzen selbst, dorthin, wo wenig durchgetrennt
+   wird. Liegt die lange Seite quer, heißt der Knopf **Drehen und teilen**. In
+   der Breite muss die Zeichnung auf den Tisch passen. Es bleibt ein Auftrag;
+   geschnitten wird ein Abschnitt nach dem anderen (Kapitel 5).
+   - **Verschieben:** Im Bild eine Grenzlinie nach oben oder unten ziehen, oder
+     einen ganzen Abschnitt an seiner Nummer. Genau geht es rechts mit **−** und
+     **+** oder durch Eintippen. Länger, als die Maschine reicht, wird kein
+     Abschnitt.
+   - Was in einen Abschnitt passt, wird dort ganz geschnitten. Nur längere
+     Konturen werden an der Grenze geteilt; die Stücke laufen ein wenig
+     übereinander.
+   - **Kreuze:** An jeder Grenze werden zwei Kreuze in den Abfall graviert, links
+     und rechts, beide genau auf einer Linie quer über den Tisch. Mit **Links**
+     und **Rechts** setzt du sie um.
+   - **Kreuze gravieren:** Rezept wählen oder Höhe, Duty Cycle, Leistung,
+     Frequenz und Geschwindigkeit selbst einstellen. Das gilt nur für diesen
+     Auftrag. Beim Faserlaser gibt eine kleine Höhe eine feine Linie.
+9. **Ebenen:** Eine DXF bringt ihre eigenen Ebenen mit. Beim Öffnen legt
    OpenLaser alles, was einfach geschnitten wird, auf eine Ebene
    **Schnittkonturen**. **Wieder trennen** holt die Ebenen der Datei zurück.
    Ebenen, die nach Biegelinie oder Gravur heißen (BEND, BIEGUNG, GRAVUR …),
    werden graviert statt geschnitten. Sie brauchen ein eigenes Gravurrezept:
    Ebene antippen und wählen, oder die Ausgabe ausschalten.
-9. **Auftrag speichern**, wenn man ihn wieder braucht.
+10. **Auftrag speichern**, wenn man ihn wieder braucht.
 
 Einzelteile und Kleinserien brauchen kein Speichern: zeichnen, **Vorbereiten**,
 Material wählen, schneiden, Nullpunkt versetzen, nächstes Stück. Alles auswählen
@@ -181,6 +199,31 @@ Skizzen bleiben.
 
 Düsenhöhe: Schneiden mit kapazitiver Höhenregelung. Gravieren mit fester Höhe:
 Der Kopf tastet am Konturanfang an, hebt um die Schnitthöhe ab und hält sie.
+
+**Großformat: ein Blech in Abschnitten schneiden**
+
+1. Das untere Ende der Zeichnung auf den Tisch legen, der Rest des Blechs steht
+   hinten über. Nullpunkt setzen und starten wie immer. Zuerst werden die zwei
+   Kreuze für den nächsten Abschnitt graviert, dann wird geschnitten.
+2. Blech nach vorn schieben. Die Karte **Großformat** sagt, wie weit ungefähr.
+3. **Zum Kreuz fahren** halten: Der Kopf fährt hin und das Rotlicht geht an. Den
+   Punkt mit den Pfeiltasten genau auf das linke Kreuz stellen; Z vorsichtig nach
+   unten macht ihn feiner. Dann **Linkes Kreuz hier übernehmen** halten. Beim
+   CO₂-Laser schaltet OpenLaser das Rotlicht nicht, nimm dort das am Kopf.
+4. Mit dem rechten Kreuz genauso. Jetzt sind Lage und Drehung des Blechs bekannt,
+   der Schnitt dreht sich mit. Die Karte zeigt, ob der Abstand der Kreuze stimmt;
+   ist er mehr als 1 mm daneben, wird das Kreuz nicht angenommen.
+5. **Links prüfen** und **Rechts prüfen** fahren zur Kontrolle noch einmal hin.
+   Dann starten. So geht es weiter bis zum letzten Abschnitt.
+
+- **Pause** und **Fortsetzen** gehen wie sonst. Nach **Stopp** beginnt der
+  Abschnitt beim nächsten Start von vorn.
+- Unter **⋯**: **Letzten Abschnitt nochmal schneiden**, solange das Blech noch
+  liegt, **Dieser Abschnitt ist schon geschnitten** und **Neues Blech**.
+- Was geschnitten ist und wo das Blech liegt, weiß OpenLaser auch nach einem
+  Neustart noch. Hat sich das Blech bewegt: **Beide Kreuze neu suchen**.
+- Wie gut die Schnitte an den Grenzen zusammenpassen, hängt davon ab, wie genau
+  der Punkt auf den Kreuzen steht. Erst an Abfall probieren.
 
 ## 6. Material und Gas
 

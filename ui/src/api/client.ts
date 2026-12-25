@@ -8,7 +8,7 @@ import type {
 } from './index';
 import { server } from '../stores/server.svelte';
 import type { SheetPage, SheetView, SaveRemnant, NestSheetPreview, CorrectionView, CorrectionChange, NestRequest, NestView, StockChoice } from './index';
-import type { LayerChange, NewStock, SheetSize, StockChange } from './index';
+import type { LayerChange, NewStock, SectionsChange, SheetSize, StockChange } from './index';
 import type { Contour, PlacementChange, RepairView, ImportOptions, ImportReview, Move } from './index';
 import type { Calibration, FlowEstimate, GasCosts, GasKind, Nozzle, RunRecord } from './index';
 import type { ManualCut } from './bindings/ManualCut';
@@ -82,7 +82,7 @@ const machineFileQuery = (name: string, expected?: string): string =>
 /** The machine actions the server accepts. */
 export type MachineAction =
   | 'pulse' | 'gas-test' | 'gas-calibration' | 'table' | 'connect' | 'cancel' | 'disconnect' | 'home' | 'calibrate' | 'follow' | 'raise-head' | 'jog' | 'go-origin'
-  | 'go-xy' | 'frame' | 'release' | 'heartbeat' | 'outputs' | 'mode' | 'relieve' | 'run' | 'resume' | 'hold' | 'stop';
+  | 'go-xy' | 'go-cross' | 'pointer' | 'frame' | 'release' | 'heartbeat' | 'outputs' | 'mode' | 'relieve' | 'run' | 'resume' | 'hold' | 'stop';
 
 /** What a sheet measurement by its edges asks for. */
 export type SheetShape = 'rectangle' | 'two_edges' | 'disc' | 'bore';
@@ -111,6 +111,10 @@ type MachineBody = {
   mode?: LaserMode;
   alarm?: number | null;
   xy?: [number, number];
+  /** The cross of a large job to drive to: the left one, 0, or the right one, 1. */
+  cross?: 0 | 1;
+  /** The red pointer on to stay, or off. */
+  on?: boolean;
   fast?: boolean;
 };
 
@@ -311,6 +315,8 @@ export const api = {
   removeBridge: (index: number) => draftPost<{ dropped: number }>('/api/draft/bridges/remove', { index }),
   /** Moves shapes between layers, names a layer, or chooses how a layer is cut; one undo step. */
   changeLayers: (change: LayerChange, revision?: number) => draftPost('/api/draft/layers', change, revision),
+  /** Divides a job longer than the table into sections, or says how far the sheet under way has got. */
+  changeSections: (change: SectionsChange) => draftPost('/api/draft/sections', change),
   /** Moves, turns or mirrors placed contours by `matrix`, applied after what they have; `null` puts them back. */
   transform: (contours: number[], matrix: Transform | null, revision?: number) => draftPost('/api/draft/transform', { contours, matrix }, revision),
   /** Puts drawing contours on the sheet as one more copy; their indices. */

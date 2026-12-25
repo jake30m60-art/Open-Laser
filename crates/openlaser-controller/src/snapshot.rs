@@ -61,6 +61,10 @@ pub struct Snapshot {
     pub capacity: u32,
     /// When the first read began; feedback age includes the whole capture.
     pub taken: Instant,
+    /// Outputs of the standard bank switched on to stay while the operator
+    /// aims the head by the pointer. Only an operator's own moves see them;
+    /// to everything else such an output is on like any other.
+    pub lit: u16,
 }
 
 impl Snapshot {
@@ -287,7 +291,7 @@ impl Snapshot {
     /// standard bank.
     #[must_use]
     pub fn outputs_off(&self, allowed: u16) -> bool {
-        self.status.outputs() & !allowed == 0 && self.status.extended_outputs() == 0
+        self.status.outputs() & !(allowed | self.lit) == 0 && self.status.extended_outputs() == 0
     }
 
     /// Whether X and Y report no speed and no motion phase.
@@ -384,6 +388,7 @@ impl Capture {
                     LinkError::Io("the FIFO capacity is below the vendor's minimum".into())
                 })?,
             taken: self.taken,
+            lit: 0,
         })
     }
     fn runtime_words(&self) -> Result<[u32; 120], LinkError> {
@@ -456,6 +461,7 @@ pub(crate) mod tests {
             pwm: [0; 2],
             capacity: 100_000,
             taken: Instant::now(),
+            lit: 0,
         }
     }
 

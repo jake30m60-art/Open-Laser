@@ -1,19 +1,22 @@
 <script lang="ts">
   // One quiet line above the way to the machine: what to do next. A tap goes there.
   import { untrack } from 'svelte';
+  import { frameOf } from '../lib/frame';
+  import { largerThanTable } from '../lib/sections';
   import { setupStep, type SetupStep } from '../lib/setup-step';
   import { server } from '../stores/server.svelte';
 
   let { onstep, disabled = false }: { onstep: (step: SetupStep) => void; disabled?: boolean } = $props();
   const draft = $derived(server.doc?.draft ?? null);
   const gate = $derived(server.doc?.readiness.compile);
+  const large = $derived(!!draft && !draft.sections && largerThanTable(server.canvasDraft?.preview, frameOf(server.doc!).bed));
   let step = $state<SetupStep | null>(null);
   let key = '';
   $effect.pre(() => {
-    const next = draft && setupStep(draft, !!gate?.ok, gate?.reason ?? null), job = draft?.key ?? '';
+    const next = draft && setupStep(draft, !!gate?.ok, gate?.reason ?? null, large), job = draft?.key ?? '';
     untrack(() => { if (next || job !== key) step = next; key = job; });
   });
-  const leads = $derived(!!step && ['part', 'material', 'layer'].includes(step.kind));
+  const leads = $derived(!!step && ['part', 'material', 'layer', 'large'].includes(step.kind));
 </script>
 
 <div class="setup-hint" role="status">

@@ -17,6 +17,7 @@
   import RunChip from '../components/RunChip.svelte';
   import HoldButton from '../components/HoldButton.svelte';
   import { onlyPart } from '../lib/job-parts';
+  import { sectionsOf, sectionStep } from '../lib/sections';
   import { simulation } from '../lib/simulation.svelte';
   import { withBusy } from '../lib/busy';
 
@@ -50,6 +51,9 @@
   const percent = $derived(total ? Math.min(100,Math.round(done / total * 100)) : 0);
   const outline = $derived(execution ? (retained ?? execution).compiled.moves.filter(m => m.kind === 'cut').map(m => m.points)
     : draft?.preview?.contours.flatMap(c => c.paths.filter(p => p.kind === 'cut').map(p => p.points)) ?? part?.outline ?? []);
+  /** A job longer than the table: which section is up. Its crosses are found under Controls. */
+  const sections = $derived(sectionsOf(draft));
+  const section = $derived(sectionStep(sections));
   /** The badge beside the title: what the loaded program is doing or will do. */
   const modeLabel = $derived.by(() => {
     if (!compiled) return '';
@@ -103,6 +107,9 @@
           </div>
         </div>
         <button class="phone-preview-button" aria-label={t("View toolpath")} onclick={() => review()}><Preview {outline} /></button>
+        {#if section}<button class="phone-section" onclick={controls}>
+          <span>{section.kind === 'finished' ? t('All {0} sections are cut', sections!.sections.length) : t('Section {0} of {1}', sections!.active + 1, sections!.sections.length)}{#if section.kind === 'find'}<small>{t('Find both crosses')}</small>{/if}</span><i class="ic ic-arrow-right"></i>
+        </button>{/if}
         {#if compiled}
           <div class="phone-progress">
             <div>
@@ -149,6 +156,9 @@
   .phone-run-title { display:flex; align-items:center; justify-content:space-between; gap:12px; }
   .phone-run-title :global(.run-chip) { flex:0 1 auto; min-width:0; }
   .values-toggle { min-height:44px; min-width:44px; padding:0 8px; border:0; background:transparent; color:var(--accent); font:inherit; font-size:var(--t-sm); cursor:pointer; }
+  .phone-section { width:100%; display:flex; align-items:center; gap:12px; min-height:48px; margin-top:12px; padding:8px 12px; border:1px solid var(--accent); border-radius:12px; background:transparent; color:var(--ink); font:inherit; font-size:var(--t-base); font-weight:600; text-align:left; cursor:pointer; }
+  .phone-section span { flex:1; min-width:0; }
+  .phone-section small { display:block; color:var(--ink-3); font-size:var(--t-sm); font-weight:400; }
   .phone-run-choice { display:flex; margin-bottom:12px; }
   .phone-run-choice button { flex:1; min-height:44px; }
   .phone-pause-position { padding:12px; border:1px solid var(--hold); border-radius:9px; font-size:var(--t-sm); line-height:1.5; }

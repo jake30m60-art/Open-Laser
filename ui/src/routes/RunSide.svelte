@@ -9,6 +9,7 @@
   import { onMount } from 'svelte';
   import { Hold } from '../lib/hold';
   import SheetPosition from '../components/SheetPosition.svelte';
+  import SectionsRun from '../components/SectionsRun.svelte';
   import WorkpieceAlignment from '../components/WorkpieceAlignment.svelte';
   import GoToXy from '../components/GoToXy.svelte';
   import HoldButton from '../components/HoldButton.svelte';
@@ -24,6 +25,8 @@
   const machine = $derived(doc.machine);
   const feedback = $derived(machine.feedback);
   const origin = $derived(doc.draft?.origin ?? null);
+  /** A large job under way: the crosses place the sheet, not the origin. */
+  const bySections = $derived(!!doc.draft?.sections?.started);
   const readiness = $derived.by(() => {
     if (access.canControl) return doc.readiness;
     const closed = { ok: false, reason: t('Take control to move the machine') };
@@ -79,7 +82,9 @@
   let goingTo = $state(false);
 
   // Why a control is unavailable is on the Run page's status line.
-  const originGate = $derived(readiness.position.ok && !origin ? { ok: false, reason: t('set a job origin first') } : readiness.position);
+  const originGate = $derived(!readiness.position.ok ? readiness.position
+    : bySections ? { ok: false, reason: t('The crosses place this sheet; its origin may lie off the table') }
+    : !origin ? { ok: false, reason: t('set a job origin first') } : readiness.position);
 
   const canJog = $derived(readiness.xy_jog.some(axis => axis.some(direction => direction.ok)));
   /** The head controller is following the sheet: the Follow button, or a cut. */
@@ -137,8 +142,12 @@
       <span>{t("You can move the head. Resume returns to this saved position.")}</span>
     </div>
   {/if}
-  {#if !machine.program || !['running', 'finishing', 'held'].includes(machine.program.state)}<SheetPosition compact />{/if}
-  <WorkpieceAlignment />
+  {#if !machine.program || !['running', 'finishing', 'held'].includes(machine.program.state)}
+    <SectionsRun />
+    <!-- A sheet that is pushed on is placed by its crosses alone. -->
+    {#if !bySections}<SheetPosition compact />{/if}
+  {/if}
+  {#if !bySections}<WorkpieceAlignment />{/if}
   <div class="dro">
     {#each [['X', 0], ['Y', 1], ['Z', 2]] as [name, i]}
       {@const reading = work ? distance(work[i as number]!) : '—'}

@@ -17,6 +17,10 @@ describe('the next step of a job being prepared', () => {
     expect(setupStep(job({ layers }), false, null)).toMatchObject({ kind: 'layer', layer: 'BEND' });
     expect(kind({ layers: [layers[0], { ...layers[1], output: false }] })).toBe('ready');
   });
+  it('sends a job longer than the table to the tool that divides it', () => {
+    expect(setupStep(job(), true, null, true)?.kind).toBe('large');
+    expect(setupStep(job({ recipe: null }), true, null, true)?.kind).toBe('material');
+  });
   it('says what is wrong, and nothing while the paths are worked out', () => {
     expect(kind({ error: 'contours 1 and 2 cross' })).toBe('problem');
     expect(kind({}, false, 'an operation is being prepared')).toBe('problem');

@@ -283,9 +283,12 @@ impl Pendant {
                 self.release(shared).await;
                 // Go origin let go before it homed: a short press.
                 if self.origin_held.take().is_some() && event == Event::Released {
-                    let went = match gate(shared, |r| r.position.clone()).await {
-                        Ok(()) => machine::go_origin(shared, false).await,
-                        Err(error) => Err(error),
+                    // A pushed sheet is found by its crosses, not its origin.
+                    let cross = shared.lock().await.cross_to_go();
+                    let went = match (gate(shared, |r| r.position.clone()).await, cross) {
+                        (Ok(()), Some(mark)) => machine::go_cross(shared, mark).await,
+                        (Ok(()), None) => machine::go_origin(shared, false).await,
+                        (Err(error), _) => Err(error),
                     };
                     if let Err(error) = went {
                         shared.lock().await.note(format!("Pendant: {error}"), true);
@@ -376,7 +379,19 @@ impl Pendant {
                 let table = TableRequest { positive: key == Key::ZUp, speed_mm_s: TABLE_MM_S };
                 self.hold(shared, Held::Table(table)).await?;
             }
-            (Key::RedLight, _) => self.hold(shared, Held::Output(OutputRequest::Pointer)).await?,
+            // While a cross of a large job is looked for, the light stays on
+            // until pressed again: the head is moved with it.
+            (Key::RedLight, _) => {
+                let (aiming, lit) = {
+                    let c = shared.lock().await;
+                    (c.cross_to_find().is_some(), c.machine.state().light)
+                };
+                if aiming || lit {
+                    machine::pointer(shared, !lit).await?;
+                } else {
+                    self.hold(shared, Held::Output(OutputRequest::Pointer)).await?;
+                }
+            }
             (Key::Shutter, _) => self.hold(shared, Held::Output(OutputRequest::Shutter)).await?,
             (Key::Blow, _) => {
                 let (selector, pressure) = shared.lock().await.recipe_gas()?;
@@ -640,6 +655,12 @@ async fn gate(
 /// fixed placement keeps the new machine position, any other takes the head
 /// for this run.
 async fn set_origin_here(shared: &Shared) -> crate::Result<()> {
+    // On a pushed sheet the key takes the cross the head stands on.
+    let cross = shared.lock().await.cross_to_find();
+    if let Some(mark) = cross {
+        return crate::sections::change(shared, crate::sections::SectionsChange::Found { mark })
+            .await;
+    }
     let (change, revision) = {
         let c = shared.lock().await;
         let doc = c.document();

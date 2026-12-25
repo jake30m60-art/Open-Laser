@@ -7,6 +7,7 @@
   import { server } from '../stores/server.svelte';
   import { osk } from '../lib/osk.svelte';
   import { explain, fmt } from '../lib/format';
+  import { plain } from '../lib/plain';
   import type { RecoveryChange } from '../api';
   let { onresume, reviewing = false }: { onresume: () => void; reviewing?: boolean } = $props();
   const doc = $derived(server.doc!);
@@ -175,7 +176,7 @@
         disabled={busy || !clearance || !selected || !doc.readiness.jog.ok}
         onclick={confirmPosition}>{t("Confirm restart position")}</button>
     {/if}
-    {#if recovery.problem || error}<p role="alert" class="recovery-error">{error || recovery.problem}</p>{/if}
+    {#if recovery.problem || error}<p role="alert" class="recovery-error">{error || plain(recovery.problem).text}</p>{/if}
   </div>
   <div class="recovery-footer">
     {#if page === 'main' && recovery.ready}

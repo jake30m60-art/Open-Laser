@@ -19,7 +19,7 @@ use openlaser_controller::session::Quality;
 use openlaser_controller::simulator::{Control, Fault, Simulator};
 use openlaser_controller::state::{Connection, ProgramState};
 use openlaser_controller::streaming::{Ending, Program};
-use openlaser_controller::{Error, Machine};
+use openlaser_controller::{Error, Light, Machine};
 use openlaser_core::LaserMode;
 use openlaser_protocol::records::{self, PulsedFields, Record};
 use openlaser_protocol::requests::{self, OutputBank, Write};
@@ -502,6 +502,53 @@ async fn jogs_follow_the_limits_and_the_heartbeat() {
         ]
     );
     assert!(control.view().position_mm[1] < 100.);
+}
+
+/// The pointer switched on to stay lights the operator's own moves and is no
+/// obstacle to them. Everything else switches it off first: a run before its
+/// first write, another output, Stop.
+#[tokio::test]
+async fn the_pointer_stays_on_for_aiming_and_goes_off_before_anything_else() {
+    let (_simulator, control, machine) = homed().await;
+    let port = |port| Light {
+        on: requests::digital_output(port, true).unwrap(),
+        off: requests::digital_output(port, false).unwrap(),
+    };
+    let lit = || control.view().outputs & 0x20 != 0;
+    machine.light(port(6), true).await.expect("on");
+    assert!(machine.state().light && lit());
+    machine.travel(step([10_000, 0], false)).await.expect("a step");
+    machine.travel(step([0, 10_000], false)).await.expect("another");
+    machine.light(port(6), true).await.expect("on again");
+    assert!(machine.state().light && lit());
+    control.clear_writes();
+    let ending = machine.run(program(&machine, 250, 0.1)).await.expect("run");
+    assert_eq!(ending, Ending::Completed);
+    assert!(!machine.state().light && !lit());
+    let writes = words(&control.take_writes());
+    assert_eq!(writes[0], port(6).off.words, "off before the run's first write");
+
+    machine.light(port(6), true).await.expect("on");
+    let gas = Plan {
+        name: "gas".into(),
+        on: vec![sequences::Step::Write(requests::digital_output(3, true).unwrap())],
+        off: vec![requests::digital_output(3, false).unwrap()],
+        lease: Duration::from_millis(200),
+        duration: Some(Duration::from_millis(50)),
+    };
+    machine.outputs(gas).await.expect("a short gas test");
+    assert!(!machine.state().light && !lit());
+
+    machine.light(port(6), true).await.expect("on");
+    machine.stop().await.expect("stop");
+    assert!(!machine.state().light && !lit());
+
+    machine.light(port(6), true).await.expect("on");
+    machine.light(port(6), false).await.expect("off");
+    assert!(!machine.state().light && !lit());
+    // Only one output of the bank the moves watch can be left on.
+    let refused = machine.light(port(20), true).await;
+    assert!(matches!(refused, Err(Error::Refused(_))), "{refused:?}");
 }
 
 /// A run resets the counter, clears the FIFO, uploads with consecutive

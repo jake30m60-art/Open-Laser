@@ -42,7 +42,7 @@
     sheets: draft.sheets?.pages.length ?? 1,
     partsPerSheet: draft.sheets ? draft.sheets.pages.map((p, i) => (i === draft.sheets!.active ? draft.groups.length : p.parts ?? null)) : [draft.groups.length],
     active: draft.sheets?.active ?? 0,
-    seconds: draft.compiled.seconds,
+    seconds: draft.compiled.whole?.seconds ?? draft.compiled.seconds,
     gas: doc.gas.estimate?.cost ?? null,
     used: !noSheet && draft.preview?.bounds ? { minX: draft.preview.bounds.min.x, minY: draft.preview.bounds.min.y, maxX: draft.preview.bounds.max.x, maxY: draft.preview.bounds.max.y } : null,
   }, {

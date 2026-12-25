@@ -18,11 +18,11 @@ touch-first CNC interface and adapted for a laser.
    `components/HoldButton.svelte`, which reads the setting at every press. A
    tap does nothing but say "Press and hold".
    - Held for 1 s: Start, Resume, the checklist's Start, Home, Go origin,
-     Calibrate, Frame, move to restart, checklist and postflight moves, gas
-     tests, the laser pulse, an alarm relief that moves an axis, and the laser
-     mode switch.
-   - Held for 0.75 s: Set origin, Absolute positioning, and checklist actions
-     that set the origin.
+     Calibrate, Frame, move to restart, checklist and postflight moves, going to
+     a cross of a large job, the red light on, gas tests, the laser pulse, an
+     alarm relief that moves an axis, and the laser mode switch.
+   - Held for 0.75 s: Set origin, Absolute positioning, taking a cross of a
+     large job, and checklist actions that set the origin.
 2. **Fire once, at the threshold.** The action runs the moment the hold
    completes, while the finger is still down, never again on release. Nothing
    ever fires later by itself: no tap-to-arm countdowns.

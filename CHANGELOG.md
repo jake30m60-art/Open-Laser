@@ -4,6 +4,17 @@ Versions use Semantic Versioning, with prerelease identifiers for alpha builds.
 
 ## Unreleased
 
+- **Large format**: a drawing longer than the table is divided into sections
+  that are cut one after another, the sheet pushed on between them. Boundaries go
+  where little is cut and can be dragged. Two crosses engraved in the waste, both
+  exactly on one line across the table, give the sheet's place and angle for the
+  next section: put the red light on each and hold a button. It stays one job,
+  with one time, cost and entry in the cut history. Tested with the simulator only: try it
+  on scrap first.
+- **Several cutting passes** cut only what is cut through. Engraved and marked
+  layers of the same job used to be run as often as the cuts.
+- **Pause in a contour cut in several passes** goes on in the round it stopped
+  in. The place counted as several, one for each round, and Resume stayed locked.
 - OpenLaser **starts in Prepare**, with the job that was open or with nothing,
   ready to sketch. The open job stays, also over a restart, until it is cleared
   or another one is opened; small series are cut without saving anything.

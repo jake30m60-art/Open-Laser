@@ -22,6 +22,7 @@ use openlaser_core::geometry::{Bounds, Contour, Curve, Drawing, Placed, Point, T
 use openlaser_core::grouping::Grouping;
 use openlaser_core::nesting::{NestStock, Nesting};
 use openlaser_core::toolpath::{LeadRole, PreparedSegment, SegmentProcess, Toolpath};
+use openlaser_library::sections::Sections;
 use openlaser_library::{Anchor, Id, JobDrawing, Recipe};
 use openlaser_prep::simplify::same_path;
 use openlaser_protocol::records::{self, Record};
@@ -91,6 +92,12 @@ pub struct Draft {
     /// cut stays where it lies, so the origin stands for all of it.
     #[serde(skip)]
     pub(crate) layout: Option<Bounds>,
+    /// The travel of X and Y, as the coordinator knows it.
+    #[serde(skip)]
+    pub(crate) travel: Option<[[f64; 2]; 2]>,
+    /// The sections, as the last preparation worked them out.
+    #[serde(skip)]
+    pub(crate) sections_worked: Option<Arc<crate::sections::Worked>>,
     /// Source contour count for implicit placements in older saved jobs.
     #[serde(default)]
     pub source_count: usize,
@@ -189,6 +196,10 @@ pub struct Snapshot {
     /// the machine paths turn by it about the sheet corner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sheet_angle_deg: Option<f64>,
+    /// How a job longer than the Y travel is cut in sections, and how far
+    /// the sheet under way has got.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sections: Option<Sections>,
     /// Operator checklist policy, saved with the job.
     pub preflight: openlaser_library::preflight::JobPreflight,
     /// Where the features came from.
@@ -369,6 +380,7 @@ impl Draft {
                 origin_point: None,
                 sheet_corner: None,
                 sheet_angle_deg: None,
+                sections: None,
                 grouping: Grouping::default(),
                 features: Features::default(),
                 recipe: None,
@@ -388,6 +400,8 @@ impl Draft {
             stock_outline: Vec::new(),
             stock_cutouts: Vec::new(),
             layout: None,
+            travel: None,
+            sections_worked: None,
             source_count: contours,
             saved_base: None,
             sources: None,
@@ -433,9 +447,12 @@ impl Draft {
         let matching = crate::correspondence::matching(drawing, &self.current.placed, &automatic);
         let features = self.calibrated_features(&automatic);
         self.groups = self.current.grouping.resolve(automatic);
-        match prepare(drawing, &self.current.placed, &features).and_then(|prepared| {
-            crate::nesting::check_prepared(drawing, self, &prepared)?;
-            Ok(prepared)
+        self.sections_worked = None;
+        let laid = lay(drawing, &self.current.placed, &features);
+        match laid.and_then(|laid| {
+            let whole = finish(&laid, &self.current.placed)?;
+            crate::nesting::check_prepared(drawing, self, &whole)?;
+            self.sectioned(drawing, &features, laid, whole)
         }) {
             Ok(mut prepared) => {
                 let preview = Arc::make_mut(&mut prepared.preview);
@@ -459,7 +476,7 @@ impl Draft {
                 }
                 Arc::make_mut(&mut prepared.preview).rasters = self.raster_views();
                 join_groups(&mut self.groups, &prepared.preview.contours);
-                self.preview = Some(prepared.preview.clone());
+                self.preview = Some(crate::sections::without_crosses(&prepared.preview));
                 self.prepared = Some(Arc::new(prepared));
                 self.error = None;
             }
@@ -502,7 +519,7 @@ impl Draft {
 
     /// A machine point turned with a sheet measured at an angle, about its
     /// corner; `sense` −1 turns it back.
-    fn turned(&self, at: [f64; 2], sense: f64) -> [f64; 2] {
+    pub(crate) fn turned(&self, at: [f64; 2], sense: f64) -> [f64; 2] {
         match (self.current.sheet_angle_deg, self.current.sheet_corner) {
             (Some(angle), Some(corner)) if angle != 0. => {
                 let (sin, cos) = (sense * angle).to_radians().sin_cos();
@@ -579,6 +596,15 @@ impl Draft {
     }
 
     fn step(&mut self, back: bool) -> Result<()> {
+        // A sheet cut in part keeps its place and progress through Undo.
+        let under_way = self.current.sections.clone().filter(|s| s.started);
+        let next = if back { self.past.last() } else { self.future.last() };
+        if under_way.is_some() && next.is_some_and(|s| s.sections.is_none()) {
+            return Err(crate::Error::Refused(
+                "a section of this sheet is already cut; start a new sheet first".into(),
+            ));
+        }
+        let placed = self.current.clone();
         let snapshot = if back { self.past.pop() } else { self.future.pop() }.ok_or_else(|| {
             crate::Error::Refused(if back { "nothing to undo" } else { "nothing to redo" }.into())
         })?;
@@ -590,6 +616,17 @@ impl Draft {
         }
         let snapshot = Arc::unwrap_or_clone(snapshot);
         self.load_snapshot(snapshot);
+        if let (Some(kept), Some(sections)) = (under_way, &mut self.current.sections) {
+            sections.keep_progress(&kept);
+            self.current.placement = placed.placement;
+            self.current.sheet_offset = placed.sheet_offset;
+            self.current.sheet_corner = placed.sheet_corner;
+            self.current.sheet_angle_deg = placed.sheet_angle_deg;
+            self.current.anchor = placed.anchor;
+            self.current.origin_point = placed.origin_point;
+        } else if let Some(sections) = &mut self.current.sections {
+            *sections = sections.design();
+        }
         Ok(())
     }
 
@@ -619,6 +656,7 @@ impl Draft {
                     || self.current.origin_point != base.origin_point
                     || self.current.sheet_corner != base.sheet_corner
                     || self.current.sheet_angle_deg != base.sheet_angle_deg
+                    || self.current.sections.as_ref().map(Sections::design) != base.sections
                     || self.current.preflight != base.preflight
                     || self.current.placed
                         != if base.placed.is_empty() {
@@ -1077,6 +1115,7 @@ impl Draft {
             origin_point: self.current.origin_point,
             sheet_corner: self.current.sheet_corner,
             sheet_angle_deg: self.current.sheet_angle_deg,
+            sections: self.sections_view(),
             dock: self.anchor_point(),
             past: self.past.len(),
             future: self.future.len(),
@@ -1280,6 +1319,59 @@ impl Draft {
                 })
             })
             .collect()
+    }
+
+    /// The active section of a divided job; the whole of any other.
+    fn sectioned(
+        &mut self,
+        drawing: &Drawing,
+        features: &Features,
+        laid: Laid,
+        whole: Prepared,
+    ) -> Result<Prepared> {
+        let Some(sections) = self.current.sections.clone() else { return Ok(whole) };
+        if self.current.sheets.is_some() {
+            return Err(crate::Error::Refused(
+                "large format works with one sheet; this job has several".into(),
+            ));
+        }
+        let options = crate::sections::options(self, &sections);
+        // What is left out of a selection may not be fit to be prepared.
+        let all = features.only_contours.is_some().then(|| {
+            let all = Features { only_contours: None, ..features.clone() };
+            lay(drawing, &self.current.placed, &all).ok().map(|laid| laid.toolpath)
+        });
+        let (mut worked, parts) = crate::sections::work_out(
+            laid.toolpath,
+            all.flatten(),
+            laid.sheet,
+            &options,
+            &sections,
+        )?;
+        let up = sections.active.min(parts.len() - 1);
+        if let Some(s) = &mut self.current.sections {
+            s.active = up;
+        }
+        let shown = Arc::unwrap_or_clone(whole.preview);
+        // The origin stands for the whole drawing, whichever section is cut.
+        self.layout = self.layout.or(shown.bounds);
+        worked.rest = parts
+            .iter()
+            .enumerate()
+            .map(|(i, part)| Ok((i, prepared_as(part, shown.bounds, &self.current.placed)?)))
+            .collect::<Result<_>>()?;
+        let (_, mut part) = worked.rest.remove(up);
+        let regions = |region: &PreviewContour| {
+            parts[up]
+                .contours
+                .iter()
+                .any(|c| region.sources.first().is_some_and(|s| c.sources.contains(s)))
+        };
+        let preview = Arc::make_mut(&mut part.preview);
+        preview.source_contours = shown.source_contours;
+        preview.engraving_regions = shown.engraving_regions.into_iter().filter(regions).collect();
+        self.sections_worked = Some(Arc::new(worked));
+        Ok(part)
     }
 
     /// The placed contours prepared as they lie, without shared edges and
@@ -1582,10 +1674,29 @@ pub(crate) fn engrave_images(features: &mut Features, layers: &[String]) {
 /// own coordinates, so they are placed with their contours, and shapes
 /// take the layers the operator moved them to.
 pub fn prepare(drawing: &Drawing, placed: &[Placed], features: &Features) -> Result<Prepared> {
+    let laid = lay(drawing, placed, features)?;
+    finish(&laid, placed)
+}
+
+/// A drawing on the sheet and the toolpath it gives.
+struct Laid {
+    sheet: Drawing,
+    features: Features,
+    toolpath: Toolpath,
+}
+
+fn lay(drawing: &Drawing, placed: &[Placed], features: &Features) -> Result<Laid> {
     let drawing = crate::layers::relayered(drawing, &features.layer_edits);
     let sheet = place(&drawing, placed);
     let features = placed_bridges(&sheet, features, placed)?;
     let toolpath = openlaser_prep::prepare(&sheet, &features)?;
+    Ok(Laid { sheet, features, toolpath })
+}
+
+/// The whole toolpath for the compiler, and for the canvas what it shows
+/// besides: the drawing's own contours and the engraved areas.
+fn finish(laid: &Laid, placed: &[Placed]) -> Result<Prepared> {
+    let Laid { sheet, features, toolpath } = laid;
     let bounds = if let Some(ids) = &features.only_contours {
         Drawing {
             contours: sheet
@@ -1600,14 +1711,20 @@ pub fn prepare(drawing: &Drawing, placed: &[Placed], features: &Features) -> Res
     } else {
         sheet.bounds()
     };
-    let mut display = preview(&toolpath, bounds);
-    display.source_contours = Some(plain(&sheet).contours);
-    display.engraving_regions = area_boundaries(&sheet, &features);
+    let mut prepared = prepared_as(toolpath, bounds, placed)?;
+    let display = Arc::make_mut(&mut prepared.preview);
+    display.source_contours = Some(plain(sheet).contours);
+    display.engraving_regions = area_boundaries(sheet, features);
+    Ok(prepared)
+}
+
+/// A toolpath as the compiler and the canvas take it.
+fn prepared_as(toolpath: &Toolpath, bounds: Option<Bounds>, placed: &[Placed]) -> Result<Prepared> {
     Ok(Prepared {
-        contours: contours(&toolpath),
+        contours: contours(toolpath),
         film: toolpath.contours.iter().map(|c| film_runs(&c.film)).collect(),
         shift: [0.; 2],
-        preview: Arc::new(display),
+        preview: Arc::new(preview(toolpath, bounds)),
         instances: Arc::new(
             toolpath
                 .contours
@@ -1957,6 +2074,11 @@ fn polyline(curves: &[Curve], arc_steps: impl Fn(f64) -> usize) -> Vec<[f64; 2]>
     points
 }
 
+/// Curves as a polyline, fine enough to be told apart on the canvas.
+pub(crate) fn outline_of(curves: &[Curve]) -> Vec<[f64; 2]> {
+    polyline(curves, |_| 48)
+}
+
 /// Every contour of a drawing as a polyline, for thumbnails.
 #[must_use]
 pub fn outline(drawing: &Drawing, arc_steps: usize) -> Vec<Vec<[f64; 2]>> {
@@ -2036,7 +2158,8 @@ pub const ENGRAVING_ACCELERATION: f64 = 1500.;
 /// The shortest ramp an engraving turn takes by default, in seconds.
 pub const ENGRAVING_ACCELERATION_TIME: f64 = 0.3;
 
-fn is_engraving(recipe: &Recipe) -> bool {
+/// Whether a recipe marks the surface instead of cutting through.
+pub(crate) fn is_engraving(recipe: &Recipe) -> bool {
     recipe.attributes.get("OpenLaserProcess").is_some_and(|p| p == "engrave")
 }
 
@@ -2205,6 +2328,7 @@ pub(crate) fn summary(
         moves: moves(program),
         usage: pass_usage.total.clone(),
         pass_usage: Arc::new(pass_usage),
+        whole: None,
     }
 }
 

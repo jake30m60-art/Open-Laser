@@ -10,6 +10,7 @@ use crate::coordinator::{Coordinator, Shared};
 use crate::document::JobView;
 use crate::draft::Draft;
 use crate::{Error, Result};
+use openlaser_library::sections::Sections;
 use openlaser_library::{Id, Job, Library};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -522,6 +523,7 @@ impl Draft {
             origin_point: self.current.origin_point,
             sheet_corner: self.current.sheet_corner,
             sheet_angle_deg: self.current.sheet_angle_deg,
+            sections: None,
             favourite: false,
             created: 0,
             updated: 0,
@@ -541,6 +543,7 @@ impl Draft {
         job.origin_point = self.current.origin_point;
         job.sheet_corner = self.current.sheet_corner;
         job.sheet_angle_deg = self.current.sheet_angle_deg;
+        job.sections = self.current.sections.as_ref().map(Sections::design);
         job.preflight.clone_from(&self.current.preflight);
         job.nesting.clone_from(&self.current.nesting);
         job.correction.clone_from(&self.current.correction);
@@ -571,6 +574,12 @@ impl Draft {
         self.current.origin_point = job.origin_point;
         self.current.sheet_corner = job.sheet_corner;
         self.current.sheet_angle_deg = job.sheet_angle_deg;
+        let before = std::mem::replace(&mut self.current.sections, job.sections.clone());
+        if let (Some(sections), Some(before)) = (&mut self.current.sections, before)
+            && before.started
+        {
+            sections.keep_progress(&before);
+        }
         self.current.preflight.clone_from(&job.preflight);
         self.current.nesting.clone_from(&job.nesting);
         self.current.correction.clone_from(&job.correction);

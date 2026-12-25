@@ -160,6 +160,7 @@ pub fn router(shared: Shared, ui_dir: std::path::PathBuf, cad_dir: std::path::Pa
         .route("/api/draft/origin-point", post(set_origin_point))
         .route("/api/draft/sheet-origin", post(set_sheet_origin))
         .route("/api/sheet-cuts/clear", post(clear_sheet_cuts))
+        .route("/api/draft/sections", post(change_sections))
         .route("/api/draft/compile", post(compile))
         .route("/api/draft/save", post(save_job))
         .merge(machine_actions::routes())
@@ -1305,6 +1306,17 @@ async fn set_sheet_origin(
     edit(&shared, Some(v.revision), |c| {
         c.set_sheet_corner(request.at, request.clear, request.angle_deg)?;
         Ok(Value::Null)
+    })
+    .await
+}
+
+async fn change_sections(
+    State(shared): State<Shared>,
+    Json(change): Json<crate::sections::SectionsChange>,
+) -> Reply {
+    edit(&shared, None, |c| {
+        c.change_sections(change)?;
+        Ok(json!({}))
     })
     .await
 }

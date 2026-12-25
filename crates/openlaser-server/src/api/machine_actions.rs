@@ -31,6 +31,10 @@ struct MachineRequest {
     measure: Option<crate::edge_search::MeasureRequest>,
     #[serde(default)]
     fast: bool,
+    /// The cross of a large job to drive to: the left one, 0, or the right.
+    cross: Option<usize>,
+    /// Whether the red pointer is switched on to stay.
+    on: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -78,6 +82,8 @@ pub(super) fn routes() -> Router<Shared> {
         .route("/api/machine/gas-calibration", post(gas_calibration))
         .route("/api/machine/go-origin", post(go_origin))
         .route("/api/machine/go-xy", post(go_xy))
+        .route("/api/machine/go-cross", post(go_cross))
+        .route("/api/machine/pointer", post(pointer))
         .route("/api/machine/measure-sheet", post(measure_sheet))
         .route("/api/machine/release", post(release))
         .route("/api/machine/heartbeat", post(heartbeat))
@@ -190,6 +196,20 @@ async fn go_xy(State(shared): State<Shared>, body: Body) -> Reply {
     let request = input(&shared, body)?;
     let xy = request.xy.ok_or_else(|| Error::Request("Go to X/Y needs a target".into()))?;
     machine::go_xy(&shared, xy).await?;
+    Ok(ok())
+}
+
+async fn go_cross(State(shared): State<Shared>, body: Body) -> Reply {
+    let request = input(&shared, body)?;
+    let mark = request.cross.ok_or_else(|| Error::Request("which cross is missing".into()))?;
+    machine::go_cross(&shared, mark).await?;
+    Ok(ok())
+}
+
+async fn pointer(State(shared): State<Shared>, body: Body) -> Reply {
+    let request = input(&shared, body)?;
+    let on = request.on.ok_or_else(|| Error::Request("on or off is missing".into()))?;
+    machine::pointer(&shared, on).await?;
     Ok(ok())
 }
 

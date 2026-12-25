@@ -28,6 +28,7 @@ on a working controller connection and is not a replacement for it.
 - [Repair a drawing](#repair-a-drawing)
 - [Layers](#layers)
 - [Nest parts and reuse a remnant](#nest-parts-and-reuse-a-remnant)
+- [Large format: longer than the table](#large-format-longer-than-the-table)
 - [Pause, resume, stop and restart](#pause-resume-stop-and-restart)
 - [Materials and process settings](#materials-and-process-settings)
 - [Settings and checklists](#settings-and-checklists)
@@ -444,6 +445,70 @@ saved job as cut creates an operator-reported record, identified as such.
 The software does not automatically locate a remnant on the bed. Match its
 physical orientation, set the origin, allow suitable remnant clearance and frame
 the new layout before cutting.
+
+## Large format: longer than the table
+
+A drawing longer than the machine's Y travel is cut in sections, and the sheet
+is pushed on between them. It stays one job. Two engraved crosses tell where the
+sheet lies after each push.
+
+Its accuracy has been tested against the controller simulator only. On the
+machine it is as good as the red light is put on the crosses: try it on scrap.
+
+### Divide the drawing
+
+Open **Large format** in Setup and press **Divide into sections**. When the long
+side lies along X the button reads **Turn and divide**. The other side must fit
+the table's X.
+
+- **Sections.** Each is at first at most 100 mm shorter than the machine's Y
+  travel. Boundaries go where few contours cross, on straight stretches and away
+  from corners. A contour that fits a section is cut there whole; a
+  longer one is divided at the boundary, its pieces overlapping a little and
+  starting and ending in the waste. Tap a section to see it with its leads.
+- **Move them.** Drag a boundary up or down in the drawing, or a whole section
+  by its number, or type where a boundary lies. A section never gets longer than
+  the machine reaches. **Place the boundaries automatically** takes that back.
+- **Crosses.** They lie in the waste past each boundary, one left and one right,
+  far apart and exactly on one line across the table. **Left** and **Right** put
+  one elsewhere, and the other one follows to the same height.
+- **Engraving the crosses.** Choose an engraving recipe or set height, duty
+  cycle, peak, frequency, speed and pressure for this job only. Nozzle, focus and gas
+  are the cut's, so nothing is changed over. On fiber, a low height gives a fine
+  line.
+- **More** has the longest section, the overlap, how much free sheet lies around
+  the drawing for the crosses, and their size.
+
+Time, length, pierces and cost are those of the whole job.
+
+### Cut the sections
+
+1. Lay the lower end of the drawing on the table; the rest of the sheet stands
+   out at the back. Set the origin and start as always. The two crosses for the
+   next section are engraved first, then the section is cut.
+2. Push the sheet to the front. The **Large format** card on Run says how far,
+   roughly.
+3. Hold **Go to the cross**: the head drives there and the red light comes on. Put
+   it exactly on the left cross with the jog keys; lowering Z carefully makes the
+   spot finer. Hold **Take the left cross here**, then do the same with the right
+   one. A laser without an output for its red light is not lit by OpenLaser: use
+   the light at the head.
+4. The sheet's place and angle are known now, and the cut turns along. The card
+   shows how far off level the crosses lie, and whether they are as far apart as
+   engraved. More than 1 mm off, the second cross is refused.
+5. **Check left** and **Check right** go to both once more. Then start, and go on
+   like this to the last section.
+
+Nothing is cut before both crosses are found. A dry run and **Frame** work for
+the section that is up and do not count as cut. After **Stop** a section starts
+from its beginning again; Pause and Resume work as usual.
+
+The card's menu can cut the last section again as long as the sheet has not been
+moved on, take a section as cut, or begin a new sheet. Until then the division
+stays as it is. What is cut and where the sheet lies survive a restart of
+OpenLaser; if the sheet has moved, search both crosses again. A finished sheet is
+one entry in the cut history. With **Absolute** positioning the next sheet begins
+at the same place.
 
 ## Pause, resume, stop and restart
 

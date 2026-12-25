@@ -26,6 +26,20 @@ describe('an operator-owned Run viewport', () => {
     expect(center(view)).toEqual(position);
   });
 
+  it('shows a drawing longer than the bed whole', () => {
+    const view = new Viewport();
+    view.setLimit(bed); view.home(); view.resize(800, 500);
+    const whole = view.w;
+    view.fit({ minX: 0, minY: 0, maxX: 600, maxY: 3000 });
+    expect(view.h).toBeGreaterThan(3000);
+    expect(center(view)[1]).toBeCloseTo(-1500, 9);
+    // Zoomed in on it, the way back out is still open; the bed bounds it again after going home.
+    view.zoom(4); view.zoom(1 / 10);
+    expect(view.h).toBeGreaterThan(3000);
+    view.home(); view.zoom(1 / 10);
+    expect(view.w).toBeCloseTo(whole, 9);
+  });
+
   it('restores each sheet after leaving Run without reinitializing its camera', () => {
     const first = runView('viewport-test/sheet-1');
     first.view.setLimit(bed); first.view.home(); first.view.resize(800, 600);

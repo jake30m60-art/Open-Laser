@@ -13,6 +13,7 @@
   import NestPanel from './setup/NestPanel.svelte';
   import BendPanel from './setup/BendPanel.svelte';
   import SheetPanel from './setup/SheetPanel.svelte';
+  import SectionsPanel from './setup/SectionsPanel.svelte';
   import StartPanel from './setup/StartPanel.svelte';
   import EngravePanel from './setup/EngravePanel.svelte';
   import CreateText from '../components/CreateText.svelte';
@@ -32,7 +33,7 @@
   onDestroy(() => { ui.arranging = false; });
   let canvasPanel = $state<HTMLElement | null>(null);
   let settingsPanel = $state<HTMLElement | null>(null);
-  const picking = $derived(!!ui.picking || ui.nestPicking);
+  const picking = $derived(!!ui.picking || ui.nestPicking || !!ui.crossPicking);
   $effect(() => {
     if (compact && ui.setupPanel) settingsPanel?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   });
@@ -47,6 +48,7 @@
     { id: 'sheet', short: t("Sheet"), icon: 'ic-frame' },
     { id: 'engrave', short: t("Engrave"), icon: 'ic-tool-engrave' },
     { id: 'nest', short: t("Nest parts"), icon: 'ic-tool-nest' },
+    { id: 'sections', short: t("Large format"), icon: 'ic-tool-sections' },
     { id: 'bend', short: t("Bend relief"), icon: 'ic-tool-bend' },
   ];
   let texting = $state(false);
@@ -124,7 +126,7 @@
       on: () => ui.setupPanel === 'leadout', set: () => !!draft && toolbarOn(featureEdits.value(draft), 'leadout'), disabled: () => !draft, run: () => runTool('leadout'),
     }] as [string, Tool],
     ...EXTRA.map((t): [string, Tool] => [t.id, {
-      label: t.short, when: 'always', icon: t.icon, on: () => ui.setupPanel === t.id, disabled: () => !draft, run: () => runTool(t.id),
+      label: t.short, when: 'always', icon: t.icon, on: () => ui.setupPanel === t.id, set: () => t.id === 'sections' && !!draft?.sections, disabled: () => !draft, run: () => runTool(t.id),
     }]),
   ]));
 
@@ -152,6 +154,8 @@
     {#key ui.engravingSession}<EngravePanel {selectedContours} regions={engravingAreas} bind:pickMode={engraveMode} onclear={() => canvas?.clearSelection()} onfocus={source => canvas?.focusContour(source)} onremove={source => canvas?.removeEngraving(source)} />{/key}
   {:else if ui.setupPanel === 'sheet'}
     <SheetPanel />
+  {:else if ui.setupPanel === 'sections'}
+    <SectionsPanel />
   {:else if ui.setupPanel === 'bend'}
     <BendPanel />
   {:else if ui.setupPanel === 'nest'}

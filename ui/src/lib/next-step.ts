@@ -5,6 +5,7 @@
 // the machine is ready.
 import type { Document, Preview } from '../api';
 import { frameOf } from './frame';
+import { sectionStep } from './sections';
 import type { Box } from './svg';
 
 /** Feedback older than this is not trusted for readiness (twenty 50 ms polls). */
@@ -20,12 +21,20 @@ export function nextStep(doc: Document): string | null {
   if (!machine.session.homed || !feedback.referenced.every(Boolean)) return 'Next: home XY';
   const head = doc.bindings?.head_enabled ?? false;
   if (head && !feedback.head.referenced) return 'Next: home Z';
-  // Start refuses until Z is calibrated for this material at this W table height.
-  if (head && !doc.calibration.current) return doc.calibration.stale ? `Next: calibrate Z (${doc.calibration.stale})` : 'Next: calibrate Z';
+  // Start refuses until Z is calibrated for this material at this W table
+  // height. CO2 at a height set by hand is not calibrated.
+  const measured = doc.files.capabilities.find((c) => c.laser === doc.bindings?.mode)?.height_control ?? true;
+  if (head && measured && !doc.calibration.current) return doc.calibration.stale ? `Next: calibrate Z (${doc.calibration.stale})` : 'Next: calibrate Z';
+  // A sheet that is pushed on is placed by its crosses.
+  const section = sectionStep(doc.draft?.sections)?.kind;
+  if (section === 'finished') return 'Next: start a new sheet';
+  if (section === 'find') return 'Next: push the sheet on and find both crosses';
   // Resuming keeps the stopped run's origin, so only a new run needs one.
   const resuming = doc.can_resume || ['held', 'stopped', 'failed'].includes(doc.recovery?.state ?? '');
   if (doc.draft && !doc.draft.placement.captured && !resuming) return 'Next: set origin';
-  if (doc.draft && !resuming && leavesTable(doc)) return 'Next: move the origin, the cut leaves the travel';
+  if (doc.draft && !resuming && leavesTable(doc)) {
+    return tooLarge(doc) ? 'Next: the job is larger than the table, divide it under Large format' : 'Next: move the origin, the cut leaves the travel';
+  }
   return null;
 }
 
@@ -33,10 +42,17 @@ export function nextStep(doc: Document): string | null {
  *  origin is. Start refuses that; the server's check is the exact one. */
 function leavesTable(doc: Document): boolean {
   const { bed, zero } = frameOf(doc), reach = doc.draft?.preview ? reachOf(doc.draft.preview) : null;
-  if (!bed || !reach) return false;
+  // A later section was checked where its crosses were found, turned as it lies.
+  if (!bed || !reach || (doc.draft!.sections?.active ?? 0) > 0) return false;
   const slack = 0.05;
   return reach.minX + zero[0] < bed.minX - slack || reach.maxX + zero[0] > bed.maxX + slack
     || reach.minY + zero[1] < bed.minY - slack || reach.maxY + zero[1] > bed.maxY + slack;
+}
+
+/** No origin helps: the cut is longer or wider than the travel itself. */
+function tooLarge(doc: Document): boolean {
+  const { bed } = frameOf(doc), reach = reachOf(doc.draft!.preview!);
+  return !!bed && !!reach && (reach.maxX - reach.minX > bed.maxX - bed.minX || reach.maxY - reach.minY > bed.maxY - bed.minY);
 }
 
 // The document comes many times a second, the preview only when it changes.

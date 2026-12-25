@@ -60,6 +60,7 @@
       ui.setupPanel = null;
       ui.picking = null;
       ui.nestPicking = false;
+      ui.crossPicking = null;
       ui.nestPreview = null;
       ui.nestLive = null;
     }
@@ -67,10 +68,11 @@
     if (ui.tab === 'materials') ui.tab = 'machine';
   }
   function go(tab:Tab): void { back(); ui.tab = tab; }
-  function edit(tool:FeatureId | 'leadout' | 'nest' | 'layout'): void {
+  function edit(tool:FeatureId | 'leadout' | 'nest' | 'sections' | 'layout'): void {
     ui.setupPanel = tool === 'layout' ? null : tool;
     const title = tool === 'layout' ? t('Edit layout')
       : tool === 'nest' ? t('Nest parts')
+      : tool === 'sections' ? t('Large format')
       : tool === 'leadout' ? LEADOUT.name
       : TOOLS.find(t => t.id === tool)!.name;
     detail = { tab:'setup',kind:tool === 'layout' ? 'layout' : 'setup',title };

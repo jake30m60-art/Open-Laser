@@ -22,6 +22,7 @@ pub mod history;
 mod job_parts;
 pub mod placement;
 pub mod preflight;
+pub mod sections;
 mod storage;
 mod store;
 mod validation;
@@ -442,6 +443,9 @@ pub struct Job {
     /// the machine paths turn by it about the sheet corner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sheet_angle_deg: Option<f64>,
+    /// How a job longer than the Y travel is cut in sections, if it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sections: Option<sections::Sections>,
     /// Whether it is starred.
     #[serde(default)]
     pub favourite: bool,
@@ -1113,6 +1117,7 @@ mod tests {
             origin_point: None,
             sheet_corner: None,
             sheet_angle_deg: None,
+            sections: None,
             favourite: false,
             created: 0,
             updated: 0,
@@ -1180,6 +1185,7 @@ mod tests {
                     origin_point: None,
                     sheet_corner: None,
                     sheet_angle_deg: None,
+                    sections: None,
                     favourite: true,
                     created: 0,
                     updated: 0,
@@ -1245,6 +1251,7 @@ mod tests {
                 origin_point: None,
                 sheet_corner: None,
                 sheet_angle_deg: None,
+                sections: None,
                 favourite: false,
                 created: 0,
                 updated: 0,

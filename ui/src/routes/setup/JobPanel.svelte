@@ -29,6 +29,8 @@
   import SetupHint from '../../components/SetupHint.svelte';
   import type { SetupStep } from '../../lib/setup-step';
   import CostCard from '../../components/CostCard.svelte';
+  import { frameOf } from '../../lib/frame';
+  import { largerThanTable } from '../../lib/sections';
 
   const doc = $derived(server.doc!);
   const draft = $derived(doc.draft!);
@@ -78,8 +80,17 @@
   function follow(step: SetupStep): void {
     if (step.kind === 'part') adding = true;
     else if (step.kind === 'layer') ui.layerSheet = step.layer!;
+    else if (step.kind === 'large') ui.setupPanel = 'sections';
     else sheet = true;
   }
+
+  /** Longer than the table and not divided: the tool for it is offered. */
+  const outsize = $derived(!draft.sections && largerThanTable(server.canvasDraft?.preview, frameOf(doc).bed));
+
+  /** A job cut in sections takes the time of all of them, whichever is up. */
+  const whole = $derived(draft.compiled?.whole ?? null);
+  /** Until that is worked out the preview has only the section that is up. */
+  const planned = $derived((draft.sections?.sections.length ?? 0) > 1 ? null : draft.preview?.length_mm);
 
   const save = () => saveJob(draft, job, (action) => void run(action));
 
@@ -100,6 +111,14 @@
     <div class="info-row">
       <span><strong>{tl('Only {0} cut', plural(orderRows(draft.preview).length || draft.features.only_contours.length, 'contour'))}</strong><small>{tl("In its place on the sheet. The rest is not cut.")}</small></span>
       <button class="btn btn-soft" disabled={featureEdits.busy} onclick={() => onlimit(false)}>{tl("Cut everything")}</button>
+    </div>
+  </div>
+{/if}
+{#if outsize}
+  <div class="card2 compact needs">
+    <div class="info-row">
+      <span><strong>{tl("Larger than the table")}</strong><small>{tl("Large format cuts it in sections.")}</small></span>
+      <button class="btn btn-soft" onclick={() => (ui.setupPanel = 'sections')}>{tl("Large format")}</button>
     </div>
   </div>
 {/if}
@@ -186,9 +205,9 @@
 {/if}
 
 <div class="stats">
-  <div><b>{displayNumber(draft.preview?.length_mm, 'mm', 0)}</b><span>{tl('{0} cut', unitLabel('mm'))}</span></div>
-  <div><b>{draft.compiled ? draft.compiled.pierces.length : '—'}</b><span>{tl("pierces")}</span></div>
-  <div><b>{draft.compiled ? seconds(draft.compiled.seconds) : '—'}</b><span>{tl("est. time")}</span></div>
+  <div><b>{displayNumber(whole?.usage.cut ?? planned, 'mm', 0)}</b><span>{tl('{0} cut', unitLabel('mm'))}</span></div>
+  <div><b>{draft.compiled ? whole?.usage.pierces ?? draft.compiled.pierces.length : '—'}</b><span>{tl("pierces")}</span></div>
+  <div><b>{draft.compiled ? seconds(whole?.seconds ?? draft.compiled.seconds) : '—'}</b><span>{tl("est. time")}</span></div>
 </div>
 {#if draft.compiled?.plan.some((pass) => pass.omitted_cooling > 0)}
   <p class="muted">{tl('{0} cooling points skipped within {1} of endpoints.', draft.compiled.plan.reduce((n, pass) => n + pass.omitted_cooling, 0), quantity(0.2, 'mm'))}</p>

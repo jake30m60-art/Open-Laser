@@ -42,6 +42,9 @@
   import { frameOf } from '../../lib/frame';
   import { originCandidates, snapOrigin, type SnapKind } from '../../lib/origin-snap';
   import { sheetOnBed } from '../../lib/sheet';
+  import SectionsDrawing from '../../components/SectionsDrawing.svelte';
+  import SectionsHandles from '../../components/SectionsHandles.svelte';
+  import { boundariesBeside, crossZone, draggedBoundaries, otherSections, sameBoundaries, sectionsBox, sectionsOf, withBoundaries } from '../../lib/sections';
   import { explain, plural } from '../../lib/format';
   import { withBusy } from '../../lib/busy';
   import { apply, centre, mirror, mirrorVertical, rotation, scaling, svgMatrix, translate, type Point } from '../../lib/transform';
@@ -154,11 +157,20 @@
   const toDrawing = (p: Point): Point => [p[0] - zero[0], p[1] - zero[1]];
 
   const view = new Viewport();
+  /** How a large job is divided: the drawing holds the paths of one section only. */
+  const sections = $derived(ui.nestShown ? null : sectionsOf(draft));
+  /** Boundaries dragged elsewhere, shown there until the job is worked out with them. */
+  let sectionDrag = $state<{ moved: number[]; at: number[]; revision: number } | null>(null);
+  const sectionsShown = $derived(sections && sectionDrag ? withBoundaries(sections, sectionDrag.at) : sections);
+  /** The Large format tool is open on a divided job: the drawing is there to divide it, its parts stay put. */
+  const dividing = $derived(ui.setupPanel === 'sections' && !!sections && sections.sections.length > 1);
   /** The sheet and the parts on it, in drawing coordinates: what Fit frames. */
   const content = $derived.by(() => {
     // While nesting, the old layout is not on the sheet shown.
     const parts = ui.nestPreview ? ui.nestPreview.bounds : ui.nestLive ? null : preview?.bounds;
-    const points = [...stockOutline, ...(parts ? [[parts.min.x, parts.min.y], [parts.max.x, parts.max.y]] : [])];
+    const every = sections && sectionsBox(sections.sections);
+    const points = [...stockOutline, ...(parts ? [[parts.min.x, parts.min.y], [parts.max.x, parts.max.y]] : []),
+      ...(every ? [[every.minX, every.minY], [every.maxX, every.maxY]] : [])];
     if (!points.length) return null;
     const xs = points.map((p) => p[0]!), ys = points.map((p) => p[1]!);
     return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
@@ -170,16 +182,28 @@
     if (b) view.fit({ minX: b.minX + zero[0], maxX: b.maxX + zero[0], minY: b.minY + zero[1], maxY: b.maxY + zero[1] });
     else if (frame.bed) view.home();
   };
+  // A cross is placed looking at its strip; afterwards the view is as it was.
+  const strip = $derived(ui.crossPicking && sections ? crossZone(sections.sections, ui.crossPicking.boundary) : null);
+  const stripKey = $derived(strip ? ui.crossPicking!.boundary : null);
+  $effect(() => {
+    if (stripKey === null) return;
+    return untrack(() => {
+      const back = view.note(), at = strip!;
+      view.fit({ minX: at.minX + zero[0], maxX: at.maxX + zero[0], minY: at.minY + zero[1], maxY: at.maxY + zero[1] }, 0.05);
+      return () => untrack(back);
+    });
+  });
   let fitted = '';
-  // Refit on a new job, when nesting shows a sheet of another size, and when a
-  // job that follows the head goes there on connecting.
+  // Refit on a new job, when nesting shows a sheet of another size, when a job
+  // is divided, which may have turned it, and when a job that follows the head
+  // goes there on connecting.
   const sheetKey = $derived(content && (ui.nestPreview || ui.nestLive)
     ? [content.minX, content.minY, content.maxX, content.maxY].map((v) => Math.round(v)).join(',') : '');
   $effect(() => {
-    const key = `${draft?.generation ?? ''}/${draft?.job ?? ''}/${frame.bed ? 'bed' : ''}/${content ? 'parts' : ''}/${sheetKey}/${draft?.placement?.mode === 'head' && frame.head ? 'head' : ''}`;
+    const key = `${draft?.generation ?? ''}/${draft?.job ?? ''}/${frame.bed ? 'bed' : ''}/${content ? 'parts' : ''}/${sheetKey}/${sections ? 'divided' : ''}/${draft?.placement?.mode === 'head' && frame.head ? 'head' : ''}`;
     if (key !== fitted) { fitted = key; untrack(fit); }
   });
-  $effect(() => () => { keepPendingPicks(); ui.originPicking = false; });
+  $effect(() => () => { keepPendingPicks(); ui.originPicking = false; ui.crossPicking = null; });
 
   // Shapes: the preview contours of each group, by the drawing contour they came from.
   const groupOf = $derived(new Map(groups.flatMap((members, g) => members.map((c) => [c, g] as const))));
@@ -328,7 +352,7 @@
   };
   /** The bend panel takes the taps. */
   const bendOpen = $derived(ui.setupPanel === 'bend');
-  const canvasTaken = $derived(!!ui.picking || ui.nestShown || ui.nestPicking || ui.originPicking || bendOpen);
+  const canvasTaken = $derived(!!ui.picking || ui.nestShown || ui.nestPicking || ui.originPicking || !!ui.crossPicking || bendOpen);
   /** Nothing on the canvas can be moved or edited. */
   const canvasBusy = $derived(updating || canvasTaken);
   /** The selection cannot be edited: there is none, or the canvas is busy. */
@@ -570,6 +594,9 @@
   const grab = (target: Element, at: Point): string | null => {
     if (canvasBusy) return null;
 
+    const section = target.closest<SVGGElement>('[data-section-drag]')?.dataset['sectionDrag'];
+    if (section !== undefined) return section;
+    if (dividing) return null;
     const lead = target.closest<SVGGElement>('[data-lead]')?.dataset['lead'];
     if (lead !== undefined) return `lead:${lead}`;
     // Taking shapes one by one, a drag draws a box that takes more.
@@ -589,6 +616,13 @@
     if (updating) return;
     const from = toDrawing(at);
     const to = toDrawing(towards);
+    const [held, index] = [kind.split(':')[0], Number(kind.split(':')[1])];
+    if (held === 'boundary' || held === 'section') {
+      if (!sections || !draft) return;
+      const moved = held === 'boundary' ? [index] : boundariesBeside(sections.sections, index);
+      sectionDrag = { moved, at: draggedBoundaries(sections.sections, sections.longest, moved, to[1] - from[1]), revision: sectionDrag?.revision ?? draft.revision };
+      return;
+    }
     if (kind.startsWith('lead:')) {
       if (leadDrag) { leadDrag.point = to; return; }
       const handle = leadHandles[Number(kind.slice(5))];
@@ -635,6 +669,12 @@
   }
 
   function ondragend(_kind: string, cancelled: boolean): void {
+    if (sectionDrag) {
+      const { at, revision } = sectionDrag;
+      if (cancelled || !draft || !sections || draft.revision !== revision || sameBoundaries(sections.sections, at)) { sectionDrag = null; return; }
+      api.changeSections({ kind: 'boundaries', at }).catch(fail).finally(() => { sectionDrag = null; });
+      return;
+    }
     if (leadDrag) {
       const { handle, targets, point, revision } = leadDrag;
       leadDrag = null;
@@ -683,9 +723,14 @@
     return new Set(sources.size ? (draft?.placed ?? []).flatMap((p, i) => (sources.has(p.source) ? [i] : [])) : []);
   });
 
-  function ontap(where: Point, _target: Element, additive: boolean): void {
+  function ontap(where: Point, target: Element, additive: boolean): void {
     if (updating) return;
     const at = toDrawing(where);
+    const [held, index] = (target.closest<SVGGElement>('[data-section-drag]')?.dataset['sectionDrag'] ?? '').split(':');
+    if (held) {
+      if (held === 'section' && Number(index) !== sections?.active) api.changeSections({ kind: 'show', section: Number(index) }).catch(fail);
+      return;
+    }
     if (ui.nestPicking && draft) {
       const revision = draft.revision;
       api.pick(at, 10 * view.mmPerPixel, false, revision).then(async ({ pick }) => {
@@ -696,6 +741,12 @@
       return;
     }
     if (ui.nestShown) return;
+    if (ui.crossPicking) {
+      // Refused too far from the boundary: the next tap tries again.
+      const { boundary, mark } = ui.crossPicking;
+      api.changeSections({ kind: 'mark', at: { boundary, mark, to: [at[0], at[1]] } }).then(() => { ui.crossPicking = null; }).catch(fail);
+      return;
+    }
     if (ui.originPicking && draft) {
       const snap = snapOrigin(at, originSnaps, 12 * view.mmPerPixel);
       ui.originPicking = false;
@@ -706,6 +757,7 @@
     }
     if (ui.picking) { pickAt(at); return; }
     if (bendOpen && draft) { bendAt(at); return; }
+    if (dividing) return;
     // Each line has a halo: inside a shape it grows until it meets the next
     // line's, so the nearest line always wins and the middle of a hole takes
     // the hole; outside every shape it is a fingertip wide. A tap again on a
@@ -721,7 +773,7 @@
   }
 
   function onmarquee(swept: Box, additive: boolean): void {
-    if (canvasBusy) return;
+    if (canvasBusy || dividing) return;
     const box = { minX: swept.minX - zero[0], maxX: swept.maxX - zero[0], minY: swept.minY - zero[1], maxY: swept.maxY - zero[1] };
     if (picks.length || ui.setupPanel === 'engrave') {
       // Shapes one by one: the box takes every shape whose line it touches, of any part.
@@ -912,6 +964,8 @@
     return out;
   });
   const mark = $derived(Math.min(view.shown.w, view.shown.h) / 120);
+  /** The same for the numbers of a large job's sections, still to be read on a phone. */
+  const sectionMark = $derived(Math.max(mark, 5 * view.shownMmPerPixel));
   /** The longest stretch a contour is cut along, for its direction arrow. */
   function longestCut(contour: PreviewContour): number[][] {
     let best: number[][] = [];
@@ -1019,6 +1073,7 @@
       <path d={pathOf(cutout, false) + 'Z'} fill="var(--ink-3)" fill-opacity="0.16" stroke="var(--ink-3)"
         stroke-dasharray="3 3" stroke-width="1" vector-effect="non-scaling-stroke" pointer-events="none" />
     {/each}
+    {#if sectionsShown}<SectionsDrawing sections={sectionsShown} mark={sectionMark} zone={ui.crossPicking?.boundary ?? null} lengths={dividing} moved={sectionDrag?.moved ?? []} />{/if}
     {#if ui.nestLive && !ui.nestPreview}
       <!-- A running search: each copy is a group of the drawing, moved. -->
       {#each ui.nestLive.copies as copy}
@@ -1063,6 +1118,8 @@
         {@render shape(g, !lifting && !movingAll && local && movingSet.has(g) ? svgMatrix(local.m) : '')}
       {/each}
       </g>
+      <!-- What this sheet has had cut already looks cut, over the parts. -->
+      {#if sectionsShown?.done}<path class="path done over" d={otherSections(sectionsShown).done} vector-effect="non-scaling-stroke" pointer-events="none" />{/if}
       {#each ui.picking?.marks ?? [] as [x, y]}<circle class="mark bridge" cx={x} cy={y} r={mark} />{/each}
       {#if bendOpen && bendSession.first}<circle class="mark bridge" cx={bendSession.first.point[0]} cy={bendSession.first.point[1]} r={mark * 1.5} />{/if}
       {#if bendPreview}
@@ -1095,10 +1152,12 @@
     {#each originSnaps as snap}
       <circle class="origin-snap {snap.kind}" cx={snap.at[0]} cy={snap.at[1]} r={mark * 1.2} vector-effect="non-scaling-stroke" />
     {/each}
+    {#if dividing && sectionsShown && !sectionsShown.started && !canvasTaken}<SectionsHandles sections={sectionsShown} mark={sectionMark} pixel={view.shownMmPerPixel} />{/if}
     </g>
     <g class="guide">{#each guides as [x1, y1, x2, y2]}<line {x1} {y1} {x2} {y2} vector-effect="non-scaling-stroke"/>{/each}</g>
     {#snippet overlay()}
       {#if bendOpen}<div class="hint top">{bendSession.busy ? t('Cutting the bend reliefs…') : bendSession.first ? t('Now tap the other end of the bend line, on the opposite edge') : bendSession.lines.length ? t('Check the slots, change the values in the panel, then apply · or tap the next bend line') : t('Tap a bend line drawn in the part, or the part edge where the bend line starts.')}</div>{/if}
+      {#if ui.crossPicking}<div class="hint top">{ui.crossPicking.mark ? t("Tap the place of the right cross, in the coloured strip") : t("Tap the place of the left cross, in the coloured strip")} <button class="btn btn-ghost" onclick={() => (ui.crossPicking = null)}>{t("Cancel")}</button></div>{/if}
       {#if ui.originPicking}<div class="hint top">{t("Tap the point the origin stands for: dots snap, anywhere else takes the tapped point")} <button class="btn btn-ghost" onclick={() => (ui.originPicking = false)}>{t("Cancel")}</button></div>{/if}
       {#if ui.picking && ui.picking.feature !== 'bridges'}
         <PickBar picking={ui.picking} picked={pickedCount} total={candidates.length} busy={updating || pickBusy} {copied} onfinish={finishPicks} />
@@ -1134,6 +1193,7 @@
   .size-anchor { position:relative; }
   .size-readout { padding:3px 8px; border-radius:8px; background:color-mix(in srgb, var(--panel) 85%, transparent); color:var(--ink-2); font-size:var(--t-sm); font-variant-numeric:tabular-nums; }
   .overcut { fill:none; stroke:#e3b505; stroke-width:8; stroke-linecap:butt; pointer-events:none; }
+  .path.done.over { stroke-width:3.25; }
   .origin-snap { fill:var(--panel); stroke:var(--accent); stroke-width:1.5; pointer-events:none; }
   .origin-snap.centre, .origin-snap.shape, .origin-snap.part { fill:var(--accent); }
 .below { position:absolute; left:12px; right:12px; bottom:12px; max-height:calc(100% - 72px); display:flex; flex-direction:column; align-items:flex-start; gap:8px; pointer-events:none; }

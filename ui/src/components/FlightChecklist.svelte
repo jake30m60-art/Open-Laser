@@ -2,7 +2,7 @@
   import { gasLabel } from '../lib/gas-names';
   import { t } from '../i18n/index';
 
-  import { diagnosticText } from '../lib/units.svelte';
+  import { plain } from '../lib/plain';
   import { untrack } from 'svelte';
   import Modal from './Modal.svelte';
   import HoldButton from './HoldButton.svelte';
@@ -158,7 +158,7 @@
       <div class="preflight-check" class:checked={gasReady}><label><input type="checkbox" bind:checked={gasReady} disabled={submitting || busy || loading}><span>{t("Gas supply is ready")}<small>{preflight.gases.map(gasLabel).join(' · ')}</small></span></label></div>
     {/if}
   </div>
-  {#if error}<p class="warn-text" role="alert">{error}</p>{:else if !readiness.ok && !submitting && readiness.reason !== 'a manual output is active'}<p class="muted">{diagnosticText(readiness.reason ?? '')}</p>{/if}
+  {#if error}<p class="warn-text" role="alert">{error}</p>{:else if !readiness.ok && !submitting && readiness.reason !== 'a manual output is active'}<p class="muted">{plain(readiness.reason).text}</p>{/if}
   <div class="preflight-footer">
     {#if busy}<button class="btn btn-stop" onclick={stop}>{t("Stop motion")}</button>{:else}<button class="btn btn-ghost" onclick={close} disabled={submitting}>{postflight || preflight?.intent === 'resume' ? t("Close") : t("Cancel")}</button>{/if}
     {#if preflight}

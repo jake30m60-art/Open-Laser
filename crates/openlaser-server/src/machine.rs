@@ -703,6 +703,7 @@ pub async fn pulse(shared: &Shared, duration_ms: u32, power: u8) -> Result<()> {
                 moves: Vec::new(),
                 usage: crate::gas::Usage::default(),
                 pass_usage: Arc::default(),
+                whole: None,
             }),
         });
         Ok(Built { program: upload, held: None, execution, fresh: false })
@@ -870,6 +871,69 @@ enum Position<'a> {
     Bed(openlaser_library::Anchor),
     Xy([f64; 2]),
     Postflight { id: &'a str, step: usize },
+}
+
+/// Drives to one of the two crosses the active section of a large job is
+/// found by, where it is expected or known to lie, and lights it. The head
+/// goes up first, as before every such move.
+pub async fn go_cross(shared: &Shared, mark: usize) -> Result<()> {
+    shared.ensure_running()?;
+    let requested = Instant::now();
+    let completed = {
+        let coordinator = shared.lock().await;
+        let target = coordinator
+            .draft
+            .as_ref()
+            .and_then(crate::draft::Draft::sections_view)
+            .and_then(|s| s.targets)
+            .and_then(|t| t.get(mark).copied())
+            .ok_or_else(|| Error::Refused("cut the first section first".into()))?;
+        match positioning_request(&coordinator, Position::Xy(target), true)? {
+            Some(motion) => Some(coordinator.machine.start_positioning(motion, requested).await?),
+            None => None,
+        }
+    };
+    let target = Arc::clone(shared);
+    tokio::spawn(async move {
+        let outcome = match completed {
+            Some(completed) => completed.finished().await.map_err(Error::from),
+            None => Ok(()),
+        };
+        let outcome = match outcome {
+            Ok(()) if has_pointer(&target).await => pointer(&target, true).await,
+            other => other,
+        };
+        if let Err(error) = outcome {
+            target.lock().await.note(format!("Cross: {error}"), true);
+        }
+    });
+    Ok(())
+}
+
+async fn has_pointer(shared: &Shared) -> bool {
+    shared.lock().await.bound().is_ok_and(|b| b.outputs.pointer().is_ok())
+}
+
+/// Switches the red pointer on to stay while the head is aimed by hand, or
+/// off. It goes off by itself before anything else runs.
+pub async fn pointer(shared: &Shared, on: bool) -> Result<()> {
+    shared.ensure_running()?;
+    let (machine, light) = {
+        let coordinator = shared.lock().await;
+        if on {
+            coordinator.idle()?;
+        }
+        let manual = coordinator.bound()?.outputs.pointer()?;
+        let ([openlaser_protocol::sequences::Step::Write(lit)], [dark]) =
+            (manual.on.as_slice(), manual.off.as_slice())
+        else {
+            return Err(Error::Refused("this pointer cannot be left on".into()));
+        };
+        let light = openlaser_controller::Light { on: lit.clone(), off: dark.clone() };
+        (coordinator.machine.clone(), light)
+    };
+    machine.light(light, on).await?;
+    Ok(())
 }
 
 async fn go_position(shared: &Shared, point: Position<'_>, fast: bool) -> Result<()> {
@@ -1519,7 +1583,12 @@ pub async fn run_reviewed(
         let name = coordinator.draft_name(draft);
         let material = draft.current.recipe.as_ref().map(crate::document::MaterialView::from);
         let origin = draft.origin().ok_or_else(|| Error::Refused("no job origin".into()))?;
-        let sheet = if compiled.dry_run { None } else { coordinator.sheet_plan(draft)? };
+        // A sheet cut in sections is one sheet: it is recorded with its last.
+        let sheet = if compiled.dry_run || draft.sheet_goes_on() {
+            None
+        } else {
+            coordinator.sheet_plan(draft)?
+        };
         let owner = coordinator.reserve()?;
         (owner, compiled, sheet_offset, binding, name, material, origin, sheet)
     };
@@ -1835,8 +1904,19 @@ async fn start_run(
         let shared = Arc::clone(shared);
         tokio::spawn(async move {
             let outcome = running.finished().await;
-            let mut coordinator = shared.lock().await;
-            coordinator.run_finished(owner, label, outcome);
+            let preparing = {
+                let mut coordinator = shared.lock().await;
+                coordinator.run_finished(owner, label, outcome);
+                // What a finished cut readied next is kept at once.
+                coordinator.queue_draft();
+                coordinator.draft.as_ref().is_some_and(|d| d.preparing)
+            };
+            if let Err(error) = crate::workspace::flush(&shared).await {
+                tracing::warn!(%error, "the job was not kept after its run");
+            }
+            if preparing {
+                refresh(&shared).await;
+            }
         });
         Ok(())
     }
@@ -1929,6 +2009,7 @@ impl crate::Coordinator {
                     // After the note, so its instruction is what shows.
                     if cut {
                         self.advance_focus_test();
+                        self.section_cut();
                     }
                 }
                 Ok(_) => {
@@ -2030,6 +2111,7 @@ pub(crate) async fn prepare_input(
 
 /// Compiles outside the control lock and installs only into its input revision.
 pub async fn compile(shared: &Shared, dry_run: bool) -> Result<()> {
+    let _alone = shared.working_out.lock().await;
     prepare(shared).await?;
     let revision = shared
         .lock()
@@ -2045,6 +2127,7 @@ pub async fn compile(shared: &Shared, dry_run: bool) -> Result<()> {
 /// Rebuild after a non-authoring transition such as connection or homing.
 /// Preparation errors belong to the draft; they do not undo the transition.
 pub(crate) async fn refresh(shared: &Shared) {
+    let _alone = shared.working_out.lock().await;
     let (input, revision) = {
         let c = shared.lock().await;
         (c.preparation(), c.document().draft_revision)
@@ -2149,6 +2232,14 @@ async fn build_revision(
             inputs.scale,
         )?;
         compiled.configuration = inputs.configuration;
+        if let Some(rest) = &inputs.rest {
+            // On its own since: the summary of the section was just made.
+            let view = Arc::make_mut(&mut compiled.view);
+            view.whole = Some(rest.whole(view, |prepared, layered| {
+                let film = inputs.film.as_ref();
+                draft::compile(prepared, &inputs.settings, film, layered, dry_run, inputs.scale)
+            })?);
+        }
         Ok(compiled)
     })
     .await;

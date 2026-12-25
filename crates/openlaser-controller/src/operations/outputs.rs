@@ -45,6 +45,20 @@ pub struct Plan {
     pub duration: Option<Duration>,
 }
 
+impl Plan {
+    /// Whether it is a head jog, and up. Only a relative head move with its
+    /// matching cancel gets the positioning admission; an output plan cannot
+    /// acquire it by name.
+    pub(crate) fn head_jog(&self) -> Option<bool> {
+        let [sequences::Step::Write(write)] = self.on.as_slice() else { return None };
+        let [109, speed @ 1..=10_000, travel] = write.words.as_slice() else { return None };
+        (*travel != 0
+            && *write == requests::head_move(speed.cast_signed(), travel.cast_signed())
+            && self.off == [requests::head_cancel()])
+        .then_some(travel.cast_signed() < 0)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     Admitting,
@@ -115,15 +129,9 @@ impl Outputs {
         &self.plan.name
     }
 
-    /// Only a relative head move with its matching cancel gets the
-    /// positioning admission; an output plan cannot acquire it by name.
+    /// Whether it is a head jog, and up.
     pub(crate) fn head_jog(&self) -> Option<bool> {
-        let [sequences::Step::Write(write)] = self.plan.on.as_slice() else { return None };
-        let [109, speed @ 1..=10_000, travel] = write.words.as_slice() else { return None };
-        (*travel != 0
-            && *write == requests::head_move(speed.cast_signed(), travel.cast_signed())
-            && self.plan.off == [requests::head_cancel()])
-        .then_some(travel.cast_signed() < 0)
+        self.plan.head_jog()
     }
 
     /// Renews the lease.
@@ -166,7 +174,7 @@ impl Outputs {
     }
 
     fn outputs_expected(&self, snapshot: &Snapshot) -> bool {
-        snapshot.status.outputs() & !self.allowed.0 == 0
+        snapshot.status.outputs() & !(self.allowed.0 | snapshot.lit) == 0
             && snapshot.status.extended_outputs() & !self.allowed.1 == 0
     }
 }

@@ -136,6 +136,61 @@ async fn cuts_run_on_the_material_and_a_mark_runs_bare_under_its_own_recipe_in_o
     assert!(c.document().draft.unwrap().layers.iter().all(|l| l.chosen));
 }
 
+/// The job's passes are for getting through: a fold engraved beside the cuts
+/// is engraved once.
+#[tokio::test]
+async fn several_passes_cut_through_and_engrave_a_fold_once() {
+    let (_sim, shared) = start("layers-passes").await;
+    let drawing = Drawing {
+        contours: vec![
+            rect("Cut", [0., 0.], [100., 60.]),
+            line("Bend", [10., 30.], [90., 30.]),
+            line("Cut", [30., 70.], [70., 70.]),
+        ],
+    };
+    {
+        let mut c = shared.lock().await;
+        let part = c.library.add_part("fold.dxf", b"fold fixture", drawing).unwrap();
+        let recipe = |name: &str, values| NewRecipe {
+            name: name.into(),
+            laser: LaserMode::Fiber,
+            thickness_mm: 2.,
+            values,
+            gas: None,
+        };
+        let steel = c.add_recipe(&recipe("Steel", Values::Bank(1))).unwrap();
+        let etch = c.add_recipe(&recipe("Etch", Values::Recipe(steel.id.clone()))).unwrap();
+        let lower = RecipeChange {
+            attributes: [("CutPeakCurrent".to_owned(), "9".to_owned())].into(),
+            ..RecipeChange::default()
+        };
+        c.update_recipe(&etch.id, lower).unwrap();
+        c.open_part(&part.id).unwrap();
+        c.set_recipe(&steel.id).unwrap();
+        c.change_layers(LayerChange::Mode { layer: "Bend".into(), mode: LayerMode::Mark }).unwrap();
+        c.change_layers(LayerChange::Recipe { layer: "Bend".into(), recipe: Some(etch.id) })
+            .unwrap();
+    }
+    for passes in [1u8, 3] {
+        let features = {
+            let c = shared.lock().await;
+            let now = c.document().draft.unwrap().features.clone();
+            Features { passes: Some(passes), ..now }
+        };
+        shared.lock().await.set_features(features).unwrap();
+        machine::prepare(&shared).await.unwrap();
+        machine::compile(&shared, false).await.unwrap();
+        let c = shared.lock().await;
+        let compiled = c.draft.as_ref().unwrap().compiled.as_ref().unwrap();
+        let folds = compiled.job.passes.iter().filter(|p| p.settings != compiled.job.settings);
+        assert_eq!(folds.count(), 1, "{passes} passes");
+        // The outline and the line, each as many times as there are passes.
+        let (cut, expected) =
+            (compiled.view.usage.cut.0, f64::from(passes).mul_add(320. + 40., 80.));
+        assert!((cut - expected).abs() < 10., "{passes} passes: {cut} mm, not {expected} mm");
+    }
+}
+
 fn line(layer: &str, from: [f64; 2], to: [f64; 2]) -> Contour {
     Contour {
         layer: layer.into(),

@@ -46,8 +46,8 @@ export interface Picking {
 /** The drawing bar's default order: view tools, then editing tools, then history. */
 const DRAW_BAR = ['fit', 'snap', 'grid', 'origin', 'layer', 'mirror-x', 'mirror-y', 'turn', 'center', 'reset', 'group', 'ungroup', 'copy', 'paste', 'delete', 'deselect', 'undo', 'redo'];
 
-/** The machining bar's default order: the sheet, every machining tool, then nesting and bend lines. */
-const MACHINING_BAR = ['sheet', ...FEATURE_IDS.flatMap((id) => (id === 'leads' ? ['leads', 'leadout'] : [id])), 'engrave', 'nest', 'bend'];
+/** The machining bar's default order: the sheet, every machining tool, then nesting, large format and bend lines. */
+const MACHINING_BAR = ['sheet', ...FEATURE_IDS.flatMap((id) => (id === 'leads' ? ['leads', 'leadout'] : [id])), 'engrave', 'nest', 'sections', 'bend'];
 
 /** A saved order keeps only known tools and gains tools added since it was saved. */
 function withAll(order: string[], all: string[]): string[] {
@@ -108,7 +108,7 @@ class Ui {
   same = $state(true);
   /** Each tap on the drawing takes one more contour. */
   pickMore = $state(false);
-  setupPanel = $state<FeatureId | 'leadout' | 'clipboard' | 'nest' | 'bend' | 'engrave' | 'sheet' | null>(null);
+  setupPanel = $state<FeatureId | 'leadout' | 'clipboard' | 'nest' | 'bend' | 'engrave' | 'sheet' | 'sections' | null>(null);
   /** The layer the machining panels edit; none edits the job's own. */
   machiningLayer = $state<string | null>(null);
   /** The layer whose settings sheet is open. */
@@ -123,6 +123,8 @@ class Ui {
   nestPicking = $state(false);
   /** A tap on the drawing sets the point the origin stands for. */
   originPicking = $state(false);
+  /** The cross of a large job the next tap on the drawing places. */
+  crossPicking = $state<{ boundary: number; mark: 0 | 1 } | null>(null);
   selectionEpoch = $state(0);
   engravingLayer = $state<string | null>(null);
   engravingSession = $state(0);

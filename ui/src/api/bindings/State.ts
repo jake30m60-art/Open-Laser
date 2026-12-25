@@ -49,6 +49,10 @@ alarms: Array<AlarmView>,
  */
 blocked: string | null,
 /**
+ * The red pointer is switched on to stay, for aiming the head by hand.
+ */
+light: boolean,
+/**
  * The active operation.
  */
 operation: OperationView | null,

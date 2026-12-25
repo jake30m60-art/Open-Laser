@@ -8,7 +8,7 @@ use crate::coordinator::{Coordinator, Held};
 use crate::document::{ExecutionView, PassView, PathKind};
 use crate::{Error, Result};
 use openlaser_compiler::pass::PassKind;
-use openlaser_compiler::program::Job;
+use openlaser_compiler::program::{Compiled, Job};
 use openlaser_controller::session::Configuration;
 use openlaser_controller::state::ProgramState;
 use openlaser_core::geometry::Point;
@@ -19,10 +19,14 @@ use std::collections::{BTreeMap, BTreeSet};
 /// path for a continuation to find its place: the strict limit recovered
 /// from the vendor host (see the module documentation).
 pub(crate) const RESTART_MATCH_MM: f64 = 0.2;
-/// Places on the path no farther apart along it, in millimetres, are one to
-/// restart from, the first of them: beside a corner the stopped position is
-/// as near to one step of the path as to the next.
-const RESTART_SAME_PLACE_MM: f64 = 0.01;
+/// Places on the path are equally near to the stopped head when their
+/// distances from it differ by no more than this, in millimetres: the rounds
+/// of a contour cut several times without stopping lie on one another, each
+/// sampled at other points.
+const RESTART_EQUAL_MM: f64 = 0.01;
+/// How many steps of the path ahead the running head is looked for: ten
+/// seconds of motion, where its place is reported many times a second.
+const FOLLOW_STEPS: usize = 10_000;
 /// Longest step, in millimetres, the operator may move a restart point
 /// along the path at once; a bound on the request, not a machine limit.
 const MAX_RECOVERY_DISTANCE_MM: f64 = 10_000.;
@@ -38,8 +42,91 @@ pub struct Checkpoint {
     pub fraction: f64,
 }
 
+/// One step of the path of a pass: its piece, its number in it, and how far
+/// along the whole path it begins, in millimetres.
+#[derive(Clone, Copy, Debug, Default)]
+struct Step {
+    piece: usize,
+    index: usize,
+    begin: f64,
+}
+
+/// The steps of a pass's path from one of them on, each with its two ends.
+fn steps(pass: &Compiled, from: Step) -> impl Iterator<Item = (Step, [Point; 2])> + '_ {
+    let mut begin = from.begin;
+    pass.pieces
+        .iter()
+        .enumerate()
+        .skip(from.piece)
+        .flat_map(move |(piece, p)| {
+            let first = if piece == from.piece { from.index } else { 0 };
+            p.plan.points.windows(2).enumerate().skip(first).map(move |step| (piece, step))
+        })
+        .map(move |(piece, (index, pair))| {
+            let ends = [Point::from(pair[0]), Point::from(pair[1])];
+            let step = Step { piece, index, begin };
+            begin += ends[0].distance(ends[1]);
+            (step, ends)
+        })
+}
+
+/// A place on the path of a pass near a position.
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    step: Step,
+    /// How far along the path it lies.
+    distance: f64,
+    /// How far the position lies from it.
+    error: f64,
+}
+
+/// The places among these steps within the match limit of `p`, in the order
+/// of the path: the nearest point of each stretch that stays that close, the
+/// first of equals, as the end of one step and the start of the next.
+fn places(
+    mut steps: impl Iterator<Item = (Step, [Point; 2])>,
+    p: Point,
+) -> impl Iterator<Item = Place> {
+    std::iter::from_fn(move || {
+        let mut place: Option<Place> = None;
+        for (step, [a, b]) in steps.by_ref() {
+            let delta = b - a;
+            let length = delta.norm();
+            if length <= 1e-12 {
+                continue;
+            }
+            let t = ((p - a).dot(delta) / (length * length)).clamp(0., 1.);
+            let error = p.distance(a.lerp(b, t));
+            if error >= RESTART_MATCH_MM {
+                if place.is_some() {
+                    break;
+                }
+                continue;
+            }
+            if place.is_none_or(|nearest| error < nearest.error - 1e-6) {
+                place = Some(Place { step, distance: step.begin + t * length, error });
+            }
+        }
+        place
+    })
+}
+
 /// The checkpoint from the item tag and settled position in job coordinates.
 pub fn locate(job: &Job, item: u32, position: [f64; 2]) -> Result<Checkpoint> {
+    locate_from(job, item, position, None)
+}
+
+/// The checkpoint, with how far along the path of its pass the running head
+/// was last seen, in millimetres. The head goes only forward: of several
+/// places alike, as the rounds of a contour or where the path crosses
+/// itself, it stands at the first from there on. Too early a round would be
+/// cut again, which does no harm; one too late would be left out.
+fn locate_from(
+    job: &Job,
+    item: u32,
+    position: [f64; 2],
+    reached: Option<f64>,
+) -> Result<Checkpoint> {
     if item >= u32::MAX - 1 || position.iter().any(|v| !v.is_finite()) {
         return Err(Error::Refused("the program stopped outside its passes".into()));
     }
@@ -53,45 +140,36 @@ pub fn locate(job: &Job, item: u32, position: [f64; 2]) -> Result<Checkpoint> {
     if compiled.pass.kind == PassKind::PrePierce {
         return Ok(Checkpoint { pass, fraction: 1. });
     }
-    let p = Point::from(position);
-    let mut total = 0.;
-    // Every place on the path within the match limit: (error, distance).
-    let mut matches: Vec<(f64, f64)> = Vec::new();
-    for pair in compiled.pieces.iter().flat_map(|piece| piece.plan.points.windows(2)) {
-        let a = Point::from(pair[0]);
-        let b = Point::from(pair[1]);
-        let delta = b - a;
-        let length = delta.norm();
-        if length <= 1e-12 {
-            continue;
-        }
-        let t = ((p - a).dot(delta) / (length * length)).clamp(0., 1.);
-        let error = p.distance(a.lerp(b, t));
-        if error < RESTART_MATCH_MM {
-            matches.push((error, total + t * length));
-        }
-        total += length;
-    }
-    let best = matches.iter().map(|m| m.0).fold(f64::INFINITY, f64::min);
+    let found: Vec<Place> =
+        places(steps(compiled, Step::default()), Point::from(position)).collect();
+    let best = found.iter().map(|place| place.error).fold(f64::INFINITY, f64::min);
     if !best.is_finite() {
         return Err(Error::Refused(format!(
             "the stopped position is not within {RESTART_MATCH_MM} mm of the execution path"
         )));
     }
-    let closest: Vec<f64> = matches.iter().filter(|m| m.0 <= best + 1e-6).map(|m| m.1).collect();
-    let first = closest.iter().copied().fold(f64::INFINITY, f64::min);
-    let last = closest.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    // A closed contour starts and ends at its pierce point: stopped there,
-    // as while piercing, it goes on from the start, cutting it whole,
-    // never from the end, which would skip it. Any other place the path
-    // passes twice, as a crossing, stays ambiguous.
-    let distance = if first <= 1e-7 || last - first <= RESTART_SAME_PLACE_MM {
-        first
+    let nearest: Vec<f64> = found
+        .iter()
+        .filter(|place| place.error <= best + RESTART_EQUAL_MM)
+        .map(|place| place.distance)
+        .collect();
+    let distance = if let [only] = nearest[..] {
+        only
     } else {
-        return Err(Error::Refused(
-            "the stopped position matches more than one place on the execution path".into(),
-        ));
+        reached
+            .and_then(|reached| nearest.iter().copied().find(|d| *d >= reached - RESTART_MATCH_MM))
+            // A closed contour starts and ends at its pierce point: stopped
+            // there, as while piercing, it goes on from the start, cutting
+            // it whole, never from the end, which would skip it. Any other
+            // place the path passes twice stays ambiguous.
+            .or_else(|| nearest.first().copied().filter(|first| *first <= 1e-7))
+            .ok_or_else(|| {
+                Error::Refused(
+                    "the stopped position matches more than one place on the execution path".into(),
+                )
+            })?
     };
+    let total = length(compiled);
     if total <= 0. {
         return Err(Error::Refused("the pass has no motion to resume".into()));
     }
@@ -172,6 +250,9 @@ pub struct Recovery {
     current: Arc<Held>,
     current_id: u64,
     stopped: Option<(u64, ProgramState, Option<openlaser_controller::state::CheckpointView>)>,
+    // The original pass under way and the step of its path the running head
+    // was last seen in.
+    seen: Option<(usize, Step)>,
     problem: Option<String>,
 }
 
@@ -219,7 +300,7 @@ pub struct RecoveryView {
     pub problem: Option<String>,
 }
 
-fn length(pass: &openlaser_compiler::program::Compiled) -> f64 {
+fn length(pass: &Compiled) -> f64 {
     pass.pieces
         .iter()
         .flat_map(|p| p.plan.points.windows(2))
@@ -284,6 +365,7 @@ impl Recovery {
             good: None,
             skipped: BTreeSet::new(),
             stopped: None,
+            seen: None,
             problem: None,
         }
     }
@@ -330,6 +412,15 @@ impl Recovery {
                 self.allowed(cp.pass)
                     && (cp.fraction < 1. || self.adjacent(cp.pass, true).is_some())
             })
+    }
+
+    /// Why a paused job cannot go on from where it stands.
+    pub(crate) fn blocked(&self) -> Option<&str> {
+        (self.state == ProgramState::Held && !self.can_resume()).then(|| {
+            self.problem
+                .as_deref()
+                .unwrap_or("select a restart point and prepare stopped-job recovery first")
+        })
     }
 
     /// Where the program last paused, if it did.
@@ -501,9 +592,49 @@ impl Recovery {
         self.current = current;
         self.current_id = id;
         self.stopped = None;
+        self.seen = None;
         self.state = ProgramState::Running;
         self.ready = false;
         self.revision += 1;
+    }
+
+    /// The original pass a pass of the running remainder belongs to, and how
+    /// far along its path the remainder begins, in millimetres.
+    fn origin_of(&self, local: usize) -> Option<(usize, f64)> {
+        let current = self.current.job.passes.get(local)?;
+        let root =
+            self.original.job.passes.iter().position(|p| p.pass.ordinal == current.pass.ordinal)?;
+        Some((root, (self.lengths[root] - length(current)).max(0.)))
+    }
+
+    /// Follows the running head along the path of its pass, so that where it
+    /// stops the round of a contour it was in is known.
+    fn follow(&mut self, state: &openlaser_controller::State, execution: Option<&ExecutionView>) {
+        let progress = execution.and_then(|e| e.progress(state)).filter(|p| !p.approaching);
+        let (Some(local), Some(feedback)) = (progress.and_then(|p| p.pass), &state.feedback) else {
+            return;
+        };
+        let Some(ordinal) = self.current.job.passes.get(local).map(|p| p.pass.ordinal) else {
+            return;
+        };
+        let known =
+            self.seen.filter(|(root, _)| self.original.job.passes[*root].pass.ordinal == ordinal);
+        let (root, from) = if let Some(known) = known {
+            known
+        } else {
+            let Some((root, begin)) = self.origin_of(local) else { return };
+            let from = steps(&self.original.job.passes[root], Step::default())
+                .take_while(|(step, _)| step.begin <= begin + 1e-9)
+                .last()
+                .map_or_else(Step::default, |(step, _)| step);
+            (root, from)
+        };
+        let zero = self.original.sheet_offset;
+        let at =
+            Point::from([feedback.position_mm[0] - zero[0], feedback.position_mm[1] - zero[1]]);
+        let ahead = steps(&self.original.job.passes[root], from).take(FOLLOW_STEPS);
+        let step = places(ahead, at).next().map_or(from, |place| place.step);
+        self.seen = Some((root, step));
     }
 
     /// Record only item-tag-confirmed passes and an unambiguous settled point.
@@ -538,6 +669,9 @@ impl Recovery {
                 let begin = if span > 0. { current.consumed / span } else { 0. };
                 self.record(root, begin, 1.);
             }
+        }
+        if matches!(program.state, ProgramState::Running | ProgramState::Finishing) {
+            self.follow(state, execution);
         }
         if !matches!(
             program.state,
@@ -593,12 +727,8 @@ impl Recovery {
         let current = self.current.job.passes.get(local).ok_or_else(|| {
             Error::Refused("the checkpoint is outside the retained passes".into())
         })?;
-        let root = self
-            .original
-            .job
-            .passes
-            .iter()
-            .position(|p| p.pass.ordinal == current.pass.ordinal)
+        let (root, begin) = self
+            .origin_of(local)
             .ok_or_else(|| Error::Refused("the original pass identity is missing".into()))?;
         if cp.item.cast_unsigned() & 0x8000_0000 != 0 {
             let span = self.lengths[root];
@@ -608,13 +738,16 @@ impl Recovery {
             });
         }
         let tag = u32::try_from(root).map_err(|_| Error::Refused("original pass index".into()))?;
-        locate(
+        let reached =
+            self.seen.filter(|(seen, _)| *seen == root).map_or(begin, |(_, step)| step.begin);
+        locate_from(
             &self.original.job,
             tag,
             [
                 cp.position_mm[0] - self.original.sheet_offset[0],
                 cp.position_mm[1] - self.original.sheet_offset[1],
             ],
+            Some(reached),
         )
     }
 

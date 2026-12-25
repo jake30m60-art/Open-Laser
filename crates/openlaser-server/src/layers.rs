@@ -15,7 +15,7 @@
 
 use crate::coordinator::Coordinator;
 use crate::document::RecipeView;
-use crate::draft::{Draft, Snapshot, place};
+use crate::draft::{Draft, Snapshot, is_engraving, place};
 use crate::{Error, Result};
 use openlaser_compiler::settings::Settings;
 use openlaser_core::features::{Features, Layer, LayerEdit, LayerMode, Machining};
@@ -409,7 +409,8 @@ impl Layered {
 }
 
 /// The layers' own recipes bound with `bind`, and which one cuts each
-/// prepared contour, by the layer its preview names.
+/// prepared contour, by the layer its preview names. The job's passes cut
+/// through: what is only engraved beside the cuts is engraved once.
 pub(crate) fn layered(
     draft: &Draft,
     prepared: &crate::draft::Prepared,
@@ -419,6 +420,7 @@ pub(crate) fn layered(
         return Err(Error::Refused(reason));
     }
     let job = draft.current.recipe.as_ref().map(|r| r.laser);
+    let cuts = draft.current.recipe.as_ref().is_some_and(|r| !is_engraving(r));
     let mut layered = Layered::default();
     let mut bound: Vec<&str> = Vec::new();
     for choice in &draft.current.layers {
@@ -429,8 +431,18 @@ pub(crate) fn layered(
                 choice.layer
             )));
         }
-        layered.settings.push(bind(recipe)?);
+        let mut settings = bind(recipe)?;
+        let marks = |l: &Layer| l.name == choice.layer && l.mode == LayerMode::Mark;
+        if draft.current.features.layers.iter().any(marks) || (cuts && is_engraving(recipe)) {
+            settings.cut_passes = 1;
+        }
+        layered.settings.push(settings);
         bound.push(&choice.layer);
+    }
+    if prepared.preview.contours.iter().any(|c| c.layer == openlaser_prep::sections::MARK_LAYER) {
+        let crosses = bind(&crate::sections::mark_in_job(draft)?)?;
+        layered.settings.push(Settings { cut_passes: 1, ..crosses });
+        bound.push(openlaser_prep::sections::MARK_LAYER);
     }
     layered.contours = prepared
         .preview
