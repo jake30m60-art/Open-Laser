@@ -13,7 +13,7 @@
     <img src="assets/readme/video-poster.jpg" alt="Watch the OpenLaser product video" width="720">
   </a>
   <br>
-  <sub>▶ Watch the product video (93 seconds, with sound) ·
+  <sub>▶ Watch the product video (2:45 minutes, with sound) ·
   <a href="https://www.youtube.com/watch?v=mE4t7rmcuec">Original project overview on YouTube</a></sub>
 </p>
 
@@ -36,7 +36,7 @@ the machine's emergency stop accessible and supervise operation.
 **[Setup and operator manual](USAGE.md)** · [Changes](CHANGELOG.md) ·
 [Build and release instructions](RELEASING.md)
 
-![OpenLaser desktop setup showing a sample vent panel, machining tools and material settings](assets/readme/desktop-setup.png)
+![OpenLaser desktop setup showing a flange, the machining tools and the lead-in under the magnifier](assets/readme/desktop-setup.jpg)
 
 *Desktop setup with a sample part in the simulator.*
 
@@ -60,6 +60,31 @@ arcs, and shows before and after under a magnifier.
 per part.
 
 ![Simulation of the nested sheet with run time and a cost breakdown](assets/readme/simulation.jpg)
+
+**Longer than the table?** Large format divides the job into sections. Drag the
+boundaries where you want them; two engraved crosses line up the next section.
+
+![A 2200 mm panel divided into three sections with draggable boundaries](assets/readme/large-format.jpg)
+
+**Sheet lying crooked? No problem.** The head finds the edges, and the whole job
+turns with the sheet.
+
+![A measured sheet lying at an angle, with the part turned to match](assets/readme/measure-sheet.jpg)
+
+**Keep the leftover sheet.** Save what is left after a cut, and nest the next
+parts around the old cut-outs.
+
+![Twenty flanges nested on a remnant around its earlier cut-out](assets/readme/remnant.jpg)
+
+**Calibrate your own cut.** Cut one coupon, judge the rings, and get the duty
+curve as a calibrated recipe.
+
+![Calibration assistant with five ring sets coloured by their rating](assets/readme/calibration.jpg)
+
+**Engrave photos.** Import a picture, set its width, and it becomes engraving
+lines.
+
+![A mountain lake picture as engraving lines on the canvas](assets/readme/photo-engraving.jpg)
 
 *Recorded with the built-in simulator. Parts and prices are examples.*
 
