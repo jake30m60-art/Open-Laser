@@ -234,3 +234,4 @@ export type { TableRequest } from './bindings/TableRequest';
 export type { Transform } from './bindings/Transform';
 export type { Usage } from './bindings/Usage';
 export type { Values } from './bindings/Values';
+export type { WholeJob } from './bindings/WholeJob';
