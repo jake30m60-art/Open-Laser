@@ -18,8 +18,9 @@
   type Material = { name: string; laser: LaserMode; thickness_mm: number };
   let { material = null, folder, onclose }: { material?: Material | null; folder: string | null; onclose: () => void } = $props();
   const key = (m: Material) => `${m.laser}/${m.name.toLowerCase()}/${m.thickness_mm}`;
-  // Every material a recipe cuts, once each.
-  const materials = $derived([...new Map((server.doc?.library.recipes ?? [])
+  // Every material a recipe cuts, once each. An engraving for any thickness
+  // has none of its own.
+  const materials = $derived([...new Map((server.doc?.library.recipes ?? []).filter((r) => r.thickness_mm > 0)
     .map((r) => [key(r), { name: r.name, laser: r.laser, thickness_mm: r.thickness_mm }] as const)).values()]
     .sort((a, b) => a.name.localeCompare(b.name) || a.thickness_mm - b.thickness_mm));
   const initial = untrack(() => material ?? server.doc?.draft?.recipe ?? null);

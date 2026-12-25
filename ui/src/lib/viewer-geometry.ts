@@ -26,14 +26,30 @@ export function editableContours(contours: readonly PreviewContour[], regions: r
     ...regions.filter(c => c.sources.length >= 1).map(c => ({ ...c, paths: c.paths.slice(0, 1) }))];
 }
 
+const outlines = new WeakMap<PreviewContour, readonly Polyline[]>();
+/** The closed lines of a contour. Joints cut one line into pieces, and a gap or
+ *  an overcut leaves its ends apart; put together again they enclose what the
+ *  shape encloses. */
+function outlinesOf(contour: PreviewContour): readonly Polyline[] {
+  const known = outlines.get(contour);
+  if (known) return known;
+  const along = contour.paths.filter(p => p.kind === 'cut' || p.kind === 'joint');
+  let lines: Polyline[] = along.some(p => p.kind === 'joint') ? [along.flatMap(p => p.points as [number, number][])] : along.map(p => p.points);
+  const only = lines.length === 1 ? lines[0]! as [number, number][] : [];
+  if (contour.closed && only.length > 2) lines = [[...only, only[0]!]];
+  outlines.set(contour, lines);
+  return lines;
+}
+const holds = (contour: PreviewContour, x: number, y: number): boolean => outlinesOf(contour).some(points => encloses(points, x, y));
+
 function polygonArea(c: PreviewContour): number {
-  const points = c.paths.find(p => p.kind === 'cut')?.points ?? [];
+  const points = outlinesOf(c)[0] ?? [];
   return Math.abs(points.reduce((area, p, i) => { const q = points[(i + 1) % points.length]!; return area + p[0]! * q[1]! - q[0]! * p[1]!; }, 0)) / 2;
 }
 export function pickArea(shapes: Map<number, PreviewContour[]>, at: [number, number], shown: (c: PreviewContour) => boolean = () => true): { group: number; contour: PreviewContour } | null {
   let best: { group: number; contour: PreviewContour } | null = null, size = Infinity;
   for (const [group, contours] of shapes) for (const contour of contours) {
-    if (!contour.closed || !shown(contour) || !contour.paths.some(p => p.kind === 'cut' && encloses(p.points, ...at))) continue;
+    if (!contour.closed || !shown(contour) || !holds(contour, ...at)) continue;
     const area = polygonArea(contour);
     if (area > 0 && area < size) { size = area; best = { group, contour }; }
   }
@@ -41,21 +57,29 @@ export function pickArea(shapes: Map<number, PreviewContour[]>, at: [number, num
 }
 /** A connected face: its enclosing contour minus directly nested contours. */
 export function fillAreas(contours: readonly PreviewContour[], selected: readonly number[]): Array<{ contour: number; holes: number[] }> {
+  if (!selected.length) return [];
   const closed = contours.filter(c => c.closed && c.sources.length >= 1);
-  const sizes = new Map(closed.map(c => [c, polygonArea(c)]));
+  const sizes = closed.map(polygonArea);
+  // Only a contour whose bounds hold the point can enclose it: a sieve has
+  // thousands of holes, and testing each against all took a minute.
+  const bounds = new Map<number, Box>();
+  closed.forEach((c, i) => { const box = boundsOfContour(c); if (box) bounds.set(i, box); });
+  const index = new BoundsIndex(bounds);
   const parent = new Map<number, number>();
-  for (const child of closed) {
+  closed.forEach((child, i) => {
     const point = child.paths.find(p => p.kind === 'cut')?.points[0];
-    if (!point) continue;
-    let owner: PreviewContour | null = null;
-    for (const candidate of closed) {
-      if ((sizes.get(candidate) ?? 0) <= (sizes.get(child) ?? 0) || owner && sizes.get(candidate)! >= sizes.get(owner)!) continue;
-      if (candidate.paths.some(p => p.kind === 'cut' && encloses(p.points, point[0]!, point[1]!))) owner = candidate;
+    if (!point) return;
+    const [x, y] = [point[0]!, point[1]!];
+    let owner = -1;
+    for (const k of index.query({ minX: x, maxX: x, minY: y, maxY: y }).sort((a, b) => a - b)) {
+      if (sizes[k]! <= sizes[i]! || owner >= 0 && sizes[k]! >= sizes[owner]!) continue;
+      if (holds(closed[k]!, x, y)) owner = k;
     }
-    if (owner) parent.set(child.sources[0]!, owner.sources[0]!);
-  }
-  return selected.filter(i => closed.some(c => c.sources[0] === i)).map(contour => ({ contour,
-    holes: [...parent].filter(([, p]) => p === contour).map(([child]) => child) }));
+    if (owner >= 0) parent.set(child.sources[0]!, closed[owner]!.sources[0]!);
+  });
+  const holes = new Map<number, number[]>(closed.map(c => [c.sources[0]!, []]));
+  for (const [child, owner] of parent) holes.get(owner)!.push(child);
+  return selected.filter(i => holes.has(i)).map(contour => ({ contour, holes: [...holes.get(contour)!] }));
 }
 
 /** A part's shown contours as one SVG path, so its selection halo is one
@@ -117,7 +141,7 @@ export function pickLine(
       const bounds = boundsOfContour(contour);
       if (!bounds || !shown(contour) || x < bounds.minX || x > bounds.maxX || y < bounds.minY || y > bounds.maxY) continue;
       const size = Math.hypot(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY);
-      if (size < reach && contour.paths.some((p) => p.kind === 'cut' && encloses(p.points, x, y))) reach = size;
+      if (size < reach && holds(contour, x, y)) reach = size;
     }
   }
   return reach === Infinity ? null : nearestShape(shapes, index, at, reach, shown);

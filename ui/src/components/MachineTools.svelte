@@ -12,6 +12,7 @@
   import { access } from '../lib/access.svelte';
   import { api } from '../api/client';
   import { GAS } from '../lib/recipe';
+  import { gasName } from '../lib/gas-names';
   import { server } from '../stores/server.svelte';
   import { ui } from '../stores/ui.svelte';
   import { osk } from '../lib/osk.svelte';
@@ -87,10 +88,10 @@
           {t("Hold")}
         </button>
       </div>
-      {#each GAS as name, selector}
+      {#each GAS as _, selector}
         {#if bindings?.outputs.gas[selector]}
           <div class="setting">
-            <div class="lbl">{name}<small>{t('valve')}{selector < 3 ? ' ' + t("and proportional pressure") : ''}</small></div>
+            <div class="lbl">{gasName(selector)}<small>{t('valve')}{selector < 3 ? ' ' + t("and proportional pressure") : ''}</small></div>
             <button class="btn btn-warn deadman" disabled={!readiness.outputs.ok} onpointerdown={(event) => hold(event, { kind: 'gas', selector, pressure: gasPressure })}>
               {t("Hold")}
             </button>

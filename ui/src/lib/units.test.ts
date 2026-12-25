@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { diagnosticText, displayNumber, inputValue, quantity, sourceInput, toDisplay, toSource, unitLabel, units } from './units.svelte';
+import { axisPosition, diagnosticText, displayNumber, inputValue, quantity, sourceInput, toDisplay, toSource, unitLabel, units } from './units.svelte';
 import { osk } from './osk.svelte';
 import { bare, field, shown } from './recipe';
 import { fieldUnit, xmlValue } from './machine-settings';
@@ -36,6 +36,13 @@ describe('imperial presentation with metric storage', () => {
     units.set('imperial');
     expect(sourceInput('', 3, 'mm')).toBeNaN();
     expect(Number(displayNumber(0.001, 'mm'))).toBeGreaterThan(0);
+  });
+
+  it('reads an axis position with the same decimals everywhere', () => {
+    units.set('metric');
+    expect([0.003, -0.003, 0, 12.3456, -950].map(axisPosition)).toEqual(['0.00', '0.00', '0.00', '12.35', '-950.00']);
+    units.set('imperial');
+    expect([0.001, 25.4].map(axisPosition)).toEqual(['0.0000', '1.0000']);
   });
 
   it('keeps keypad conversions fixed to the units in which the entry was opened', () => {

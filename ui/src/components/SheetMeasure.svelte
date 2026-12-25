@@ -18,7 +18,7 @@
   import { server } from '../stores/server.svelte';
   import { ui } from '../stores/ui.svelte';
   import { explain } from '../lib/format';
-  import { displayNumber, distance, unitLabel } from '../lib/units.svelte';
+  import { axisPosition, displayNumber, distance, unitLabel } from '../lib/units.svelte';
   import { circleThrough, type Point } from '../lib/circle';
 
   const doc = $derived(server.doc!);
@@ -205,7 +205,7 @@
         {#if handPoints.length}<button class="again" onclick={() => (handPoints = [])}>{t('Start the points again')}</button>{/if}
       </div>
       <button class="btn btn-primary" disabled={busy || !head} onclick={takePoint}>{t('Take edge point {0} of {1}', handPoints.length + 1, count)}</button>
-      {#if head}<p class="at">X {distance(head[0])} · Y {distance(head[1])} {unitLabel('mm')}</p>{:else}<p class="missing">{t('Connect the machine to measure.')}</p>{/if}
+      {#if head}<p class="at">X {axisPosition(head[0])} · Y {axisPosition(head[1])} {unitLabel('mm')}</p>{:else}<p class="missing">{t('Connect the machine to measure.')}</p>{/if}
     {:else}
       <p>{shape === 'bore' ? t('Put the head roughly over the middle of the bore: the touches start on the material beside it and search toward its middle.') : SHAPES.find((each) => each.id === shape)!.hint}</p>
       <button class="btn btn-primary" disabled={busy || !connected} onclick={measure}>{busy ? t('Measuring…') : t('Start measuring')}</button>

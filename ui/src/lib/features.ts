@@ -4,6 +4,7 @@ import { plural } from './format';
 // The machining features as the tool bar shows them: which are on, their
 // one-line state, and sensible values when switched on.
 import type { Bridges, CommonEdges, Cooling, Features, FlyCut, Joints, Kerf, Lead, Leads } from '../api';
+import { layerLabel } from './drawing-layers';
 import { machined, offEverywhere, onAnywhere } from './selection-machining';
 import type { MachiningPart } from '../api';
 
@@ -123,7 +124,7 @@ export function toolbarState(features: Features, id: string, layers: readonly st
     const m=l.machining!;
     const view={...features,leads:m.leads,joints:m.joints,cooling:m.cooling,kerf:m.kerf,start:m.start,seam:m.seam};
     const state=stateOf(view,id,true);
-    return isOn(view,id) && state!==base ? [l.name+': '+state] : [];
+    return isOn(view,id) && state!==base ? [layerLabel(l.name)+': '+state] : [];
   });
   // Selections with their own setting of this feature, as one line.
   // The seam goes with the start, but shows at the exit lead.

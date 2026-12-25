@@ -4,7 +4,7 @@ import type { Entity, Sketch } from './model';
 /** Adds another sketch's points and curves under new ids; their ids. */
 export function appendSketch(target: Sketch, source: Sketch): number[] {
   const offset = target.next - 1;
-  target.points.push(...source.points.map((p) => ({ ...p, id: p.id + offset })));
+  for (const p of source.points) target.points.push({ ...p, id: p.id + offset });
   const shift = (e: Entity): Entity => {
     const x = { ...e, id: e.id + offset } as Record<string, unknown>;
     for (const k of ['a', 'b', 'c', 'm']) if (typeof x[k] === 'number') x[k] = (x[k] as number) + offset;
@@ -12,7 +12,7 @@ export function appendSketch(target: Sketch, source: Sketch): number[] {
     return x as unknown as Entity;
   };
   const entities = source.entities.map(shift);
-  target.entities.push(...entities);
+  for (const e of entities) target.entities.push(e);
   target.next = source.next + offset;
   return entities.map((e) => e.id);
 }

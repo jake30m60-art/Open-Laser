@@ -9,7 +9,7 @@ import { server } from '../stores/server.svelte';
 export const GAS = ['Low Air', 'Low O₂', 'Low N₂', 'High Air', 'High O₂', 'High N₂'];
 
 /** The machine's own name for a selection, when it gives one. */
-function ownName(selector: number): string | null {
+export function ownName(selector: number): string | null {
   for (const c of server.doc?.files?.capabilities ?? []) {
     const route = c.gases.find((g) => g.selector === selector);
     if (route && route.name !== GAS[selector]) return route.name;

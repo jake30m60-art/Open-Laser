@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { t } from '../../i18n/index';
   import { quantity as measure } from '../../lib/units.svelte';
   import { osk } from '../../lib/osk.svelte';
@@ -16,6 +16,13 @@
   // parts the bends made along the way.
   const doc = $derived(server.doc!);
   const draft = $derived(doc.draft!);
+  // The job's material says how thick the sheet is; what suits another
+  // thickness was left from the last job. A value typed here stays until then.
+  const sheet = $derived(draft.recipe?.thickness_mm ?? 0);
+  $effect.pre(() => {
+    const thickness = sheet;
+    untrack(() => { if (thickness > 0 && thickness !== bendSettings.value.thickness) bendSettings.set({ thickness }); });
+  });
   const v = $derived(bendSettings.value);
   const preview = $derived(bendSession.preview(v));
   const partName = $derived(doc.library.parts.find((p) => p.id === bendSession.part)?.name ?? bendSession.name);

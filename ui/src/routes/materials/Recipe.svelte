@@ -24,6 +24,7 @@
   import { ui } from '../../stores/ui.svelte';
   import { osk } from '../../lib/osk.svelte';
   import { ago, explain, laserLabel, plural } from '../../lib/format';
+  import { noteLabel } from '../../lib/coupon-labels';
   import { pictureOf, materialKey } from '../../lib/materials';
   import { available, field, num, numeric, refused, toggled, type Editor, type Values } from '../../lib/recipe';
   import type { RecipeView } from '../../api';
@@ -101,12 +102,12 @@
     .filter(line => line
       && !(values['OpenLaserNozzleDiameter'] && line.startsWith('NOZZLE:'))
       && !(values['OpenLaserManualFocus'] !== undefined && line.startsWith('FOCUS (SOURCE NOTE/FILENAME):')))
-    .map((line) => line.replace(/\s+/g, ' ')).join(' · '));
+    .map((line) => noteLabel(line.replace(/\s+/g, ' '))).join(' · '));
   const members = () => doc.library.recipes.filter((r) => materialKey(r) === materialKey(recipe));
   async function run(action: () => Promise<unknown>, then?: () => void): Promise<void> {
     try { await action(); then?.(); } catch (error) { ui.say(explain(error), true); }
   }
-  const rename = () => osk.text(tr("Material"), recipe.name, (name) => { if (name.trim()) run(() => Promise.all(members().map((r) => api.updateRecipe(r.id, { name: name.trim(), attributes: {} }))), () => (ui.selectedRecipe = recipe.id)); });
+  const rename = () => osk.text(members().length > 1 ? tr("Material · all {0} recipes", members().length) : tr("Material"), recipe.name, (name) => { if (name.trim()) run(() => Promise.all(members().map((r) => api.updateRecipe(r.id, { name: name.trim(), attributes: {} }))), () => (ui.selectedRecipe = recipe.id)); });
   const thickness = () => osk.number(tr("Thickness"), recipe.thickness_mm, 'mm', (v) => { if (v >= 0) run(() => api.updateRecipe(recipe.id, { thickness_mm: v, attributes: {} })); });
   /** Opens the calibration assistant for this recipe, as saved. */
   function calibrate(): void {
@@ -143,7 +144,7 @@
   };
   /** What is seldom needed, off the page and in one menu. */
   const more = $derived<MenuItem[]>([
-    { label: tr("Rename"), icon: 'ic-edit', run: rename },
+    { label: tr("Rename material"), icon: 'ic-edit', run: rename },
     ...(engraving ? [] : [
       { label: tr("Change thickness"), run: thickness },
       { label: tr("Copy to thickness"), icon: 'ic-copy', run: oncopy },

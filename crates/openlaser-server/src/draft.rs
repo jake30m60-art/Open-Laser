@@ -547,6 +547,13 @@ impl Draft {
     /// stays unplaced until a run captures the head's position.
     pub fn restore_placement(&mut self, bed: Option<[[f64; 2]; 2]>) {
         use openlaser_library::placement::Placement;
+        // A sheet under way lies where its crosses are, whatever became of
+        // the drawing's outline, and so of the anchor on it, since.
+        let under_way = self.current.sections.as_ref().is_some_and(|s| s.started);
+        if under_way && self.current.sheet_offset.is_some() {
+            self.keep_place();
+            return;
+        }
         match self.current.placement.clone() {
             Some(Placement::Head {}) => {}
             Some(Placement::Fixed { origin }) => {
@@ -624,6 +631,9 @@ impl Draft {
             self.current.sheet_angle_deg = placed.sheet_angle_deg;
             self.current.anchor = placed.anchor;
             self.current.origin_point = placed.origin_point;
+        } else if self.current.sections.as_ref().is_some_and(|s| s.started) {
+            // This edit was made on a sheet that is done with since.
+            self.begin_sheet();
         } else if let Some(sections) = &mut self.current.sections {
             *sections = sections.design();
         }
@@ -639,6 +649,12 @@ impl Draft {
     /// Whether the authoring values differ from the saved job.
     #[must_use]
     pub fn dirty(&self) -> bool {
+        if self.current.sections.as_ref().is_some_and(|s| s.started) {
+            // Where the sheet under way lies is not saved with a job.
+            let mut next = self.clone();
+            next.begin_sheet();
+            return next.dirty();
+        }
         self.saved_base.as_ref().map_or(
             self.current.recipe.is_some() || !self.past.is_empty(),
             |base| {
@@ -857,11 +873,13 @@ impl Draft {
         self.sources = Some(Arc::new(kept));
     }
 
-    /// Moves, turns or mirrors placed contours by `matrix`, after what they
-    /// have; none puts them where the drawing has them.
-    pub fn transform(&mut self, contours: &[usize], matrix: Option<Transform>) -> Result<()> {
-        let changed: Vec<_> = self
-            .current
+    /// What [`Self::transform`] moves, each contour with its new place.
+    fn transformed(
+        &self,
+        contours: &[usize],
+        matrix: Option<Transform>,
+    ) -> Vec<(usize, Transform)> {
+        self.current
             .placed
             .iter()
             .enumerate()
@@ -877,7 +895,30 @@ impl Draft {
                     matrix.unwrap_or_else(|| self.current.placed[owner].transform.inverse());
                 Some((i, delta.after(&placed.transform)))
             })
-            .collect();
+            .collect()
+    }
+
+    /// Whether [`Self::transform`] moves anything that lies below `y` in the
+    /// drawing, or brings it there.
+    pub(crate) fn moves_below(
+        &self,
+        contours: &[usize],
+        matrix: Option<Transform>,
+        y: f64,
+    ) -> bool {
+        let Ok(drawing) = self.drawing() else { return false };
+        self.transformed(contours, matrix).iter().any(|(i, to)| {
+            let placed = &self.current.placed[*i];
+            let Some(contour) = drawing.contours.get(placed.source) else { return false };
+            let below = |at: &Transform| at.contour(contour).bounds().is_some_and(|b| b.min.y < y);
+            below(&placed.transform) || below(to)
+        })
+    }
+
+    /// Moves, turns or mirrors placed contours by `matrix`, after what they
+    /// have; none puts them where the drawing has them.
+    pub fn transform(&mut self, contours: &[usize], matrix: Option<Transform>) -> Result<()> {
+        let changed = self.transformed(contours, matrix);
         if changed.iter().any(|(_, transform)| !transform.is_similarity()) {
             return Err(crate::Error::Request(
                 "the resulting scale is outside the supported range".into(),
@@ -1332,7 +1373,7 @@ impl Draft {
         let Some(sections) = self.current.sections.clone() else { return Ok(whole) };
         if self.current.sheets.is_some() {
             return Err(crate::Error::Refused(
-                "large format works with one sheet; this job has several".into(),
+                "large format divides one sheet at a time; save this job, then divide each of its sheets".into(),
             ));
         }
         let options = crate::sections::options(self, &sections);

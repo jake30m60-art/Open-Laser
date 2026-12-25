@@ -1,5 +1,6 @@
 <script lang="ts">
   import { materialLabel } from '../../lib/materials';
+  import { andDetail } from '../../lib/recipe-choice';
   import { t as tr } from '../../i18n/index';
 
   // One layer, as LightBurn's cut settings have it: its colour and name,
@@ -13,6 +14,7 @@
   import { ui } from '../../stores/ui.svelte';
   import { osk } from '../../lib/osk.svelte';
   import { explain, plural, recipeLabel } from '../../lib/format';
+  import { gasLabel } from '../../lib/gas-names';
   import { quantity } from '../../lib/units.svelte';
   import { materialsOf } from '../../lib/materials';
   import { fillOf, isEngraving, offsetAt, sameMaterial } from '../../lib/engraving';
@@ -180,7 +182,7 @@
                 <div class="chips">
                   {#each m.recipes as r (r.id)}
                     <button class="chip" class:on={layer.recipe?.id === r.id} disabled={busy} onclick={() => use(r.id)}>
-                      {r.thickness_mm > 0 ? `${quantity(r.thickness_mm, 'mm')} · ` : ''}{quantity(r.attributes['CutSpeed'], 'mm/s')} · {tr(r.gas)}
+                      {r.thickness_mm > 0 ? `${quantity(r.thickness_mm, 'mm')} · ` : ''}{quantity(r.attributes['CutSpeed'], 'mm/s')} · {gasLabel(r.gas)}{andDetail(r, m.recipes, ['speed'])}
                     </button>
                   {/each}
                 </div>

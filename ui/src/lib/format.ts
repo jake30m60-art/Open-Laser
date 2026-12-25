@@ -25,7 +25,9 @@ export const plural = (count: number, singular: string, many = `${singular}s`): 
 export const laserLabel = (laser: LaserMode | null | undefined): string => (laser === 'co2' ? 'CO₂' : laser === 'fiber' ? t('Fiber') : '—');
 
 export const recipeLabel = (recipe: Pick<RecipeView, 'name' | 'thickness_mm' | 'gas'> | null | undefined): string =>
-  recipe ? `${materialLabel(recipe.name)} · ${quantity(recipe.thickness_mm, 'mm')} · ${gasLabel(recipe.gas)}` : t('No material');
+  // An engraving recipe goes with any thickness.
+  recipe ? [materialLabel(recipe.name), recipe.thickness_mm > 0 ? quantity(recipe.thickness_mm, 'mm') : '', gasLabel(recipe.gas)].filter(Boolean).join(' · ')
+    : t('No material');
 
 export const seconds = (s: number): string => {
   const whole = Math.max(0, Math.round(s));

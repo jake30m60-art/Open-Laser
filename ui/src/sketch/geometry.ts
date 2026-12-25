@@ -159,10 +159,8 @@ export interface Bounds { minX: number; minY: number; maxX: number; maxY: number
 
 /** The extent of a shape, arcs bounded by their quadrant points. */
 export function boundsOf(shape: Shape): Bounds {
-  if (shape.kind === 'poly') {
-    const xs = shape.pts.map((p) => p.x), ys = shape.pts.map((p) => p.y);
-    return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
-  }
+  if (shape.kind === 'poly') return unionBounds(shape.pts.map((p) => ({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y })))
+    ?? { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
   if (shape.kind === 'line') {
     return { minX: Math.min(shape.a.x, shape.b.x), minY: Math.min(shape.a.y, shape.b.y), maxX: Math.max(shape.a.x, shape.b.x), maxY: Math.max(shape.a.y, shape.b.y) };
   }
@@ -177,10 +175,13 @@ export function boundsOf(shape: Shape): Bounds {
 
 export function unionBounds(all: Bounds[]): Bounds | null {
   if (!all.length) return null;
-  return {
-    minX: Math.min(...all.map((b) => b.minX)), minY: Math.min(...all.map((b) => b.minY)),
-    maxX: Math.max(...all.map((b) => b.maxX)), maxY: Math.max(...all.map((b) => b.maxY)),
-  };
+  // One by one: a drawing has more shapes than a call takes arguments.
+  const union = { ...all[0]! };
+  for (const b of all) {
+    union.minX = Math.min(union.minX, b.minX); union.minY = Math.min(union.minY, b.minY);
+    union.maxX = Math.max(union.maxX, b.maxX); union.maxY = Math.max(union.maxY, b.maxY);
+  }
+  return union;
 }
 
 export const sketchBounds = (sketch: Sketch): Bounds | null =>

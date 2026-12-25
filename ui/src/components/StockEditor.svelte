@@ -4,6 +4,7 @@
   // One rack entry or remnant: how many are on hand, which folder keeps it,
   // and removing it.
   import SheetCount from './SheetCount.svelte';
+  import { materialLabel } from '../lib/materials';
   import { quantity } from '../lib/units.svelte';
   import Modal from './Modal.svelte';
   import RemnantInspector from './RemnantInspector.svelte';
@@ -38,11 +39,11 @@
 </script>
 
 {#if item || remnant}
-<Modal title={item ? `${item.material} · ${sheetLabel(item.width_mm, item.height_mm)}` : remnant!.name} {onclose}>
+<Modal title={item ? `${materialLabel(item.material)} · ${sheetLabel(item.width_mm, item.height_mm)}` : remnant!.name} {onclose}>
   <div class="stock-editor">
     <p class="muted">
       {#if item}{quantity(item.thickness_mm, 'mm')} · {laserLabel(item.laser)} · {t('full sheets on the rack')}
-      {:else if remnant}{remnant.material} · {quantity(remnant.thickness_mm, 'mm')} · {laserLabel(remnant.mode)} ·
+      {:else if remnant}{materialLabel(remnant.material)} · {quantity(remnant.thickness_mm, 'mm')} · {laserLabel(remnant.mode)} ·
         {t('remnant')}, {plural(remnant.cutouts.length, 'cut area')}{/if}
     </p>
     {#if item}
@@ -51,7 +52,7 @@
     {#if folders.length}
       <h4>{t("Kept in")}</h4>
       <div class="chips">
-        {#each [{ id: '', path: 'No folder' }, ...folders] as f (f.id)}
+        {#each [{ id: '', path: t('No folder') }, ...folders] as f (f.id)}
           <button class="chip" class:on={((item ?? remnant)!.folder ?? '') === f.id} disabled={busy} onclick={() => move(f.id)}>{f.path}</button>
         {/each}
       </div>

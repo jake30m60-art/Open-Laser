@@ -64,6 +64,14 @@ pub struct Sections {
     /// Where the sheet lay for the section cut last.
     #[serde(default)]
     pub before: Option<Place>,
+    /// Where the sheet was found to lie for the active section: it was
+    /// pushed on already, also while its crosses are looked for once more.
+    #[serde(default)]
+    pub lies: Option<[f64; 2]>,
+    /// Another job was open since the sheet lay for certain where it is taken
+    /// to lie: it may have been off the table.
+    #[serde(default)]
+    pub left: bool,
     /// The fixed origin the first section was cut at, as at a stop on the
     /// table: the next sheet is laid there too. None when it was the head's
     /// place.
@@ -88,6 +96,8 @@ impl Default for Sections {
             found: [None; 2],
             aligned: false,
             before: None,
+            lies: None,
+            left: false,
             first: None,
         }
     }
@@ -109,6 +119,8 @@ impl Sections {
             found: [None; 2],
             aligned: false,
             before: None,
+            lies: None,
+            left: false,
             first: None,
             ..self.clone()
         }
@@ -118,7 +130,11 @@ impl Sections {
     /// been moved on, as far as anyone has said.
     #[must_use]
     pub fn can_go_back(&self) -> bool {
-        self.done > 0 && self.before.is_some() && !self.aligned && self.found == [None; 2]
+        self.done > 0
+            && self.before.is_some()
+            && self.lies.is_none()
+            && !self.aligned
+            && self.found == [None; 2]
     }
 
     /// Takes over the progress, and what it rests on, of `other`.

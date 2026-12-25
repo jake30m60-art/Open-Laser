@@ -26,7 +26,7 @@ recipe: Id,
  */
 cells: Array<CutCellView>,
 /**
- * Cells skipped from the pendant as not cut through, by index.
+ * Cells skipped as not cut through while it ran, by index.
  */
 skipped: Array<number>,
 /**

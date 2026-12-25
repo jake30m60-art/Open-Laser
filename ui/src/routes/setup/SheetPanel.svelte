@@ -9,6 +9,7 @@
   import { server } from '../../stores/server.svelte';
   import { ui } from '../../stores/ui.svelte';
   import { explain } from '../../lib/format';
+  import { frameOf } from '../../lib/frame';
   import { distance, unitLabel } from '../../lib/units.svelte';
   import { sketchStore } from '../../sketch/store.svelte';
   import { emptySketch } from '../../sketch/model';
@@ -16,8 +17,9 @@
   const draft = $derived(server.doc!.draft!);
   const stock = $derived(draft.nesting?.stock);
   const rect = $derived(stock?.kind === 'rectangle' ? stock.bounds : null);
-  let width = $state(3000);
-  let height = $state(1500);
+  const bed = frameOf(server.doc!).bed;
+  let width = $state(bed ? bed.maxX - bed.minX : 3000);
+  let height = $state(bed ? bed.maxY - bed.minY : 1500);
   $effect(() => { if (rect) { width = rect.max.x - rect.min.x; height = rect.max.y - rect.min.y; } });
   let busy = $state(false);
 

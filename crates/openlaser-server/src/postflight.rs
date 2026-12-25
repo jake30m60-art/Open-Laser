@@ -124,8 +124,11 @@ impl Coordinator {
 
     pub(crate) fn postflight_target(&self, id: &str, step: usize) -> Result<[f64; 2]> {
         let pending = self.current_postflight(id)?;
+        // A focus test's next column and a long sheet's next section are made
+        // ready as soon as one is cut, which lets go of the finished run. The
+        // head is still to be parked then; only another run is refused.
         if self.acceptance()? != pending.configuration
-            || self.execution.as_ref().map(|e| e.id) != Some(pending.execution)
+            || self.execution.as_ref().is_some_and(|e| e.id != pending.execution)
         {
             return Err(Error::Refused(
                 "the machine or execution changed; close postflight".into(),

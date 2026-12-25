@@ -6,14 +6,13 @@ import { api } from '../api/client';
 import { server } from '../stores/server.svelte';
 import { osk } from './osk.svelte';
 import { plural } from './format';
+import { jobLabel } from './coupon-labels';
+import { numbered } from './job-parts';
 import { ui } from '../stores/ui.svelte';
 import type { DraftView, JobView } from '../api';
 
 type Draft = Pick<DraftView, 'name' | 'sheets' | 'preflight'>;
 type Run = (action: () => Promise<void>) => void;
-
-/** Numbered sheets not yet saved: they save as one folder. */
-const numbered = (draft: Draft): boolean => draft.sheets?.pages.some((p) => !p.job) ?? false;
 
 export const saveLabel = (draft: Draft): string =>
   numbered(draft) ? t('Save {0}', plural(draft.sheets!.pages.length, 'sheet')) : t('Save job');
@@ -40,7 +39,7 @@ function saveNew(suggested: string, run: Run): void {
     if (taken) { void saveOver(taken, false, run); return; }
     run(async () => {
       await api.saveJob(name, { copy: true });
-      ui.say(t('Saved job {0}.', name));
+      ui.say(t('Saved job {0}.', jobLabel(name)));
     });
   });
 }
@@ -62,7 +61,7 @@ async function saveOver(job: JobView, own: boolean, run: Run): Promise<void> {
       return;
     }
     await api.saveJob(job.name, own ? {} : { over: job.id });
-    ui.say(t('Saved job {0}.', job.name));
+    ui.say(t('Saved job {0}.', jobLabel(job.name)));
   });
 }
 
@@ -70,11 +69,11 @@ async function saveOver(job: JobView, own: boolean, run: Run): Promise<void> {
 export function saveJob(draft: Draft, job: JobView | null | undefined, run: Run): void {
   if (!numbered(draft)) {
     if (job) void saveOver(job, true, run);
-    else saveNew(draft.name || t('Job'), run);
+    else saveNew(jobLabel(draft.name) || t('Job'), run);
     return;
   }
   const total = draft.sheets?.pages.length ?? 1;
-  osk.text(t('Folder for numbered sheets'), job?.name ?? (draft.name || t('Job')), (typed) => {
+  osk.text(t('Folder for numbered sheets'), job?.name ?? (jobLabel(draft.name) || t('Job')), (typed) => {
     const name = typed.trim();
     if (name) run(async () => {
       await api.saveJob(name);

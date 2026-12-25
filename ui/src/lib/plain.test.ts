@@ -48,6 +48,19 @@ describe('nesting messages', () => {
   });
 });
 
+describe('what a tool refuses', () => {
+  it('reads in German after the name of the tool, past looser patterns', () => {
+    setLocale('de');
+    try {
+      expect(plain('image: the image on layer Logo engraves only on an engraving layer with a fill').text)
+        .toBe('Bild: Das Bild auf Ebene Logo wird nur mit Gravieren und Füllung graviert. Für diese Ebene Gravieren mit Füllung wählen.');
+      expect(plain('sections: the drawing is 1500 mm wide, the machine reaches 1361 mm').text)
+        .toBe('Großformat: Die Zeichnung ist 1500 mm breit, die Maschine erreicht 1361 mm.');
+      expect(plain('Open a part first').text).toBe('Zuerst ein Teil öffnen.');
+    } finally { setLocale('en'); }
+  });
+});
+
 describe('blockedControls', () => {
   it('groups controls that share a reason', () => {
     const closed = { ok: false, reason: 'home XY first' };

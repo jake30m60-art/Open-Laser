@@ -316,8 +316,13 @@ pub fn edit_attributes(attributes: &mut Attributes, edits: &Attributes) -> Resul
 
 /// A stage's duration: `DrillDelay`, `GradualTime` and `FocusGradualTime`
 /// name one native slot, so whichever are present must agree; none means
-/// zero.
+/// zero. A recipe that names the slot at all replaces the machine's value
+/// under every name: an edited recipe keeps one of them.
 fn gradual_duration(a: Group<'_>, stage: u8) -> Result<u32> {
+    let own = DURATION_ALIASES
+        .iter()
+        .any(|prefix| a.attributes().contains_key(&format!("{prefix}{stage}")));
+    let a = if own { a.with_defaults(None) } else { a };
     let mut selected: Option<u32> = None;
     for prefix in DURATION_ALIASES {
         let key = format!("{prefix}{stage}");

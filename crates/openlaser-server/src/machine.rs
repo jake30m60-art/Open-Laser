@@ -1567,7 +1567,7 @@ pub async fn run_reviewed(
     crate::placement::prepare(shared).await?;
     let epoch = shared.ensure_running()?;
     let requested = Instant::now();
-    let (owner, compiled, sheet_offset, binding, name, material, origin, sheet) = {
+    let (owner, compiled, sheet_offset, binding, name, material, origin, sheet, section) = {
         let mut coordinator = shared.lock().await;
         coordinator.not_held()?;
         coordinator.check_preflight(PreflightIntent::Run, epoch, confirmation)?;
@@ -1589,8 +1589,9 @@ pub async fn run_reviewed(
         } else {
             coordinator.sheet_plan(draft)?
         };
+        let section = (!compiled.dry_run).then(|| draft.section_to_cut()).flatten().map(Arc::new);
         let owner = coordinator.reserve()?;
-        (owner, compiled, sheet_offset, binding, name, material, origin, sheet)
+        (owner, compiled, sheet_offset, binding, name, material, origin, sheet, section)
     };
     let result = work(move || {
         let (program, mut view) =
@@ -1605,6 +1606,7 @@ pub async fn run_reviewed(
             dry_run: compiled.dry_run,
             sheet_offset,
             view: view.clone(),
+            section,
         });
         let execution = Arc::new(crate::document::ExecutionView {
             id: owner,
@@ -1682,6 +1684,7 @@ pub async fn resume_reviewed(
             dry_run: recovery.original.dry_run,
             sheet_offset: recovery.original.sheet_offset,
             view: view.clone(),
+            section: recovery.original.section.clone(),
         });
         let execution = Arc::new(crate::document::ExecutionView {
             id: owner,
@@ -1951,6 +1954,7 @@ impl crate::Coordinator {
                         draft.capture_used = true;
                         self.draft_changed();
                     }
+                    self.cut_section = current.section.as_deref().cloned();
                     let hash =
                         self.files.backup.as_ref().map(|f| f.sha256.clone()).unwrap_or_default();
                     self.recovery = Some(crate::resume::Recovery::new(

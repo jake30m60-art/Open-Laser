@@ -316,6 +316,11 @@ async fn a_job_runs_to_completion() {
     assert_eq!(document.message.as_ref().map(|m| m.text.as_str()), Some("Job finished"));
     assert!(!document.can_resume);
     assert!(document.execution.is_some(), "the finished run stays shown until another job opens");
+    // Framing the sheet again leaves the finished job finished, not lost.
+    machine::frame(&shared).await.unwrap();
+    until(&shared, 60, |d| d.message.as_ref().is_some_and(|m| m.text == "Frame finished")).await;
+    let kept = shared.lock().await.document().recovery.unwrap();
+    assert_eq!((kept.state, kept.problem.as_deref()), (ProgramState::Completed, None));
 
     // A new draft on the same recipe starts from the saved job's features.
     let mut coordinator = shared.lock().await;
@@ -560,7 +565,9 @@ async fn an_outward_lead_is_refused_before_run_dry_run_or_frame_writes() {
         machine::compile(&shared, dry).await.unwrap();
         control.clear_writes();
         let refused = common::run(&shared).await.unwrap_err();
-        assert!(refused.to_string().contains("leaves machine travel"), "{refused}");
+        // The lead, 2 mm at 45°, reaches 1.3 mm past the travel.
+        let by = "leaves machine travel by 2 mm on the right;";
+        assert!(refused.to_string().contains(by), "{refused}");
         assert!(control.writes().is_empty());
         let refused = machine::frame(&shared).await.unwrap_err();
         assert!(refused.to_string().contains("leaves machine travel"), "{refused}");

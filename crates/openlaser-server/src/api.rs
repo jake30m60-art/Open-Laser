@@ -1181,17 +1181,39 @@ async fn close_draft(State(shared): State<Shared>, Query(v): Query<Revision>) ->
     .await
 }
 
-async fn undo(State(shared): State<Shared>, Query(v): Query<Revision>) -> Reply {
-    edit(&shared, Some(v.revision), |c| {
-        c.undo()?;
-        Ok(Value::Null)
-    })
-    .await
+/// How many edits to go back or forward: one unless it says so.
+#[derive(Deserialize)]
+struct Steps {
+    #[serde(default = "Steps::one")]
+    steps: u32,
 }
 
-async fn redo(State(shared): State<Shared>, Query(v): Query<Revision>) -> Reply {
-    edit(&shared, Some(v.revision), |c| {
-        c.redo()?;
+impl Steps {
+    const fn one() -> u32 {
+        1
+    }
+}
+
+async fn undo(
+    State(shared): State<Shared>,
+    Query(v): Query<Revision>,
+    many: Option<Json<Steps>>,
+) -> Reply {
+    step(&shared, v.revision, true, many).await
+}
+
+async fn redo(
+    State(shared): State<Shared>,
+    Query(v): Query<Revision>,
+    many: Option<Json<Steps>>,
+) -> Reply {
+    step(&shared, v.revision, false, many).await
+}
+
+async fn step(shared: &Shared, revision: u64, back: bool, many: Option<Json<Steps>>) -> Reply {
+    let count = many.map_or(1, |Json(many)| many.steps);
+    edit(shared, Some(revision), |c| {
+        c.steps(back, count)?;
         Ok(Value::Null)
     })
     .await

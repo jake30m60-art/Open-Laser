@@ -48,3 +48,7 @@ export function togglePick(picks: readonly string[], id: string): string[] {
 export function livePicks(picks: readonly string[], library: readonly PartView[]): string[] {
   return picks.filter((id) => library.some((part) => part.id === id));
 }
+
+/** A nest over several sheets, not saved yet: saving makes a job of each. */
+export const numbered = (draft: { sheets: { pages: readonly { job: string | null }[] } | null }): boolean =>
+  draft.sheets?.pages.some((p) => !p.job) ?? false;

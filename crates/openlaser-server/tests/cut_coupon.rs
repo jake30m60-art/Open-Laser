@@ -6,8 +6,10 @@ mod common;
 
 use common::{start, until};
 use openlaser_core::LaserMode;
+use openlaser_library::preflight::{Check, CheckAction};
 use openlaser_server::coordinator::{NewRecipe, RecipeChange, Values};
 use openlaser_server::cut_calibration::{CutCoupon, CutCouponKind, OUTLINE_LAYER};
+use openlaser_server::resume::RecoveryChange;
 use openlaser_server::{connect, machine};
 
 #[tokio::test]
@@ -108,6 +110,24 @@ async fn a_paused_ring_skips_itself_and_every_weaker_ring() {
     assert!(skipped > 0);
     let run = shared.lock().await.cut_run().unwrap();
     assert_eq!(run.skipped.len(), skipped);
+    // Skipped on the screen, a ring counts in the evaluation too, and
+    // bringing all back clears it.
+    let change = |change| {
+        let shared = shared.clone();
+        async move {
+            let mut c = shared.lock().await;
+            let revision = c.document().recovery.unwrap().revision;
+            c.change_recovery(revision, change).unwrap();
+            c.cut_run().unwrap().skipped
+        }
+    };
+    assert_eq!(change(RecoveryChange::IncludeAll).await, Vec::<usize>::new());
+    assert_eq!(change(RecoveryChange::LastPause).await, Vec::<usize>::new());
+    let on_screen = change(RecoveryChange::Skip).await;
+    assert_eq!(on_screen, [run.skipped[0]]);
+    assert_eq!(change(RecoveryChange::IncludeAll).await, Vec::<usize>::new());
+    change(RecoveryChange::LastPause).await;
+    assert_eq!(shared.lock().await.skip_coupon_cells().unwrap(), skipped);
     // The ring paused on condemns only rings with no more duty and no more
     // energy: never a faster ring of its own set, which runs at more duty.
     let first = run.skipped[0];
@@ -201,10 +221,7 @@ async fn every_pierce_and_cleaning_coupon_compiles() {
                 .unwrap();
             let title = shared.lock().await.cut_run().unwrap().title;
             if kind == CutCouponKind::Pierce {
-                assert_eq!(
-                    title,
-                    if i == 0 { "Einstichtest" } else { "Einstichtest dickes Blech" }
-                );
+                assert_eq!(title, if i == 0 { "Pierce test" } else { "Pierce test, thick plate" });
             }
             machine::prepare(&shared).await.unwrap();
             let draft = shared.lock().await.document().draft.unwrap();
@@ -318,12 +335,19 @@ async fn a_calibration_run_fills_a_copy_and_marks_it() {
         assert_eq!((staged.recipe.clone(), staged.kind), (working, run.steps[step]));
         let changes = if step == 0 {
             [("CutPower".to_owned(), "77".to_owned())].into()
+        } else if matches!(run.steps[step], CutCouponKind::Pierce | CutCouponKind::Cleaning) {
+            // What the second cut tried.
+            staged.cells[1].changes.clone()
         } else {
             std::collections::BTreeMap::default()
         };
         let more = shared.lock().await.next_calibration_step(CalibrationStep { changes }).unwrap();
         assert_eq!(more, step + 1 < run.steps.len());
         if more {
+            // The copy the last result went into still makes a program.
+            machine::prepare(&shared).await.unwrap();
+            let error = shared.lock().await.document().draft.as_ref().unwrap().error.clone();
+            assert_eq!(error, None, "after {:?}", run.steps[step]);
             copy_id = shared.lock().await.calibration_run().unwrap().copy;
             assert!(copy_id.is_some(), "the first result makes the copy");
         }
@@ -335,6 +359,15 @@ async fn a_calibration_run_fills_a_copy_and_marks_it() {
     assert!(copy.attributes.contains_key(CALIBRATED));
     assert_eq!(recipes.iter().find(|r| r.id == source).unwrap().attributes, original);
     assert_eq!(count().await, before + 1);
+    {
+        // Copied for another thickness, its values were not cut there.
+        let mut c = shared.lock().await;
+        let id = copy_id.clone().unwrap();
+        let thicker = c.duplicate_recipe(&id, copy.thickness_mm + 1.).unwrap();
+        assert!(!thicker.attributes.contains_key(CALIBRATED));
+        assert_eq!(thicker.attributes["CutPower"], "77");
+        c.remove_recipe(&thicker.id).unwrap();
+    }
 
     // Only the ring test, cancelled before a result: no copy.
     let rings =
@@ -360,6 +393,81 @@ async fn a_calibration_run_fills_a_copy_and_marks_it() {
     assert_eq!(count().await, before + 2);
     let none = CalibrationStart { recipe: source.clone(), steps: Some(Vec::new()) };
     assert!(shared.lock().await.start_calibration(&none).is_err());
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
+
+/// The head is parked to set the focus between two columns. The next one is
+/// cut beside the first all the same, not where the head was parked.
+#[tokio::test]
+async fn a_focus_test_stays_where_its_first_column_was_cut() {
+    use openlaser_controller::state::ProgramState;
+    let (simulator, shared) = start("cut-coupon-focus-parked").await;
+    simulator.control().time_scale(8.);
+    let recipe = {
+        let mut c = shared.lock().await;
+        c.add_recipe(&NewRecipe {
+            name: "Edelstahl".into(),
+            laser: LaserMode::Fiber,
+            thickness_mm: 3.,
+            values: Values::Bank(1),
+            gas: None,
+        })
+        .unwrap()
+        .id
+    };
+    shared
+        .lock()
+        .await
+        .cut_coupon(CutCoupon { recipe, kind: CutCouponKind::Focus, changes: None })
+        .unwrap();
+    connect::connect(&shared).await.unwrap();
+    machine::home(&shared).await.unwrap();
+    until(&shared, 10, |d| d.machine.session.homed && d.machine.operation.is_none()).await;
+    {
+        let mut c = shared.lock().await;
+        let mut defaults = c.preflight.clone();
+        defaults.postflight.fiber.steps = vec![Check {
+            text: "Park the head".into(),
+            action: Some(CheckAction::MoveXy { x: 600., y: 500. }),
+            auto_check: true,
+        }];
+        c.save_preflight_preferences(defaults).unwrap();
+    }
+    let mut origins = Vec::new();
+    for (column, park) in [[120., 80.], [600., 500.]].into_iter().enumerate() {
+        if column == 0 {
+            machine::go_xy(&shared, park).await.unwrap();
+        } else {
+            let review = openlaser_server::postflight::review(&shared).await.unwrap();
+            openlaser_server::postflight::action(&shared, &review.notice.id, 0).await.unwrap();
+        }
+        until(&shared, 60, |d| {
+            d.machine.operation.is_none()
+                && d.machine.feedback.as_ref().is_some_and(|f| {
+                    f.stationary
+                        && (f.position_mm[0] - park[0]).abs() < 0.01
+                        && (f.position_mm[1] - park[1]).abs() < 0.01
+                })
+        })
+        .await;
+        openlaser_server::placement::prepare(&shared).await.unwrap();
+        machine::compile(&shared, false).await.unwrap();
+        origins.push(shared.lock().await.document().draft.unwrap().origin.unwrap());
+        common::run(&shared).await.unwrap();
+        until(&shared, 60, |d| {
+            d.machine.program.as_ref().is_some_and(|p| p.state == ProgramState::Completed)
+                && d.message
+                    .as_ref()
+                    .is_some_and(|m| m.text.contains(&format!("column {} of 5 next", column + 2)))
+        })
+        .await;
+    }
+    for origin in &origins {
+        assert!(
+            (origin[0] - 120.).abs() < 0.02 && (origin[1] - 80.).abs() < 0.02,
+            "every column from the first one's origin: {origins:?}"
+        );
+    }
     openlaser_server::shutdown(&shared).await.unwrap();
 }
 
@@ -409,7 +517,7 @@ async fn the_focus_test_cuts_one_column_per_start() {
     let message = |c: &openlaser_server::coordinator::Coordinator| {
         c.document().message.map(|m| m.text).unwrap_or_default()
     };
-    assert!(message(&*shared.lock().await).contains("auf -3 mm"));
+    assert!(message(&*shared.lock().await).contains("column 1 of 5 next. Set the focus to -3 mm"));
     machine::prepare(&shared).await.unwrap();
     shared.lock().await.set_origin([100., 100.]).unwrap();
     connect::connect(&shared).await.unwrap();
@@ -427,8 +535,11 @@ async fn the_focus_test_cuts_one_column_per_start() {
         assert_eq!(sources, expected, "column {column}");
         cut.extend(sources);
         common::run(&shared).await.unwrap();
-        let next =
-            if column < 4 { format!("Spalte {} von 5", column + 2) } else { "fertig".into() };
+        let next = if column < 4 {
+            format!("column {} of 5 next", column + 2)
+        } else {
+            "all columns cut".into()
+        };
         until(&shared, 60, |d| {
             d.machine.program.as_ref().is_some_and(|p| p.state == ProgramState::Completed)
                 && d.message.as_ref().is_some_and(|m| m.text.contains(&next))
@@ -437,11 +548,7 @@ async fn the_focus_test_cuts_one_column_per_start() {
         let progress = shared.lock().await.cut_run().unwrap().focus.unwrap();
         assert_eq!(progress.column, column + 1);
         let text = message(&*shared.lock().await);
-        if column < 4 {
-            assert!(text.contains(&format!("Spalte {} von 5", column + 2)), "{text}");
-        } else {
-            assert!(text.contains("fertig"), "{text}");
-        }
+        assert!(text.contains(&next), "{text}");
     }
     cut.sort_unstable();
     assert_eq!(cut, (0..26).collect::<Vec<_>>(), "every strip once, the outline once");

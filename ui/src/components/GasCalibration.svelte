@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { gasName } from '../lib/gas-names';
   import { t } from '../i18n/index';
 
   // Calibrate a gas: note the supply, open the valve for 60 s at a chosen
@@ -12,7 +13,7 @@
   import { numberAtLeast } from '../lib/prompt';
   import { explain } from '../lib/format';
   import { quantity } from '../lib/units.svelte';
-  import { GAS_COLORS, GAS_NAMES, METHODS, measuredLitres, routesFor, volume, type Method } from '../lib/gas';
+  import { GAS_COLORS, gasKindName, METHODS, measuredLitres, routesFor, volume, type Method } from '../lib/gas';
   import Modal from './Modal.svelte';
   import HoldButton from './HoldButton.svelte';
   import { withBusy } from '../lib/busy';
@@ -94,7 +95,7 @@
   const unit = $derived(method === 'pressure' ? 'bar' : method === 'weight' ? 'kg' : method === 'meter' ? 'L/min' : 'L');
 </script>
 
-<Modal title="{t("Calibrate")} {t(GAS_NAMES[gas])}" dismissable={!running} {onclose}>
+<Modal title="{t("Calibrate")} {gasKindName(gas)}" dismissable={!running} {onclose}>
   <div class="cal" style="--gas:{GAS_COLORS[gas]}">
     <ol class="steps">
       <li class:on={step === 'setup'}>{t("Note the supply")}</li>
@@ -107,7 +108,7 @@
       {#if routes.length > 1}
         <div class="choices" role="group" aria-label={t("Valve")}>{#each routes as r (r.selector)}<button
             class="btn" class:btn-primary={r.selector === selector} aria-pressed={r.selector === selector}
-            onclick={() => (selector = r.selector)}>{r.name}</button>{/each}</div>
+            onclick={() => (selector = r.selector)}>{gasName(r.selector)}</button>{/each}</div>
       {/if}
       <div class="fields">
         <button class="field" onclick={() => numberAtLeast(t('Test pressure'), pressure, 'bar', v => { if (v > 0 && v <= 100) pressure = v; })}><span>{route?.pressure ? t('Pressure') : t('Regulator pressure')}</span><strong>{quantity(pressure, 'bar')}</strong></button>
@@ -116,8 +117,8 @@
               class:on={nozzleType === 'single'} onclick={() => (nozzleType = 'single')}>{t("Single")}</button><button
               class:on={nozzleType === 'double'} onclick={() => (nozzleType = 'double')}>{t("Double")}</button></div></div>
       </div>
-      <div class="seg methods" role="group" aria-label={t("How you measure")}>{#each METHODS as m (m.id)}<button class:on={method === m.id} aria-pressed={method === m.id} onclick={() => (method = m.id)}>{m.label}</button>{/each}</div>
-      <p class="muted">{METHODS.find(m => m.id === method)?.hint}{method === 'pressure' ? '. Let the gauge settle for a few minutes after the test.' : '.'}</p>
+      <div class="seg methods" role="group" aria-label={t("How you measure")}>{#each METHODS as m (m.id)}<button class:on={method === m.id} aria-pressed={method === m.id} onclick={() => (method = m.id)}>{t(m.label)}</button>{/each}</div>
+      <p class="muted">{t(METHODS.find(m => m.id === method)?.hint ?? '')}.{#if method === 'pressure'}{' '}{t('Let the gauge settle for a few minutes after the test.')}{/if}</p>
       {#if method === 'pressure' || method === 'weight'}
         <div class="fields">
           <button class="field" onclick={() => numberAtLeast(beforeLabel, before, unit, v => (before = v))}><span>{beforeLabel}</span><strong>{quantity(before, unit, 1)}</strong></button>
@@ -125,7 +126,7 @@
         </div>
       {/if}
       <p class="expect">{t("The estimate for 60 s is")} <b>{expected === null ? '—' : volume(expected)}</b>.</p>
-      {#if !route}<p class="gate-reason">{t('This machine has no {0} valve.', t(GAS_NAMES[gas]))}</p>
+      {#if !route}<p class="gate-reason">{t('This machine has no {0} valve.', gasKindName(gas))}</p>
       {:else if !bound}<p class="gate-reason">{t('The {0} valve has no output assigned.', route.name)}</p>
       {:else if !doc.readiness.outputs.ok}<p class="gate-reason">{doc.readiness.outputs.reason ?? t('The machine is not ready for outputs.')}</p>
       {:else if needsBefore}<p class="gate-reason">{t(method === 'pressure' ? t('Enter the cylinder pressure before the test first.') : t('Enter the cylinder weight before the test first.'))}</p>{/if}
@@ -133,7 +134,7 @@
     {:else if step === 'running'}
       <div class="running">
         <div class="countdown"><b>{remaining}</b><span>{t("s left")}</span></div>
-        <p>{t('{0} is flowing at {1}.', t(GAS_NAMES[gas]), quantity(pressure, 'bar'))}{#if method === 'meter'} {t('Read the flow meter now.')}{/if}</p>
+        <p>{t('{0} is flowing at {1}.', gasKindName(gas), quantity(pressure, 'bar'))}{#if method === 'meter'}{' '}{t('Read the flow meter now.')}{/if}</p>
         <button class="btn btn-stop xl block" onclick={stop}>{t("Stop")}</button>
       </div>
     {:else if step === 'measure'}
@@ -156,7 +157,7 @@
         <button class="btn btn-primary" disabled={measured === null || busy} onclick={save}>{t("Save calibration")}</button>
       </div>
     {:else}
-      <p class="done">{t('{0} estimates now use ×{1}.', t(GAS_NAMES[gas]), factor?.toFixed(2))}</p>
+      <p class="done">{t('{0} estimates now use ×{1}.', gasKindName(gas), factor?.toFixed(2))}</p>
       <button class="btn btn-primary block" onclick={onclose}>{t("Done")}</button>
     {/if}
   </div>
@@ -177,8 +178,8 @@
   .field > span { color: var(--ink-3); font-size: var(--t-sm); }
   .field strong { font-size: var(--t-base); white-space: nowrap; }
   .seg-field .seg button { min-height: 44px; padding: 0 12px; }
-  .methods { display: flex; flex-wrap: wrap; }
-  .methods button { min-height: 44px; flex: 1; }
+  .methods { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  .methods button { min-height: 44px; }
   .running { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
   .countdown { display: flex; align-items: baseline; gap: 6px; }
   .countdown b { font-size: var(--t-xl); font-variant-numeric: tabular-nums; color: var(--gas); }

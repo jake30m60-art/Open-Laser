@@ -9,12 +9,13 @@
   import { osk } from '../lib/osk.svelte';
   import { explain } from '../lib/format';
   import { frameOf } from '../lib/frame';
-  import { COMMON_SHEETS, fits, oriented, side } from '../lib/sheet-sizes';
+  import { COMMON_SHEETS, fits, oriented, pushes, side } from '../lib/sheet-sizes';
   let { width = $bindable(), height = $bindable(), disabled = false }:
     { width: number; height: number; disabled?: boolean } = $props();
   const bed = frameOf(server.doc!).bed;
   const bedSize = bed ? { width: bed.maxX - bed.minX, height: bed.maxY - bed.minY } : null;
   const size = $derived<[number, number]>([width, height]);
+  const usable = (sheet: [number, number]) => fits(sheet, bedSize) || pushes(sheet, bedSize);
   const same = (a: [number, number], b: [number, number]) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6;
   const presets = $derived([
     ...(bedSize ? [{ label: t('Full bed'), size: [bedSize.width, bedSize.height] as [number, number] }] : []),
@@ -46,20 +47,14 @@
     <span>{t("Height · Y")}</span><strong>{quantity(height, 'mm')}</strong>
   </button>
 </div>
-{#if !fits(size, bedSize)}
-  <p class="warn-text" role="status">
-    {t('Larger than the bed ({0} × {1} {2}).', side(bedSize!.width), side(bedSize!.height), unitLabel('mm'))}
-    {t('Rotate it or pick a smaller size.')}
-  </p>
-{/if}
 <h4>{t("Common sizes")}</h4>
-<div class="chips">
+<div class="chips sizes">
   {#each presets as preset (preset.label)}
     <button
       class="chip"
       class:on={same(preset.size, size)}
-      disabled={disabled || !fits(preset.size, bedSize)}
-      title={fits(preset.size, bedSize) ? '' : t('Larger than the bed')}
+      disabled={disabled || !usable(preset.size)}
+      title={usable(preset.size) ? '' : t('Larger than the bed')}
       onclick={() => choose(preset.size)}
     >{preset.label}</button>
   {/each}
@@ -80,18 +75,34 @@
     {saved ? t('Saved') : t("+ Save this size")}
   </button>
 </div>
+<!-- Below the sizes, so that choosing one never moves the others under the finger. -->
+{#if pushes(size, bedSize)}
+  <p class="note" role="status">
+    {t('Longer than the bed ({0} × {1} {2}): Large format cuts it in sections, and you push the sheet on.', side(bedSize!.width), side(bedSize!.height), unitLabel('mm'))}
+  </p>
+{:else if !fits(size, bedSize)}
+  <p class="warn-text" role="status">
+    {t('Larger than the bed ({0} × {1} {2}).', side(bedSize!.width), side(bedSize!.height), unitLabel('mm'))}
+    {t('Rotate it or pick a smaller size.')}
+  </p>
+{/if}
 
 <style>
-  .dimensions { display:grid; grid-template-columns:1fr auto 1fr; gap:12px; margin:24px 0; }
+  .dimensions { display:grid; grid-template-columns:1fr auto 1fr; gap:12px; margin:14px 0; }
   .dimensions button { min-height:86px; padding:14px; text-align:left; border:1px solid var(--line); border-radius:10px; background:var(--panel-2); color:var(--ink); cursor:pointer; }
   .dimensions span { display:block; font-size:var(--t-sm); margin-bottom:10px; color:var(--ink-3); }
   .dimensions strong { font-size:var(--t-lg); }
   .dimensions .rotate { display:grid; place-items:center; gap:4px; min-width:64px; padding:8px; text-align:center; } .dimensions .rotate span { margin:0; }
   h4 { margin:14px 0 8px; font-size:var(--t-sm); color:var(--ink-3); font-weight:600; }
   .chips { display:flex; flex-wrap:wrap; gap:8px; }
+  /* Columns, not a flow: a scrollbar that appears does not move a size to the next row. */
+  .chips.sizes { display:grid; grid-template-columns:repeat(auto-fill, minmax(100px, 1fr)); }
+  .sizes .chip { justify-content:center; padding-inline:6px; text-align:center; white-space:nowrap; }
   .chip { min-height:44px; }
   .saved-size { display:inline-flex; }
   .saved-size .chip { border-top-right-radius:0; border-bottom-right-radius:0; }
   .forget { min-width:44px; min-height:44px; border:1px solid var(--line); border-left:0; border-radius:0 10px 10px 0; background:var(--panel-2); color:var(--ink-3); cursor:pointer; }
-  .warn-text { color:var(--warn); font-size:var(--t-sm); line-height:1.4; }
+  .note, .warn-text { margin:10px 0 0; font-size:var(--t-sm); line-height:1.4; }
+  .note { color:var(--ink-2); }
+  .warn-text { color:var(--warn); }
 </style>

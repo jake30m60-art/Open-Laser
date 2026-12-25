@@ -6,11 +6,12 @@
 // so where the quality peaks is the setting to use, whatever the defects
 // are called. The pattern adds what quality cannot say: that a cut did not
 // go through at all, and hints at causes outside the test (gas, focus).
-import type { CutCouponKind, CutRunView } from '../api';
+import type { CutCellView, CutCouponKind, CutRunView } from '../api';
 
 /** A cut pattern the operator can see on the part. */
 export type Pattern = string;
 
+/** The texts are keys: the screen shows them in the operator's language. */
 export type PatternInfo = {
   /** Shown on the button. */
   name: string;
@@ -24,13 +25,13 @@ export type PatternInfo = {
 
 /** The cut patterns, from best to worst. The causes are the common ones, not certain. */
 export const PATTERNS: Record<string, PatternInfo> = {
-  clean: { name: 'Gratfrei', looks: 'Unterkante sauber, feine gleichmäßige Riefen.', quality: 10, hint: '' },
-  fine_burr: { name: 'Feiner, spitzer Grat', looks: 'Kleiner scharfer Grat, lässt sich leicht abstreifen.', quality: 7, hint: 'Häufig etwas zu wenig Energie oder zu wenig Gasdruck.' },
-  striations: { name: 'Riefen stark nachlaufend', looks: 'Riefen deutlich schräg nach hinten, Kante rau.', quality: 6, hint: 'Typisch für zu schnell bzw. zu wenig Energie.' },
-  beaded: { name: 'Kugeliger Grat', looks: 'Runde Perlen an der Unterkante, haften fest.', quality: 5, hint: 'Häufig zu viel Wärme; auch Gasdruck und Fokuslage prüfen.' },
-  melted: { name: 'Angeschmolzen / verfärbt', looks: 'Oberkante verrundet, Anlauffarben, Kante verbrannt.', quality: 4, hint: 'Zu viel Energie für diese Geschwindigkeit.' },
-  heavy_dross: { name: 'Dicke Schlacke', looks: 'Viel Schlacke unten, schwer zu entfernen, Teil klebt.', quality: 2, hint: 'Grenzbereich: zu wenig Energie, oder Gas und Fokus passen nicht.' },
-  fail: { name: 'Nicht durch', looks: 'Schnitt nicht durchgehend, Teil hängt fest.', quality: 0, hint: 'Zu wenig Energie.' },
+  clean: { name: 'Burr-free', looks: 'Clean lower edge, fine even striations.', quality: 10, hint: '' },
+  fine_burr: { name: 'Fine, sharp burr', looks: 'A small sharp burr that wipes off easily.', quality: 7, hint: 'Often a little too little energy or gas pressure.' },
+  striations: { name: 'Striations trailing far back', looks: 'Striations slant clearly backwards, rough edge.', quality: 6, hint: 'Typical of too much speed or too little energy.' },
+  beaded: { name: 'Beaded burr', looks: 'Round beads along the lower edge, stuck fast.', quality: 5, hint: 'Often too much heat; check gas pressure and focus as well.' },
+  melted: { name: 'Melted or discoloured', looks: 'Rounded upper edge, heat tint, burnt edge.', quality: 4, hint: 'Too much energy for this speed.' },
+  heavy_dross: { name: 'Heavy dross', looks: 'A lot of dross underneath, hard to remove; the part sticks.', quality: 2, hint: 'At the limit: too little energy, or gas and focus are off.' },
+  fail: { name: 'Not through', looks: 'The cut is not continuous; the part hangs on.', quality: 0, hint: 'Too little energy.' },
 };
 
 /** The cut patterns in the order the screen offers them. */
@@ -38,24 +39,24 @@ export const PATTERN_ORDER: Pattern[] = ['clean', 'fine_burr', 'striations', 'be
 
 /** What a pierce looks like, judged at the hole and the short cut after it. */
 export const PIERCE_PATTERNS: Record<string, PatternInfo> = {
-  clean: { name: 'Sauber durch', looks: 'Kleines rundes Loch, der Strich läuft sauber an.', quality: 10, hint: '' },
-  spatter: { name: 'Spritzer oben', looks: 'Spritzer rund um das Loch auf der Oberseite.', quality: 6, hint: 'Häufig zu viel Leistung zu früh oder zu niedrig; Vorwärmen oder mehr Höhe in der ersten Stufe helfen oft.' },
-  crater: { name: 'Großer Krater', looks: 'Loch groß oder unrund, Rand aufgeworfen.', quality: 5, hint: 'Zu viel Energie oder zu lange: kürzer oder weniger Duty.' },
-  start_dross: { name: 'Anschnitt mit Schlacke', looks: 'Der Strich beginnt mit Grat oder Schlacke.', quality: 6, hint: 'Einstich knapp nicht ganz durch oder Reinigung fehlt.' },
-  welded: { name: 'Schlacke unten verschweißt', looks: 'Unten ein Schlackebart, fest am Blech.', quality: 3, hint: 'Grenzbereich: etwas mehr Zeit, oder Reinigung testen.' },
-  nozzle: { name: 'Düse verspritzt', looks: 'Spritzer an Düse oder Schutzglas danach.', quality: 2, hint: 'Zu niedrig eingestochen: mehr Höhe in der ersten Stufe oder Vorwärmen.' },
-  fail: { name: 'Nicht durch', looks: 'Kein Loch durch, der Strich schneidet nicht durch.', quality: 0, hint: 'Zu wenig Energie.' },
+  clean: { name: 'Clean through', looks: 'A small round hole; the cut starts cleanly.', quality: 10, hint: '' },
+  spatter: { name: 'Spatter on top', looks: 'Spatter around the hole on the upper side.', quality: 6, hint: 'Often too much power too early or too low; preheating or more height in the first stage often helps.' },
+  crater: { name: 'Large crater', looks: 'A large or uneven hole with a raised rim.', quality: 5, hint: 'Too much energy or too long: pierce shorter or with less duty.' },
+  start_dross: { name: 'Cut starts with dross', looks: 'The cut begins with burr or dross.', quality: 6, hint: 'The pierce is not quite through, or cleaning is missing.' },
+  welded: { name: 'Dross welded on below', looks: 'A beard of dross underneath, fast to the sheet.', quality: 3, hint: 'At the limit: a little more time, or test the cleaning.' },
+  nozzle: { name: 'Spatter on the nozzle', looks: 'Spatter on the nozzle or the protective window afterwards.', quality: 2, hint: 'Pierced too low: more height in the first stage, or preheat.' },
+  fail: { name: 'Not through', looks: 'No hole goes through; the cut does not either.', quality: 0, hint: 'Too little energy.' },
 };
 const PIERCE_ORDER: Pattern[] = ['clean', 'spatter', 'crater', 'start_dross', 'welded', 'nozzle', 'fail'];
 
 /** What residue cleaning leaves at the pierce. */
 export const CLEAN_PATTERNS: Record<string, PatternInfo> = {
-  clean: { name: 'Einstich sauber', looks: 'Keine Schlacke am Einstich, Strich läuft sauber an.', quality: 10, hint: '' },
-  residue: { name: 'Schlacke-Rest', looks: 'Am Einstich bleibt Schlacke liegen.', quality: 6, hint: 'Reinigung zu schwach, zu hoch oder Radius zu klein.' },
-  crater: { name: 'Krater größer geworden', looks: 'Die Reinigung hat das Loch aufgeweitet.', quality: 5, hint: 'Reinigung zu stark oder zu tief.' },
-  spatter: { name: 'Spritzer verteilt', looks: 'Spritzer rund um den Einstich verteilt.', quality: 5, hint: 'Zu tief oder zu viel Leistung beim Reinigen.' },
-  start_bad: { name: 'Anschnitt schlecht', looks: 'Der Strich läuft trotzdem mit Schlacke an.', quality: 4, hint: 'Der Einstich selbst ist der Engpass: erst den Einstichtest.' },
-  fail: { name: 'Nicht durch', looks: 'Der Einstich ist nicht durch.', quality: 0, hint: 'Hat mit der Reinigung nichts zu tun: Einstichtest.' },
+  clean: { name: 'Clean pierce', looks: 'No dross at the pierce; the cut starts cleanly.', quality: 10, hint: '' },
+  residue: { name: 'Dross left over', looks: 'Dross stays at the pierce.', quality: 6, hint: 'Cleaning too weak, too high, or its radius too small.' },
+  crater: { name: 'Crater grown', looks: 'Cleaning has widened the hole.', quality: 5, hint: 'Cleaning too strong or too low.' },
+  spatter: { name: 'Spatter spread', looks: 'Spatter spread around the pierce.', quality: 5, hint: 'Too low, or too much power while cleaning.' },
+  start_bad: { name: 'Poor start of the cut', looks: 'The cut still starts with dross.', quality: 4, hint: 'The pierce itself is the bottleneck: run the pierce test first.' },
+  fail: { name: 'Not through', looks: 'The pierce is not through.', quality: 0, hint: 'Nothing to do with the cleaning: run the pierce test.' },
 };
 const CLEAN_ORDER: Pattern[] = ['clean', 'residue', 'crater', 'spatter', 'start_bad', 'fail'];
 
@@ -82,16 +83,37 @@ export function rate(pattern: Pattern, kind: CutCouponKind = 'rings'): Rating {
   return { pattern, quality: patternsFor(kind).info[pattern]?.quality ?? 0 };
 }
 
+/** The time a pierce or cleaning cell takes, then its power: both only to
+ *  compare cells of one coupon. A cell without cleaning takes none. */
+function effort(changes: Record<string, string | undefined>): [number, number] {
+  const n = (key: string) => Number(changes[key]) || 0;
+  if (changes['CleanResidue_Enable'] === '0') return [0, 0];
+  if (changes['CleanResidue_Enable']) return [n('CleanResidue_SpiralTimes') * n('CleanResidue_WorkR'), n('CleanResidue_Power')];
+  let time = 0, power = n('SmoothPierceDrillPower');
+  for (let bank = 0; bank < 5; bank++) {
+    // The three names of a stage's duration hold one value.
+    time += Math.max(...['DrillDelay', 'GradualTime', 'FocusGradualTime'].map((name) => n(`${name}${bank}`))) + n(`BeforeLaserOffDelay${bank}`);
+    power += n(`DrillPower${bank}`);
+  }
+  return [time, power];
+}
+
 /**
  * The pierce and cleaning tests' choice: the best rated cell; on a tie the
- * later one, which pierces shorter or with less energy. Null until a cell
- * went through.
+ * one that takes less time, then less power, then the later one. Null until
+ * a cell went through.
  */
-export function bestCell(ratings: Array<Rating | null>): number | null {
+export function bestCell(ratings: Array<Rating | null>, cells: Array<Pick<CutCellView, 'changes'>> = []): number | null {
   let best: number | null = null;
+  const better = (i: number, than: number) => {
+    const quality = ratings[i]!.quality - ratings[than]!.quality;
+    if (quality !== 0) return quality > 0;
+    const [time, power] = effort(cells[i]?.changes ?? {});
+    const [bestTime, bestPower] = effort(cells[than]?.changes ?? {});
+    return time !== bestTime ? time < bestTime : power <= bestPower;
+  };
   ratings.forEach((r, i) => {
-    if (!r || r.pattern === 'fail') return;
-    if (best === null || r.quality >= ratings[best]!.quality) best = i;
+    if (r && r.pattern !== 'fail' && (best === null || better(i, best))) best = i;
   });
   return best;
 }
@@ -166,26 +188,31 @@ export type BaseSuggestion = { index: number; duty: number; peak: number };
 /**
  * The base test's choice: the strip whose neighbourhood rates best, so a
  * little drift in sheet or nozzle still cuts well; on a tie the one nearest
- * the recipe's own values. Unrated strips count as nothing. Null until a
- * strip cut through.
+ * the recipe's own values. Only strips at most one point below the best are
+ * proposed: good neighbours do not make up for a burr. A neighbour nobody
+ * judged, or beyond the edge, counts like the average of those judged, as
+ * nothing is known of it.
+ * Null until a strip cut through.
  */
 export function baseChoice(run: CutRunView, ratings: Array<Rating | null>): BaseSuggestion | null {
+  const judged = ratings.filter((r) => r !== null).map((r) => (r.pattern === 'fail' ? 0 : r.quality));
+  const average = judged.reduce((a, b) => a + b, 0) / Math.max(1, judged.length), top = Math.max(0, ...judged);
   const quality = (i: number) => {
     const r = ratings[i];
-    return r && r.pattern !== 'fail' ? r.quality : 0;
+    return !r ? average : r.pattern === 'fail' ? 0 : r.quality;
   };
   let best: { index: number; score: number; distance: number } | null = null;
   run.cells.forEach((cell, index) => {
     const r = ratings[index];
-    if (!r || r.pattern === 'fail') return;
+    if (!r || r.pattern === 'fail' || r.quality < top - 1) return;
     const row = Math.floor(index / GRID), column = index % GRID;
     let sum = 0, count = 0;
     for (let y = row - 1; y <= row + 1; y++) {
       for (let x = column - 1; x <= column + 1; x++) {
-        if (y < 0 || y >= GRID || x < 0 || x >= GRID) continue;
+        const outside = y < 0 || y >= GRID || x < 0 || x >= GRID;
         // The strip itself counts double: its own cut matters most.
         const weight = y === row && x === column ? 2 : 1;
-        sum += weight * quality(y * GRID + x);
+        sum += weight * (outside ? average : quality(y * GRID + x));
         count += weight;
       }
     }
@@ -208,7 +235,8 @@ export function baseChoice(run: CutRunView, ratings: Array<Rating | null>): Base
 
 /**
  * Hints from the patterns as a whole: a defect that shows on most cuts,
- * whatever their energy, points away from duty and speed.
+ * whatever their energy, points away from duty and speed. Keys, like the
+ * patterns' texts.
  */
 export function hints(ratings: Array<Rating | null>, kind: CutCouponKind = 'rings'): string[] {
   const rated = ratings.filter((r): r is Rating => r !== null && r.pattern !== 'fail');
@@ -217,23 +245,23 @@ export function hints(ratings: Array<Rating | null>, kind: CutCouponKind = 'ring
     const share = (p: Pattern) => rated.filter((r) => r.pattern === p).length / rated.length;
     const out: string[] = [];
     if (kind === 'pierce' && share('nozzle') + share('spatter') >= 0.6) {
-      out.push('Fast überall Spritzer: mit dem Einstichtest für dickes Blech Vorwärmen und größere Höhen probieren.');
+      out.push('Spatter almost everywhere: try preheating and greater heights with the pierce test for thick plate.');
     }
     if (!rated.some((r) => r.pattern === 'clean')) {
-      out.push('Kein Einstich war sauber: der Vorschlag nimmt den besten, ein zweiter Test nach der Änderung lohnt sich.');
+      out.push('No pierce was clean: the suggestion takes the best one; a second test after the change is worth it.');
     }
     return out;
   }
   const out: string[] = [];
   const share = (p: Pattern) => rated.filter((r) => r.pattern === p).length / rated.length;
   if (kind !== 'focus' && share('beaded') + share('heavy_dross') >= 0.6) {
-    out.push('Fast überall Schlacke oder kugeliger Grat, auch bei wenig Energie: eher Gasdruck, Fokuslage oder Düse prüfen als Duty Cycle.');
+    out.push('Dross or beads almost everywhere, even with little energy: check gas pressure, focus or nozzle rather than the duty cycle.');
   }
   if (kind !== 'focus' && share('fine_burr') >= 0.6) {
-    out.push('Fast überall feiner Grat, auch bei viel Energie: Gasdruck erhöhen oder Fokus tiefer legen.');
+    out.push('A fine burr almost everywhere, even with much energy: raise the gas pressure or lower the focus.');
   }
   if (!rated.some((r) => r.pattern === 'clean')) {
-    out.push('Kein Schnitt war gratfrei: der Vorschlag nimmt den besten, ein zweiter Test nach der Änderung lohnt sich.');
+    out.push('No cut was free of burr: the suggestion takes the best one; a second test after the change is worth it.');
   }
   return out;
 }

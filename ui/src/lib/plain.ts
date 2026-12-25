@@ -81,11 +81,12 @@ function templateList(): Array<[RegExp, string]> {
 const NEXT_SENTENCE = /[.!?] [A-Z]/;
 
 /** Whether a placeholder of `key` took in a sentence that is not its own:
- *  only a value that ends the text, or stands in quotes, may hold several. */
+ *  only a value that ends the text, or stands in quotes, may hold several.
+ *  One that ends in a colon is the "Prefix:" of another text. */
 const overran = (key: string, values: Record<string, string>): boolean =>
   Object.entries(values).some(([name, value]) => {
     const place = `{${name.slice(1)}}`;
-    return NEXT_SENTENCE.test(value) && !key.endsWith(place) && !key.includes(`“${place}”`);
+    return value.endsWith(':') || NEXT_SENTENCE.test(value) && !key.endsWith(place) && !key.includes(`“${place}”`);
   });
 
 /** A text the catalog has as it is, or with placeholders: the values
@@ -93,6 +94,9 @@ const overran = (key: string, values: Record<string, string>): boolean =>
 function listedText(raw: string, depth: number): string | null {
   const whole = t(raw);
   if (whole !== raw) return whole;
+  // The catalog may have it with its full stop.
+  const ended = t(`${raw}.`);
+  if (ended !== `${raw}.`) return ended.replace(/\.$/, '');
   for (const [pattern, key] of templateList()) {
     const match = raw.match(pattern);
     if (!match?.groups || overran(key, match.groups)) continue;
@@ -120,6 +124,10 @@ function sentencesText(sentences: string[], depth: number): string {
  */
 export function serverText(raw: string, depth = 0): string {
   if (depth > 4) return t(raw);
+  // What a tool refuses or an operation reports, before a loose pattern such as "{0} layer {1}" takes the whole of it.
+  const refused = t(raw) === raw && raw.match(/^([A-Za-z][a-z ]+): (.+)$/s);
+  // Unless the catalog has the whole of it, as "Focus test: column {0} of {1} next. …".
+  if (refused && t(refused[1]!) !== refused[1] && !templateList().some(([pattern, key]) => key.startsWith(`${refused[1]}: `) && pattern.test(raw))) return `${t(refused[1]!)}: ${serverText(refused[2]!, depth + 1)}`;
   const listed = listedText(raw, depth);
   if (listed !== null) return listed;
   const sentences = raw.split(/(?<=[.!?]) (?=[A-Z])/);
@@ -138,6 +146,8 @@ const numbered = (raw: string): string => raw
 /** What the machine files or a material call a setting, and what is wrong. */
 const BAD_SETTING = /^setting (\S+): (.+)$/s;
 const NOT_CALCULATED = /^the cutting path could not be calculated: (.+)$/s;
+/** More than one program holds; large engraved areas get there. */
+const TOO_LONG = /^(sample budget exhausted|the contour's samples, cooling included, exceed the budget|the program exceeds \d+ million )/;
 /** Words of the wire protocol: nothing an operator can act on by themselves. */
 const PROTOCOL = /^(frame is \d|declared length|checksum |unit byte|function byte|word count|response \S+ is|record at word|block of \d+ words|\S+ block has|value bytes|carried words|interpolation cycle|coordinate divisor|The interpolation data)/;
 
@@ -159,6 +169,9 @@ export function plain(reason: string | null | undefined, alarms: AlarmView[] = [
   const blocking = alarms.filter((alarm) => alarm.blocking);
   if (raw.startsWith('alarms are active') && blocking.length > 0 && blocking.every((alarm) => HOME_HEAD.test(alarm.fix))) {
     return { text: t('Head needs homing. Tap for details.'), detail: null };
+  }
+  if (TOO_LONG.test(raw)) {
+    return { text: t('The job runs for more than about two hours, too long for one program. Choose a wider line spacing for engraved areas, or split it into smaller jobs.'), detail: raw };
   }
   const exact = EXACT[raw];
   if (exact) return { text: t(exact), detail: null };

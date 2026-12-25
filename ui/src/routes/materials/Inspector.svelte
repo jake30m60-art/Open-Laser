@@ -8,7 +8,7 @@
 
   let { ed, recipe }: { ed: Editor; recipe: RecipeView } = $props();
   const ORDER: Array<[Status, string, string]> = [
-    ['unresolved', t('Unresolved'), 'A selection the machine has no valve for; choose a wired gas.'],
+    ['unresolved', t('Unresolved'), t('A selection the machine has no valve for; choose a wired gas.')],
     ['unavailable', t('Not run on this machine'), t('Values retained for manual optical focus, graph appearance or unused options. These do not change the cutting process.')],
     ['inactive', t('Inactive'), t('Stored for a mode, stage or option that is off.')],
     ['active', t('Active'), t('Read by the process as the recipe is set now.')],

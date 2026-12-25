@@ -4,7 +4,7 @@
 
   import { quantity } from '../../lib/units.svelte';
   // A new recipe, full screen: the laser, then the material from the
-  // cards or a custom name; under them the thickness, the gas for fiber,
+  // cards or a custom name; under them the thickness, the assist gas,
   // and where the values start from: a recipe of the same material, or
   // a layer bank of the machine files.
   import { untrack } from 'svelte';
@@ -17,6 +17,7 @@
   import { gasLabel } from '../../lib/gas-names';
   import { summaryLine } from '../../lib/summary';
   import { CARDS, materialLabel, cardUrl, type MaterialCard } from '../../lib/materials';
+  import { calibratedLabel } from '../../lib/recipe-choice';
   import type { LaserMode, Values } from '../../api';
 
   let { onclose, onadded }: { onclose: () => void; onadded: (id: string) => void } = $props();
@@ -74,7 +75,7 @@
     const list: Source[] = own.map((r) => ({
       values: { recipe: r.id },
       label: `${materialLabel(r.name)} · ${mm(r.thickness_mm)} · ${gasLabel(r.gas)}`,
-      meta: summaryLine(r),
+      meta: [calibratedLabel(r), summaryLine(r)].filter(Boolean).join(' · '),
       gas: r.attributes['CutGasType'] ?? null,
     }));
     for (const b of doc.files.banks.filter((b) => b.laser === draft.laser)) {
@@ -101,7 +102,10 @@
     if (source.gas !== null) draft.gas = Number(source.gas);
   }
   function setLaser(laser: LaserMode): void {
+    if (laser === draft.laser) return;
     draft.laser = laser;
+    // Bank 1 is another bank for the other laser: take its first source anew, with its gas.
+    draft.values = null;
     category = '';
     if (!custom && !cards.some((c) => c.name === draft.name)) draft.name = '';
   }
@@ -114,7 +118,7 @@
   function toggleCategory(c: string): void {
     category = category === c ? '' : c;
   }
-  const addLabel = $derived(draft.name ? t('Add {0}', `${draft.name} ${mm(draft.thickness_mm)}`) : t('Choose a material'));
+  const addLabel = $derived(draft.name ? t('Add {0}', `${materialLabel(draft.name)} ${mm(draft.thickness_mm)}`) : t('Choose a material'));
   async function add(): Promise<void> {
     const name = draft.name.trim();
     if (!name || !draft.values) return;
@@ -124,10 +128,10 @@
         laser: draft.laser,
         thickness_mm: draft.thickness_mm,
         values: draft.values,
-        gas: draft.laser === 'fiber' ? draft.gas : null,
+        gas: draft.gas,
       });
       ui.selectedRecipe = id;
-      ui.say(t("{0} {1} added.", name, mm(draft.thickness_mm)));
+      ui.say(t("{0} {1} added.", materialLabel(name), mm(draft.thickness_mm)));
       onadded(id);
     } catch (error) {
       ui.say(explain(error), true);
@@ -139,7 +143,7 @@
   <div class="panel-head">
     <div class="minw0">
       <h3>{tl("Material library · New recipe")}</h3>
-      <h1>{draft.name || t('Choose a material')}</h1>
+      <h1>{(draft.name && materialLabel(draft.name)) || t('Choose a material')}</h1>
       <p class="muted">{draft.laser === 'fiber' ? t('Metals, for the fiber laser.') : t('Everything else, for the CO₂ laser.')} {t('Pick a card or name your own.')}</p>
     </div>
     <div class="actions">
@@ -182,18 +186,16 @@
       <h3>{tl("Thickness")}</h3>
       <button class="btn btn-ghost" data-numpad onclick={editThickness}>{mm(draft.thickness_mm)}</button>
     </div>
-    {#if draft.laser === 'fiber'}
-      <div class="field">
-        <h3>{t("Assist gas")}</h3>
-        <div class="chips">
-          {#each gases as selector (selector)}
-            <button class="chip" class:on={draft.gas === selector} onclick={() => (draft.gas = selector)}>
-              {gasName(selector)}
-            </button>
-          {/each}
-        </div>
+    <div class="field">
+      <h3>{t("Assist gas")}</h3>
+      <div class="chips">
+        {#each gases as selector (selector)}
+          <button class="chip" class:on={draft.gas === selector} onclick={() => (draft.gas = selector)}>
+            {gasName(selector)}
+          </button>
+        {/each}
       </div>
-    {/if}
+    </div>
     <div class="field grow">
       <h3>{tl("Start from")}</h3>
       <div class="from-row">

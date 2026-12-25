@@ -9,8 +9,11 @@ Versions use Semantic Versioning, with prerelease identifiers for alpha builds.
   where little is cut and can be dragged. Two crosses engraved in the waste, both
   exactly on one line across the table, give the sheet's place and angle for the
   next section: put the red light on each and hold a button. It stays one job,
-  with one time, cost and entry in the cut history. Tested with the simulator only: try it
-  on scrap first.
+  with one time, cost and entry in the cut history. Another job can be opened
+  in between: the sheet cut in part is offered again with its parts or its
+  saved job. Sheets longer than the table can be picked for it, and nesting onto
+  one offers the edge margin the crosses need. Tested with the
+  simulator only: try it on scrap first.
 - **Several cutting passes** cut only what is cut through. Engraved and marked
   layers of the same job used to be run as often as the cuts.
 - **Pause in a contour cut in several passes** goes on in the round it stopped
@@ -26,6 +29,62 @@ Versions use Semantic Versioning, with prerelease identifiers for alpha builds.
 - The **origin** is *Floating*, where the head stands, or *Absolute*, at a place
   on the bed that is typed or taken from the head. It can move after a
   finished cut.
+- **Cancel** in the hint while the origin is picked takes the tap. It went
+  through to the drawing and set the origin there.
+- **CO₂** blows the gas its recipe names, through the same valves as fiber. It
+  used to blow High Air whatever the recipe said; the bundled recipes name it.
+  A new CO₂ recipe asks for its gas, and the layer dialog, the engraving panel
+  and the recipe import show the machine's own names for the gases.
+- **Every engraving runs at its own height.** One that followed another at a
+  different height kept the height of the first. It is measured anew now. The
+  lift after an engraving stops at the recipe's retract height over the sheet;
+  it used to be added on top and could run into the upper limit switch.
+- **A sheet lying at an angle** is no longer refused near its edges, and an
+  origin set on it lies where the head stood.
+- The **cutting calibration** speaks the chosen language throughout, also its
+  layers, the job name and the note in the calibrated recipe. All columns of the
+  **focus test** are cut beside the first: with a floating origin each used to
+  start where the head was parked to set the focus. The head can be parked from
+  the checklist in between. The proposal of the focus and the base test is a
+  strip judged best, not a worse one at the edge, and every test is judged anew.
+- A **calibrated recipe** cuts again after a pierce test. On machines whose files
+  name the piercing time three times, the copy was refused as contradictory. In
+  the test for thick plate, a recipe that glides down while piercing is compared
+  with fixed heights, and the proposal lists its stages in plain words.
+- **Drawings with thousands of holes** open in Prepare within seconds. They used
+  to stop the page for minutes or not open at all.
+- A drawing too large for the table says what it needs: dividing, a turn by 90°,
+  or that it is longer than the table both ways and cannot be cut.
+- **Costs, gas calibration and machine tests** use the machine's own names for
+  the gases. Compressed air on another valve was shown, and priced, as nitrogen.
+- A **new recipe** is listed at once and takes the gases of its laser.
+- Long hints are shown in full, and messages of the machine's operations follow
+  the chosen language.
+- **Recipes of the same material and gas** can be told apart when choosing: a
+  calibrated copy says so with its date, others by the value that differs.
+- **Undo** and **Redo** pressed several times quickly on a heavy job count
+  together. The presses made while it computed used to be refused.
+- The **sheet tool** starts with the size of the table, and the sizes stay in
+  place while choosing.
+- A job too long for one program, about two hours, says so and what to do.
+- The parts list counts only the contours still in the job, and the machine
+  page names the real reason when a job cannot be prepared.
+- **Adjust restart** is no longer offered after framing a finished job. Dates
+  follow the chosen language.
+- A job for the other laser asks to **switch the laser** instead of calibrating
+  Z or calling itself ready.
+- **Cutting passes** go back to one when the material, its thickness or the laser
+  changes: three passes for thick acrylic stayed on for the steel after it. The
+  length shown counts every pass.
+- An **area with micro joints**, or left open at its seam, can be picked for
+  engraving.
+- **Bend relief** starts with the thickness of the job's material.
+- A recipe copied to another thickness is **no longer marked as calibrated**, and
+  renaming says that it covers every recipe of the material.
+- **Bridges** can be deleted while placing them, with a button to stop placing,
+  and the bar for picked places keeps its buttons readable.
+- A ring skipped on the screen counts as not cut through, as one skipped with the
+  pendant does.
 - Messages say what to do, not only what is wrong, in German where the rest is.
 - A **nested sheet** is drawn where it lies: it moves with the job origin until
   it has an origin of its own. It used to be drawn at the corner of the bed.

@@ -26,6 +26,11 @@ job: Id | null,
  */
 can_save: boolean,
 /**
+ * How many sections of its long sheet are cut, and how many there are,
+ * while that sheet is under way.
+ */
+sheet: [number, number] | null,
+/**
  * Missing or invalid source that prevents opening this retained draft.
  */
 problem: string | null,

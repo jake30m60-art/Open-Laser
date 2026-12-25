@@ -10,9 +10,11 @@
   import { ui } from '../stores/ui.svelte';
   import { osk } from '../lib/osk.svelte';
   import { ago, explain, laserLabel, recipeLabel, size } from '../lib/format';
+  import { jobLabel } from '../lib/coupon-labels';
   import { boxOf, pathOf, viewBoxFor } from '../lib/svg';
   import { folderPath } from '../lib/folders';
   import { partsOf } from '../lib/job-parts';
+  import { openInSetup } from '../lib/open-job';
 
   const doc = $derived(server.doc!);
   const library = $derived(doc.library);
@@ -36,15 +38,12 @@
   }
 
   function open(tab: 'setup' | 'run'): void {
-    if (job) run(async () => {
-      const { edited } = await api.openJob(job.id);
-      if (edited) ui.say(t('Opened as saved. Undo brings back the changes not saved.'));
-    }, () => (ui.tab = tab));
-    else if (part) run(() => api.openPart(part.id), () => (ui.tab = tab));
+    const source = job ? { job: job.id } : part && { parts: [part.id] };
+    if (source) run(async () => { if (await openInSetup(source)) ui.tab = tab; });
   }
 
   function rename(): void {
-    const current = item?.name ?? '';
+    const current = jobLabel(item?.name ?? '');
     osk.text(t("Rename"), current, (name) => {
       if (!name.trim()) return;
       if (job) run(() => api.updateJob(job.id, { name: name.trim() }));
@@ -56,7 +55,7 @@
     const what = job ? 'job' : 'part';
     const confirmed = await ui.confirm({
       title: t('Delete this {0}?', t(what)),
-      body: t("“{0}” leaves the library. Library history can undo it.", item?.name ?? ''),
+      body: t("“{0}” leaves the library. Library history can undo it.", jobLabel(item?.name ?? '')),
       confirm: t("Delete {0}", t(what)),
       danger: true,
     });
@@ -121,9 +120,9 @@
     <p class="muted">{t("Choose a part, a job or a sketch, or import a drawing at the top.")}</p>
   {:else}
     <div class="side-scroll">
-    <div class="side-preview"><svg viewBox={thumb} role="img" aria-label={t("Drawing of {0}", item.name)}>{#each outline as line}<path
+    <div class="side-preview"><svg viewBox={thumb} role="img" aria-label={t("Drawing of {0}", jobLabel(item.name))}>{#each outline as line}<path
       d={pathOf(line)} fill="none" stroke="var(--ink)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>{/each}</svg></div>
-    <div class="side-title"><h2>{item.name}</h2><div class="muted">{job ? t('Saved job') : t('Part')}{#if job}{' · '}{laserLabel(job.recipe.laser)}{/if} · {t('updated {0}', ago(item.updated))}</div></div>
+    <div class="side-title"><h2>{jobLabel(item.name)}</h2><div class="muted">{job ? t('Saved job') : t('Part')}{#if job}{' · '}{laserLabel(job.recipe.laser)}{/if} · {t('updated {0}', ago(item.updated))}</div></div>
     <div class="item-actions">
       {#if part}<button class="btn btn-ghost" onclick={() => editPart(part.id)}>{t("Edit in sketch")}</button>
       {:else}<button class="btn btn-ghost" onclick={rename}>{t("Rename")}</button>{/if}
@@ -154,7 +153,7 @@
     </div>
   {/if}
 </aside>
-{#if moving && item}<MoveToFolder name={item.name} current={item.folder} onmove={move} onclose={() => (moving = false)} />{/if}
+{#if moving && item}<MoveToFolder name={jobLabel(item.name)} current={item.folder} onmove={move} onclose={() => (moving = false)} />{/if}
 
 <style>
   /* Details scroll on a short screen; the actions at the foot stay in reach. */

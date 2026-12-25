@@ -30,6 +30,7 @@
   import { crossPath, sectionsOf } from '../lib/sections';
   import { LAYERS } from '../lib/layers';
   import { explain, laserLabel, plural, recipeLabel, seconds } from '../lib/format';
+  import { jobLabel } from '../lib/coupon-labels';
   import { boxOf, boxOfBounds, pathOf } from '../lib/svg';
   import { restartAt } from '../lib/recovery';
   import { beginRun } from '../lib/run-actions';
@@ -119,7 +120,7 @@
   const engravingPasses = $derived(new Set(compiled?.engraving_passes ?? []));
   const engravingPaths = $derived(compiled?.engraving_paths ?? (preview?.contours ?? []).filter(c => !c.closed && engravingRegions.some(r => r.layer === c.layer)).flatMap(c => c.paths.filter(p => p.kind === 'cut')));
   const engravingLayers = $derived([...new Set(engravingRegions.map(c => c.layer))]);
-  const jobName = $derived(displayed?.name ?? (draft?.name || t('Current job')));
+  const jobName = $derived(jobLabel(displayed?.name ?? (draft?.name || t('Current job'))));
   // A job running, paused or being recovered stays where it was cut; a
   // finished one gives way to the next run: floating, it follows the head.
   // A finished job keeps its recovery record for a restart; only an open
@@ -488,7 +489,7 @@
   {#if doc.completed_sheet && !running && !recovering && !simulating}
     <div class="sheet-complete">
       <span><strong>{t("Sheet complete")}</strong><small>{t("Inspect the parts and remaining material.")}</small></span>
-      <button class="btn btn-ghost" onclick={() => remnant = doc.completed_sheet}>{t("Save remaining sheet")}</button>
+      <button class="btn btn-ghost" onclick={() => remnant = doc.completed_sheet}>{doc.library.remnants.some((r) => r.id === doc.completed_sheet) ? t("Remaining sheet") : t("Save remaining sheet")}</button>
     </div>
   {/if}
   {#if simulating}<SimulationPlayer {timeline} />

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from '../i18n/index';
+  import { jobLabel } from '../lib/coupon-labels';
 
   // Saving over a job another screen changed meanwhile: the operator chooses
   // each value both sides changed, then the job is saved.
@@ -28,7 +29,7 @@
       const merged = review.conflicts.length
         ? await api.resolveMerge(review.token, $state.snapshot(choices), name) : { name: review.name };
       await api.saveJob(merged.name);
-      ui.say(t('Saved job {0}.', merged.name));
+      ui.say(t('Saved job {0}.', jobLabel(merged.name)));
       onclose();
     } catch (e) {
       error = explain(e);

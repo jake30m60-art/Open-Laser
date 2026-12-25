@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { t } from '../i18n/index';
+  import { region, t } from '../i18n/index';
 
   import { untrack } from 'svelte';
   import Modal from './Modal.svelte';
@@ -22,8 +22,8 @@
   let loading = $state(false);
   let resetting = $state(false);
   let serial = 0;
-  const time = (seconds: number) => new Date(seconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const date = (seconds: number) => new Date(seconds * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const time = (seconds: number) => new Date(seconds * 1000).toLocaleTimeString(region(), { hour: '2-digit', minute: '2-digit' });
+  const date = (seconds: number) => new Date(seconds * 1000).toLocaleString(region(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const keyOf = (source: string, id: number | null) => `${source}:${id === null ? 'None' : `Some(${id})`}`;
   const pastRows = (session: AlarmSession) => session.alarms.filter((row) => session.id !== page?.current || (row.key === 'connection' ? !faulted : !alarms.some((alarm) => keyOf(alarm.source, alarm.id) === row.key))).sort((a, b) => b.last - a.last);
 

@@ -20,19 +20,20 @@
   let sending = $state(false), clearance = $state(false), error = $state(''), search = $state('');
   let distance = $state(1);
   const busy = $derived(!!doc.machine.operation || sending || reviewing);
-  const label = (kind: string): string => kind === 'pre_pierce' ? t('Pre-pierce') : kind === 'film' ? t('Film removal') : 'Cut';
+  const label = (kind: string): string => kind === 'pre_pierce' ? t('Pre-pierce') : kind === 'film' ? t('Film removal') : t('Cut');
+  const stepLabel = (pass: { kind: string; ordinal: number }): string => pass.kind === 'cut' ? t('Cut {0}', pass.ordinal + 1) : `${label(pass.kind)} ${pass.ordinal + 1}`;
   const available = $derived(recovery.steps.flatMap((s, index) => s.status === 'skipped' ? [] : [{ ...s, index }]));
   const previous = $derived(selected ? available.some(s => s.index < selected.pass) : false);
   const next = $derived(selected ? available.some(s => s.index > selected.pass) : false);
   const shown = $derived(available.filter(s =>
     !search.trim()
-    || `${s.pass.ordinal + 1} ${label(s.pass.kind)} ${s.status}`.toLowerCase().includes(search.trim().toLowerCase())));
+    || `${s.pass.ordinal + 1} ${stepLabel(s.pass)} ${t(s.status)}`.toLowerCase().includes(search.trim().toLowerCase())));
   const title = $derived(
     page === 'main' ? t('Restart job')
     : page === 'adjust' ? t('Adjust restart')
     : page === 'paths' ? t('Choose a path')
     : t('Prepare restart'));
-  const stepName = $derived(step ? `${t(label(step.pass.kind))} ${step.pass.ordinal + 1}` : t('Choose a path'));
+  const stepName = $derived(step ? stepLabel(step.pass) : t('Choose a path'));
   const along = $derived(selected ? t('{0}% along the path', fmt(selected.fraction * 100, 1)) : t('Tap the drawing or choose here'));
   async function call(action: () => Promise<unknown>, after?: () => void): Promise<void> {
     if (busy) return;
@@ -109,8 +110,8 @@
       <div class="paths" role="group" aria-label={t("Restart paths")}>
         {#each shown as item}
           <button class="path-row" aria-pressed={selected?.pass === item.index} disabled={busy} onclick={() => choose(item.index)}>
-            <strong>{label(item.pass.kind)} {item.pass.ordinal + 1}</strong>
-            <span>{item.status} · {quantity(item.length_mm, 'mm', 1)}</span>
+            <strong>{stepLabel(item.pass)}</strong>
+            <span>{t(item.status)} · {quantity(item.length_mm, 'mm', 1)}</span>
           </button>
         {/each}
       </div>

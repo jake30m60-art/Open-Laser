@@ -9,12 +9,14 @@ use common::{fixture, seed, until};
 use openlaser_controller::Simulator;
 use openlaser_core::LaserMode;
 use openlaser_core::features::Features;
-use openlaser_core::nesting::NestStock;
+use openlaser_core::geometry::{Point, Transform};
+use openlaser_core::nesting::{NestRotation, NestSettings, NestStock};
+use openlaser_library::preflight::{Check, CheckAction};
 use openlaser_server::bindings::Files;
 use openlaser_server::coordinator::{Config, NewRecipe, Shared, Values};
 use openlaser_server::document::{Compiled, Document, DraftView, PathKind};
 use openlaser_server::inventory::NewStock;
-use openlaser_server::nesting::StockChoice;
+use openlaser_server::nesting::{self, NestRequest, StockChoice, StockSource};
 use openlaser_server::placement::PlacementChange;
 use openlaser_server::sections::{MarkPlace, SectionsChange, SectionsView};
 use openlaser_server::{Coordinator, connect, machine};
@@ -139,6 +141,10 @@ async fn find(shared: &Shared, mark: usize, at: [f64; 2]) {
     change(shared, SectionsChange::Found { mark }).await.unwrap();
 }
 
+fn near(a: [f64; 2], b: [f64; 2], within: f64) -> bool {
+    (a[0] - b[0]).hypot(a[1] - b[1]) < within
+}
+
 async fn stands(shared: &Shared, at: [f64; 2]) {
     until(shared, 30, |d| {
         d.machine.operation.is_none()
@@ -197,13 +203,34 @@ async fn a_long_panel_is_cut_in_sections_found_by_their_crosses() {
     assert!(!now.aligned && now.found == [false; 2]);
     let message = shared.lock().await.document().message.unwrap();
     assert!(message.error && message.text.contains("nearer together"), "{}", message.text);
+    // Both were seen, so the sheet is not to be pushed on once more.
+    assert!(now.push.unwrap().abs() < 1e-6 && !now.can_go_back, "{:?}", now.push);
+    assert!(near(now.targets.unwrap()[0], lies(targets[0]), 0.05), "{:?}", now.targets);
     find(&shared, 0, lies(targets[0])).await;
+    // Pressed a second time without going on: the first cross stays taken.
+    let twice = change(&shared, SectionsChange::Found { mark: 1 }).await.unwrap_err().to_string();
+    assert!(twice.contains("still stands"), "{twice}");
+    assert_eq!(sections(&shared).await.found, [true, false]);
     find(&shared, 1, lies(targets[1])).await;
     let now = sections(&shared).await;
     assert!(now.aligned && now.distance_off.unwrap().abs() < 0.05, "{:?}", now.distance_off);
-    for (found, real) in now.targets.unwrap().iter().zip(targets.map(lies)) {
-        assert!((found[0] - real[0]).hypot(found[1] - real[1]) < 0.05, "{found:?} {real:?}");
+    for (found, real) in now.targets.unwrap().into_iter().zip(targets.map(lies)) {
+        assert!(near(found, real, 0.05), "{found:?} {real:?}");
     }
+    // Looked for once more they are where they were found. The sheet lies
+    // there already: it is not pushed on again, and the section before is
+    // not cut again where the sheet lay for it.
+    change(&shared, SectionsChange::Again {}).await.unwrap();
+    let again = sections(&shared).await;
+    assert_eq!((again.aligned, again.found, again.can_go_back), (false, [false; 2], false));
+    assert_eq!(again.targets, now.targets);
+    assert!(again.push.unwrap().abs() < 1e-6, "{:?}", again.push);
+    assert!(!again.blocked.unwrap().contains("push"));
+    assert!(change(&shared, SectionsChange::Back {}).await.is_err());
+    for (mark, at) in targets.map(lies).into_iter().enumerate() {
+        find(&shared, mark, at).await;
+    }
+    assert!(sections(&shared).await.aligned);
 
     // The far corner of the panel is cut where it lies on the turned sheet.
     machine::compile(&shared, false).await.unwrap();
@@ -224,6 +251,47 @@ async fn a_long_panel_is_cut_in_sections_found_by_their_crosses() {
     change(&shared, SectionsChange::Restart {}).await.unwrap();
     let now = sections(&shared).await;
     assert_eq!((now.active, now.done, now.started, now.own_boundaries), (0, 0, false, false));
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
+
+/// A sheet pushed too short: how far it is to go yet is said, and the crosses
+/// are looked for where they come to lie then.
+#[tokio::test]
+async fn a_sheet_pushed_too_short_is_told_how_far_to_go() {
+    let (_simulator, shared) = panel("sections-short").await;
+    first_section(&shared).await;
+    let expected = sections(&shared).await;
+    let targets = expected.targets.unwrap();
+    // A cross taken where the section does not fit was none: nothing is known
+    // yet, as if the sheet had not been pushed on.
+    find(&shared, 0, [targets[0][0] + 30., targets[0][1] + 420.]).await;
+    assert!(!sections(&shared).await.can_go_back);
+    change(&shared, SectionsChange::Again {}).await.unwrap();
+    let now = sections(&shared).await;
+    assert!((now.push.unwrap() - expected.push.unwrap()).abs() < 1e-6 && now.can_go_back);
+    for (at, was) in now.targets.unwrap().into_iter().zip(targets) {
+        assert!(near(at, was, 1e-6), "{at:?} {was:?}");
+    }
+
+    let lies = targets.map(|at| [at[0] + 1., at[1] + 300.]);
+    for (mark, at) in lies.into_iter().enumerate() {
+        find(&shared, mark, at).await;
+    }
+    let message = shared.lock().await.document().message.unwrap();
+    assert!(message.error && message.text.contains("to the front"), "{}", message.text);
+    let now = sections(&shared).await;
+    let push = now.push.unwrap();
+    assert!(!now.aligned && !now.can_go_back && push > 1. && push < 300., "{push}");
+    assert!(message.text.contains(&format!("push the sheet {push:.0} mm")), "{}", message.text);
+    let next = now.targets.unwrap();
+    for (at, was) in next.into_iter().zip(lies) {
+        assert!(near(at, [was[0], was[1] - push], 0.05), "{at:?} {was:?}");
+    }
+    for (mark, at) in next.into_iter().enumerate() {
+        find(&shared, mark, at).await;
+    }
+    let now = sections(&shared).await;
+    assert_eq!((now.aligned, now.blocked), (true, None));
     openlaser_server::shutdown(&shared).await.unwrap();
 }
 
@@ -275,9 +343,24 @@ async fn a_sheet_cut_in_sections_is_one_sheet() {
     assert!((last.whole.as_ref().unwrap().seconds - whole.seconds).abs() < 1e-6);
     change(&shared, SectionsChange::Show { section: 0 }).await.unwrap();
 
+    let park = [extent[0][0] + 7., extent[1][0] + 8.];
+    {
+        let mut c = shared.lock().await;
+        let mut defaults = c.preflight.clone();
+        defaults.postflight.fiber.steps = vec![Check {
+            text: "Park the head".into(),
+            action: Some(CheckAction::MoveXy { x: park[0], y: park[1] }),
+            auto_check: true,
+        }];
+        c.save_preflight_preferences(defaults).unwrap();
+    }
     machine::compile(&shared, false).await.unwrap();
     common::run(&shared).await.unwrap();
     cut(&shared, 1).await;
+    // The next section is up already, and the head can still be parked.
+    let review = openlaser_server::postflight::review(&shared).await.unwrap();
+    openlaser_server::postflight::action(&shared, &review.notice.id, 0).await.unwrap();
+    stands(&shared, park).await;
     let c = shared.lock().await;
     let document = c.document();
     assert!(document.completed_sheet.is_none(), "the sheet is not done with yet");
@@ -524,6 +607,8 @@ async fn a_paused_section_goes_on_and_a_stopped_one_is_cut_again() {
     for refused in [SectionsChange::Cut {}, SectionsChange::Restart {}, SectionsChange::Off {}] {
         assert!(change(&shared, refused).await.is_err(), "the paused run goes first");
     }
+    // Saved for the first time while it is paused, it is still the same job.
+    shared.lock().await.save_job("Panel").unwrap();
     control.time_scale(100.);
     common::resume(&shared).await.unwrap();
     cut(&shared, 1).await;
@@ -539,6 +624,318 @@ async fn a_paused_section_goes_on_and_a_stopped_one_is_cut_again() {
     let now = sections(&shared).await;
     assert_eq!((now.done, now.aligned, now.blocked), (1, true, None));
     assert_eq!(now.targets, found, "the sheet still lies there");
+    machine::compile(&shared, false).await.unwrap();
+    common::run(&shared).await.unwrap();
+    cut(&shared, 2).await;
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
+
+/// Another job may be opened while a section is cut, to set it up. The
+/// section counts for the job it belongs to and for no other, and that one
+/// goes on from there.
+#[tokio::test]
+async fn a_section_counts_for_its_own_job_whatever_is_open() {
+    let (simulator, shared) = panel("sections-left").await;
+    let control = simulator.control();
+    let extent = shared.lock().await.document().bindings.unwrap().extent;
+    shared.lock().await.set_origin([extent[0][0] + 40., extent[1][0] + 10.]).unwrap();
+    machine::compile(&shared, false).await.unwrap();
+    common::run(&shared).await.unwrap();
+    common::well_into_a_cut(&control).await;
+    let (job, other) = {
+        let mut c = shared.lock().await;
+        let job = c.save_job("Panel").unwrap().id;
+        let other = c.duplicate_job(&job).unwrap().id;
+        c.open_job(&other).unwrap();
+        (job, other)
+    };
+    machine::prepare(&shared).await.unwrap();
+    control.time_scale(100.);
+    until(&shared, 60, |d| d.machine.operation.is_none()).await;
+    let now = sections(&shared).await;
+    assert_eq!((now.done, now.started), (0, false), "nothing of this one is cut");
+
+    shared.lock().await.open_job(&job).unwrap();
+    machine::prepare(&shared).await.unwrap();
+    let now = sections(&shared).await;
+    assert_eq!((now.done, now.active, now.started), (1, 1, true));
+    align(&shared, [0., 4.]).await;
+    // The table may be cleared for the other job: the crosses are found anew.
+    let targets = sections(&shared).await.targets;
+    let pending = |c: &Coordinator| c.pending_drafts().unwrap().into_iter().find_map(|d| d.sheet);
+    {
+        let mut c = shared.lock().await;
+        assert_eq!(pending(&c), Some([1, 2]));
+        c.open_job(&other).unwrap();
+        assert_eq!(pending(&c), Some([1, 2]), "kept while another job is open");
+        c.open_job(&job).unwrap();
+    }
+    machine::prepare(&shared).await.unwrap();
+    let now = sections(&shared).await;
+    assert_eq!((now.done, now.aligned, now.found), (1, false, [false; 2]));
+    assert_eq!(now.targets, targets, "looked for where they were found");
+    assert!(now.blocked.is_some() && !now.can_go_back);
+    align(&shared, [0., 0.]).await;
+    machine::compile(&shared, false).await.unwrap();
+    common::run(&shared).await.unwrap();
+    cut(&shared, 2).await;
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
+
+/// What a run was started with decides whether it cut the whole section, not
+/// what is chosen for the next one while it runs.
+#[tokio::test]
+async fn a_selection_given_up_while_it_is_cut_does_not_finish_the_section() {
+    let (simulator, shared) = panel("sections-given-up").await;
+    let control = simulator.control();
+    let extent = shared.lock().await.document().bindings.unwrap().extent;
+    shared.lock().await.set_origin([extent[0][0] + 40., extent[1][0] + 10.]).unwrap();
+    machining(&shared, |features| features.only_contours = Some(vec![0])).await;
+    machine::compile(&shared, false).await.unwrap();
+    common::run(&shared).await.unwrap();
+    common::well_into_a_cut(&control).await;
+    machining(&shared, |features| features.only_contours = None).await;
+    control.time_scale(100.);
+    until(&shared, 60, |d| d.machine.operation.is_none()).await;
+    assert_eq!(done(&shared).await, (0, 0));
+
+    // The division undone while a section is cut: the sheet is divided still.
+    machine::compile(&shared, false).await.unwrap();
+    common::run(&shared).await.unwrap();
+    common::well_into_a_cut(&control).await;
+    {
+        let mut c = shared.lock().await;
+        while c.document().draft.unwrap().sections.is_some() {
+            c.undo().unwrap();
+        }
+    }
+    machine::prepare(&shared).await.unwrap();
+    control.time_scale(100.);
+    cut(&shared, 1).await;
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
+
+/// What the next section cuts fits what is cut already: that part of the
+/// drawing stays where it is until a new sheet begins.
+#[tokio::test]
+async fn what_is_cut_already_is_not_moved() {
+    // The panel with a separate part far up, past the boundary: an SVG
+    // counts Y downwards.
+    let (_simulator, shared) =
+        panel_with("sections-moved", r#"<path d="M210 50H260V100H210Z"/>"#).await;
+    let by = |x: f64, y: f64| Some(Transform::translation(Point::new(x, y)));
+    let refused = |result: openlaser_server::Result<()>| {
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("start a new sheet"), "{error}");
+    };
+    let transform = async |contours: &[usize], matrix: Option<Transform>| {
+        let result = shared.lock().await.transform(contours, matrix);
+        machine::prepare(&shared).await.unwrap();
+        result
+    };
+    transform(&[0], by(1., 0.)).await.unwrap();
+    transform(&[0], None).await.unwrap();
+
+    let extent = shared.lock().await.document().bindings.unwrap().extent;
+    shared.lock().await.set_origin([extent[0][0] + 40., extent[1][0] + 10.]).unwrap();
+    machine::compile(&shared, false).await.unwrap();
+    common::run(&shared).await.unwrap();
+    // It holds from the start of the cut on.
+    refused(transform(&[0], by(0., 5.)).await);
+    cut(&shared, 1).await;
+    let before = shared.lock().await.document().draft.unwrap();
+    let mirrored = Some(Transform([-1., 0., 0., 1., WIDTH, 0.]));
+    for matrix in [by(0., 5.), by(0.5, 0.), mirrored, None] {
+        refused(transform(&[0], matrix).await);
+    }
+    // A part no section has reached moves, but not to where the sheet is cut.
+    let far = before.placed.len() - 1;
+    refused(transform(&[far], by(0., -900.)).await);
+    transform(&[far], by(5., 10.)).await.unwrap();
+    let now = shared.lock().await.document().draft.unwrap();
+    assert_eq!(now.placed[..far], before.placed[..far]);
+    assert_ne!(now.placed[far], before.placed[far]);
+    // Nesting would lay everything out anew.
+    let nested = async || {
+        let revision = shared.lock().await.document().draft_revision;
+        let settings = NestSettings {
+            remnant_clearance: 0.,
+            spacing: 4.,
+            margin: 2.,
+            rotation: NestRotation::HalfTurn,
+        };
+        let request = NestRequest {
+            contours: vec![0],
+            quantity: 1,
+            settings,
+            seconds: 1,
+            stock: Vec::new(),
+            quantities: Vec::new(),
+            common_edges: false,
+        };
+        nesting::start(&shared, revision, request).await.map(|_| ())
+    };
+    refused(nested().await);
+
+    // Taken up again, the first section is still cut in part.
+    change(&shared, SectionsChange::Back {}).await.unwrap();
+    refused(transform(&[0], by(0., 5.)).await);
+    change(&shared, SectionsChange::Restart {}).await.unwrap();
+    transform(&[0], by(0., 5.)).await.unwrap();
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
+
+/// The crosses tell where the sheet lies. What is taken off the drawing or
+/// added to it afterwards, which moves its front-left corner, does not shift
+/// the cut.
+#[tokio::test]
+async fn a_found_sheet_stays_where_it_is_when_the_drawing_changes() {
+    let (_simulator, shared) = panel("sections-kept-place").await;
+    first_section(&shared).await;
+    align(&shared, [3., -2.]).await;
+    let draft = async || shared.lock().await.document().draft.unwrap();
+    let (found, targets) = (draft().await, sections(&shared).await.targets);
+    let middle = async || {
+        compiled(&shared).await;
+        let hole: Vec<_> = cut_points(&shared)
+            .await
+            .into_iter()
+            .filter(|p| {
+                near(
+                    *p,
+                    [found.sheet_offset.unwrap()[0] + 100., found.sheet_offset.unwrap()[1] + 1200.],
+                    21.,
+                )
+            })
+            .collect();
+        hole.len()
+    };
+    let count = middle().await;
+    assert!(count > 10, "the hole farther on is cut where it lies: {count} points");
+
+    // The outline is left out: only the holes remain, far from the corner.
+    shared.lock().await.remove(&[0]).unwrap();
+    machine::prepare(&shared).await.unwrap();
+    let now = draft().await;
+    assert_eq!(now.sheet_offset, found.sheet_offset);
+    assert_eq!(sections(&shared).await.targets, targets);
+    assert_eq!(middle().await, count);
+    // The origin names the same sheet, for the next runs and a restart.
+    let origin = now.origin.unwrap();
+    assert!(
+        near(origin, [found.origin.unwrap()[0] + 80., found.origin.unwrap()[1] + 80.], 0.5),
+        "{origin:?}"
+    );
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
+
+/// A saved job opens divided as it was saved.
+#[tokio::test]
+async fn a_saved_job_keeps_its_division() {
+    let (_simulator, shared) = panel("sections-saved").await;
+    change(&shared, SectionsChange::Boundaries { at: Some(vec![700.]) }).await.unwrap();
+    let before = sections(&shared).await;
+    {
+        let mut c = shared.lock().await;
+        let part = c.document().draft.unwrap().parts[0].id.clone();
+        let job = c.save_job("Panel").unwrap().id;
+        c.open_part(&part).unwrap();
+        assert!(c.document().draft.unwrap().sections.is_none());
+        assert!(!c.open_saved_job(&job).unwrap(), "nothing was left unsaved");
+    }
+    machine::prepare(&shared).await.unwrap();
+    assert_eq!(sections(&shared).await, before);
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
+
+/// Where a pushed sheet lies is not part of the job: saved between two
+/// sections, it begins its next sheet where the first section was cut, and
+/// the open one goes on where it is.
+#[tokio::test]
+async fn a_job_saved_between_two_sections_begins_where_the_first_did() {
+    let (_simulator, shared) = panel("sections-saved-between").await;
+    let sheet = StockChoice::Rectangle { width: 300., height: 1500., min: None };
+    shared.lock().await.set_stock(sheet).unwrap();
+    machine::prepare(&shared).await.unwrap();
+    let draft = async || shared.lock().await.document().draft.unwrap();
+    let lies = |d: &Arc<DraftView>| {
+        let stock = d.nesting.as_ref().unwrap().stock.clone();
+        let NestStock::Rectangle { bounds } = stock else { panic!("a rectangle") };
+        let zero = d.sheet_offset.unwrap();
+        d.sheet_corner.unwrap_or([bounds.min.x + zero[0], bounds.min.y + zero[1]])
+    };
+    let extent = shared.lock().await.document().bindings.unwrap().extent;
+    let origin = [extent[0][0] + 40., extent[1][0] + 10.];
+    shared.lock().await.set_origin(origin).unwrap();
+    machine::prepare(&shared).await.unwrap();
+    let corner = lies(&draft().await);
+    machine::compile(&shared, false).await.unwrap();
+    common::run(&shared).await.unwrap();
+    cut(&shared, 1).await;
+    align(&shared, [3., -2.]).await;
+
+    let (before, state) = (draft().await, sections(&shared).await);
+    let job = shared.lock().await.save_job("Panel").unwrap().id;
+    machine::prepare(&shared).await.unwrap();
+    let after = draft().await;
+    assert_eq!(sections(&shared).await, state);
+    assert_eq!((after.sheet_offset, after.origin), (before.sheet_offset, before.origin));
+    assert_eq!(after.sheet_corner, before.sheet_corner);
+
+    let begins_anew = async || {
+        machine::prepare(&shared).await.unwrap();
+        let (d, s) = (draft().await, sections(&shared).await);
+        assert_eq!((s.done, s.started), (0, false));
+        assert!(near(d.origin.unwrap(), origin, 1e-6), "{:?} at {origin:?}", d.origin);
+        assert!(near(lies(&d), corner, 1e-5), "{:?} at {corner:?}", lies(&d));
+        assert_eq!(d.sheet_angle_deg, None);
+        d
+    };
+    // Nothing but the sheet's progress is given up.
+    assert!(!shared.lock().await.open_saved_job(&job).unwrap());
+    begins_anew().await;
+
+    // The same for an edit brought back from the sheet that was given up.
+    machine::compile(&shared, false).await.unwrap();
+    common::run(&shared).await.unwrap();
+    cut(&shared, 1).await;
+    machining(&shared, |features| features.only_contours = Some(vec![0])).await;
+    align(&shared, [1., 1.]).await;
+    assert!(shared.lock().await.open_saved_job(&job).unwrap());
+    begins_anew().await;
+    shared.lock().await.undo().unwrap();
+    let edited = begins_anew().await;
+    assert_eq!(edited.features.only_contours, Some(vec![0]));
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
+
+/// A sheet is never pushed on quite straight: the crosses near its edges are
+/// as far from them as drawn, however it lies.
+#[tokio::test]
+async fn a_sheet_pushed_on_askew_is_cut_as_near_its_edges_as_drawn() {
+    let long = 2100.;
+    let shapes = format!(r#"<path d="M0 0H{WIDTH}V{long}H0Z"/>"#);
+    let (_simulator, shared) = divided("sections-askew", long, &shapes).await;
+    {
+        let mut c = shared.lock().await;
+        let extent = c.document().bindings.unwrap().extent;
+        c.set_sheet_corner(Some([extent[0][0] + 10., extent[1][0] + 5.]), false, None).unwrap();
+        let (width, height) = (WIDTH + 60., long + 20.);
+        c.set_stock(StockChoice::Rectangle { width, height, min: None }).unwrap();
+    }
+    machine::prepare(&shared).await.unwrap();
+    first_section(&shared).await;
+    let now = sections(&shared).await;
+    assert_eq!(now.sections.len(), 3);
+
+    let targets = now.targets.unwrap();
+    find(&shared, 0, targets[0]).await;
+    find(&shared, 1, [targets[1][0], targets[1][1] + 1.]).await;
+    assert!(sections(&shared).await.aligned);
+    machine::prepare(&shared).await.unwrap();
+    let angle = shared.lock().await.document().draft.unwrap().sheet_angle_deg.unwrap();
+    assert!(angle > 0.2, "turned by {angle}°");
+    // At the far end of the section the edge is 3 mm off to the side by now.
     machine::compile(&shared, false).await.unwrap();
     common::run(&shared).await.unwrap();
     cut(&shared, 2).await;
@@ -632,6 +1029,27 @@ async fn a_section_is_cut_again_where_it_lay() {
         assert_eq!((now.active, now.done, now.aligned), (1, 1, true));
         assert_eq!(now.targets, found);
     }
+
+    // Once another job was open the sheet may lie elsewhere: its crosses are
+    // looked for where they were.
+    machine::compile(&shared, false).await.unwrap();
+    common::run(&shared).await.unwrap();
+    cut(&shared, 2).await;
+    {
+        let mut c = shared.lock().await;
+        let job = c.save_job("Panel").unwrap().id;
+        let other = c.duplicate_job(&job).unwrap().id;
+        c.open_job(&other).unwrap();
+        c.open_job(&job).unwrap();
+    }
+    machine::prepare(&shared).await.unwrap();
+    change(&shared, SectionsChange::Back {}).await.unwrap();
+    let now = sections(&shared).await;
+    assert_eq!((now.active, now.done, now.aligned), (1, 1, false));
+    assert_eq!((now.targets, now.can_go_back), (found, false));
+    assert!(now.blocked.is_some() && now.push.unwrap().abs() < 1e-6);
+    align(&shared, [0., 0.]).await;
+    assert!(sections(&shared).await.aligned);
     openlaser_server::shutdown(&shared).await.unwrap();
 }
 
@@ -745,5 +1163,53 @@ async fn the_division_can_be_set_by_hand_and_undone() {
     assert!((across.width() - LENGTH).abs() < 1e-3 && (across.height() - WIDTH).abs() < 1e-3);
     assert!(across.min.x.abs() < 1e-3 && across.min.y.abs() < 1e-3, "its corner stays");
     assert_eq!(sections(&shared).await.sections.len(), 1, "short enough for one section now");
+    openlaser_server::shutdown(&shared).await.unwrap();
+}
+
+/// A sheet nested full leaves free only the strip its edge margin keeps. The
+/// crosses go there; what is cut keeps the margin.
+#[tokio::test]
+async fn the_crosses_of_a_full_sheet_lie_in_its_edge_margin() {
+    const MARGIN: f64 = 16.;
+    let (_simulator, shared) = panel("sections-full-sheet").await;
+    let revision = shared.lock().await.document().draft_revision;
+    let request = NestRequest {
+        contours: vec![0],
+        quantity: 1,
+        settings: NestSettings {
+            remnant_clearance: 0.,
+            spacing: 3.,
+            margin: MARGIN,
+            rotation: NestRotation::HalfTurn,
+        },
+        seconds: 1,
+        stock: vec![StockSource::Sheet {
+            width: WIDTH + 2. * MARGIN + 0.5,
+            height: LENGTH + 2. * MARGIN + 0.5,
+            count: 1,
+        }],
+        quantities: Vec::new(),
+        common_edges: false,
+    };
+    let work = nesting::start(&shared, revision, request).await.unwrap();
+    for _ in 0..500 {
+        if !nesting::status(&shared, work.id).await.unwrap().running {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    nesting::apply(&shared, work.id).await.unwrap();
+    machine::prepare(&shared).await.unwrap();
+
+    let draft = shared.lock().await.document().draft.unwrap();
+    let Some(NestStock::Rectangle { bounds }) = draft.nesting.as_ref().map(|n| &n.stock) else {
+        panic!("a rectangle")
+    };
+    let [left, right] = draft.sections.as_ref().unwrap().sections[0].marks.expect("room");
+    let part = [bounds.min.x + MARGIN, bounds.max.x - MARGIN];
+    assert!(left[0] - 5. > bounds.min.x + 1.9 && left[0] + 5. < part[0], "{left:?} {bounds:?}");
+    assert!(right[0] + 5. < bounds.max.x - 1.9 && right[0] - 5. > part[1], "{right:?} {bounds:?}");
+    // The check of the compiled job allows them there.
+    machine::compile(&shared, false).await.unwrap();
     openlaser_server::shutdown(&shared).await.unwrap();
 }

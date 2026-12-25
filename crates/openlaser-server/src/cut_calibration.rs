@@ -149,8 +149,9 @@ impl Kinematics {
         ((2. * self.ramp(speed) * 1.1 + 20.) / 5.).ceil().mul_add(5., 0.).max(STRIP[0])
     }
 }
-/// The layer the coupon's outline is cut on, with the recipe itself.
-pub const OUTLINE_LAYER: &str = "Außenkontur";
+/// The layer the coupon's outline is cut on, with the recipe itself. The
+/// screens name it, like the coupon's other layers, in their own language.
+pub const OUTLINE_LAYER: &str = "Coupon outline";
 
 /// Which coupon to stage.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
@@ -228,7 +229,7 @@ pub struct CutRunView {
     /// The test cuts in cutting order: row by row of `GRID` (ring size or
     /// peak power), each row by column (energy set or duty).
     pub cells: Vec<CutCellView>,
-    /// Cells skipped from the pendant as not cut through, by index.
+    /// Cells skipped as not cut through while it ran, by index.
     pub skipped: Vec<usize>,
     /// The ring test laid out as strips, because rings large enough for
     /// the recipe's speed would not fit a remnant.
@@ -329,7 +330,7 @@ fn number(recipe: &Recipe, key: &str) -> Result<f64> {
 pub const CALIBRATION_TAG: &str = "openlaser-kalibrierung";
 
 /// Whether a library part is a test coupon: tagged, or one staged before
-/// the tag, which only its file name tells apart.
+/// the tag, which only its file name, German then, tells apart.
 #[must_use]
 pub fn is_calibration_part(tags: &[String], file_name: &str) -> bool {
     const NAMES: [&str; 6] = [
@@ -528,8 +529,7 @@ fn speed_cell(
     let cell_duty = (duty * fraction * energy).min(100.);
     let view = CutCellView {
         label: format!(
-            "×{}: v {} % · Duty {} %",
-            format!("{energy}").replace('.', ","),
+            "×{energy}: v {} % · Duty {} %",
             (fraction * 100.).round(),
             percent(cell_duty)
         ),
@@ -615,7 +615,7 @@ pub fn base(recipe: &Recipe, motion: &Kinematics) -> Result<Coupon> {
         let cell_duty = percent(duty * duties[column]);
         let cell_peak = percent(peak * peaks[row]);
         let label = format!(
-            "{}{}: Duty {} % · Spitze {} %",
+            "{}{}: Duty {} % · Peak {} %",
             char::from(b'A' + u8::try_from(row).unwrap_or(0)),
             column + 1,
             cell_duty,
@@ -668,11 +668,10 @@ fn focus_step(thickness: f64) -> f64 {
     ((thickness / 3.).clamp(0.5, 2.) * 2.).round() / 2.
 }
 
-/// A focus value as the head's scale shows it: "-1", "0,5".
+/// A focus or height as the screen shows it: "-1", "0.5".
 fn mm(value: f64) -> String {
     let v = (value * 100.).round() / 100.;
-    let v = if v == 0. { 0. } else { v };
-    format!("{v}").replace('.', ",")
+    format!("{}", if v == 0. { 0. } else { v })
 }
 
 /// The focus test for `recipe`: strips as in the base test, focus across
@@ -704,7 +703,7 @@ pub fn focus(recipe: &Recipe, motion: &Kinematics) -> Result<(Coupon, Vec<f64>)>
         strip_grid(recipe.thickness_mm, motion.strip_length(speed), |row, column, curve| {
             let (cut_height, focus) = (heights[row], values[column]);
             let label = format!(
-                "{}{}: Höhe {} mm · Fokus {} mm",
+                "{}{}: Height {} mm · Focus {} mm",
                 char::from(b'A' + u8::try_from(row).unwrap_or(0)),
                 column + 1,
                 mm(cut_height),
@@ -768,14 +767,14 @@ fn coupon_for(
     Ok(match kind {
         CutCouponKind::Focus => {
             let (coupon, values) = focus(recipe, motion)?;
-            (coupon, "Fokustest", Some(values))
+            (coupon, "Focus test", Some(values))
         }
         CutCouponKind::Rings => {
             let coupon = rings(recipe, motion)?;
-            let name = if coupon.strips { "Geschwindigkeitstest (Streifen)" } else { "Ringtest" };
+            let name = if coupon.strips { "Speed test (strips)" } else { "Ring test" };
             (coupon, name, None)
         }
-        CutCouponKind::Base => (base(recipe, motion)?, "Grundrezept-Test", None),
+        CutCouponKind::Base => (base(recipe, motion)?, "Base test", None),
         CutCouponKind::Pierce => {
             let (coupon, name) = pierces(recipe, laser_watts)?;
             (coupon, name, None)
@@ -906,7 +905,8 @@ pub enum Strategy {
     Preheat,
     /// The recipe as it is.
     Recipe,
-    /// Every stage glides down to the next height while it pierces.
+    /// Every stage glides down to the next height while it pierces; a recipe
+    /// that glides already is tried at fixed heights instead.
     Gliding,
     /// Stage heights at 70 %, times at 80 %.
     Lower,
@@ -921,13 +921,14 @@ pub const STRATEGIES: [Strategy; 5] =
 pub const STRATEGY_TIMES: [f64; 5] = [1.4, 1.2, 1., 0.85, 0.7];
 
 impl Strategy {
-    const fn name(self) -> &'static str {
+    fn name(self, recipe: &Recipe) -> &'static str {
         match self {
-            Self::Preheat => "Vorwärmen + Rezept",
-            Self::Recipe => "Rezept",
-            Self::Gliding => "Gleitend",
-            Self::Lower => "Tiefer, kürzer",
-            Self::Single => "1 Stufe",
+            Self::Gliding if glides(recipe) => "Fixed height",
+            Self::Preheat => "Preheat + recipe",
+            Self::Recipe => "Recipe",
+            Self::Gliding => "Gliding",
+            Self::Lower => "Lower, shorter",
+            Self::Single => "1 stage",
         }
     }
 
@@ -963,8 +964,13 @@ impl Strategy {
                 changes.insert(format!("BoltDrill_Enable_{}", new + 1), "0".into());
             }
             Self::Gliding => {
+                let fixed = glides(recipe);
                 for &stage in &stages {
-                    glide(&mut changes, stage);
+                    if fixed {
+                        changes.insert(format!("EnableGradualDrill{stage}"), "0".into());
+                    } else {
+                        glide(&mut changes, stage);
+                    }
                 }
             }
             Self::Lower => {
@@ -987,6 +993,13 @@ impl Strategy {
         }
         changes
     }
+}
+
+/// Whether every pierce stage of `recipe` glides already.
+fn glides(recipe: &Recipe) -> bool {
+    stages_of(recipe).iter().all(|stage| {
+        recipe.attributes.get(&format!("EnableGradualDrill{stage}")).is_some_and(|on| on == "1")
+    })
 }
 
 /// How thick a plate this laser can still cut in this material, roughly:
@@ -1086,8 +1099,7 @@ fn pierce_grid(
 }
 
 fn factor(prefix: &str, f: f64) -> String {
-    let f = (f * 100.).round() / 100.;
-    format!("{prefix} ×{}", format!("{f}").replace('.', ","))
+    format!("{prefix} ×{}", (f * 100.).round() / 100.)
 }
 
 /// The highest pierce duty among `recipe`'s stages.
@@ -1108,7 +1120,7 @@ pub fn pierces(recipe: &Recipe, laser_watts: Option<f64>) -> Result<(Coupon, &'s
         let power = attribute(recipe, "SmoothPierceDrillPower").unwrap_or(50.);
         let heights = [0.6, 0.8, 1., 1.2, 1.4];
         let duties = below_full(PIERCE_DUTIES, power);
-        let rows: Vec<String> = heights.iter().map(|f| factor("Höhe", *f)).collect();
+        let rows: Vec<String> = heights.iter().map(|f| factor("Height", *f)).collect();
         let columns: Vec<String> = duties.iter().map(|f| factor("Duty", *f)).collect();
         let coupon = pierce_grid(recipe, &rows, &columns, |row, column| {
             [
@@ -1120,29 +1132,29 @@ pub fn pierces(recipe: &Recipe, laser_watts: Option<f64>) -> Result<(Coupon, &'s
             ]
             .into()
         })?;
-        return Ok((coupon, "Einstichtest sanft"));
+        return Ok((coupon, "Pierce test, smooth"));
     }
     if stages_of(recipe).is_empty() {
         return Err(Error::Request("the recipe does not pierce".into()));
     }
     if thick(recipe, laser_watts) {
-        let rows: Vec<String> = STRATEGIES.iter().map(|s| s.name().to_owned()).collect();
-        let columns: Vec<String> = STRATEGY_TIMES.iter().map(|f| factor("Zeit", *f)).collect();
+        let rows: Vec<String> = STRATEGIES.iter().map(|s| s.name(recipe).to_owned()).collect();
+        let columns: Vec<String> = STRATEGY_TIMES.iter().map(|f| factor("Time", *f)).collect();
         let coupon = pierce_grid(recipe, &rows, &columns, |row, column| {
             let mut changes = STRATEGIES[row].changes(recipe);
             let shaped = with(recipe, &changes);
             changes.extend(pierce_changes(&shaped, STRATEGY_TIMES[column], 1.));
             changes
         })?;
-        return Ok((coupon, "Einstichtest dickes Blech"));
+        return Ok((coupon, "Pierce test, thick plate"));
     }
     let duties = below_full(PIERCE_DUTIES, top_pierce_duty(recipe));
-    let rows: Vec<String> = PIERCE_TIMES.iter().map(|f| factor("Zeit", *f)).collect();
+    let rows: Vec<String> = PIERCE_TIMES.iter().map(|f| factor("Time", *f)).collect();
     let columns: Vec<String> = duties.iter().map(|f| factor("Duty", *f)).collect();
     let coupon = pierce_grid(recipe, &rows, &columns, |row, column| {
         pierce_changes(recipe, PIERCE_TIMES[row], duties[column])
     })?;
-    Ok((coupon, "Einstichtest"))
+    Ok((coupon, "Pierce test"))
 }
 
 /// Residue cleaning factors: height (rows) and power (columns) of the
@@ -1172,7 +1184,11 @@ pub fn cleaning(recipe: &Recipe, spiral: bool) -> Result<(Coupon, &'static str)>
         let rows: Vec<String> = CLEAN_RADII.iter().map(|f| factor("Radius", *f)).collect();
         let columns: Vec<String> = counts
             .iter()
-            .map(|c| if *c == 0. { "ohne Reinigung".to_owned() } else { format!("{c} Spiralen") })
+            .map(|c| match *c {
+                0. => "no cleaning".to_owned(),
+                1. => "1 spiral".to_owned(),
+                c => format!("{c} spirals"),
+            })
             .collect();
         let coupon = pierce_grid(recipe, &rows, &columns, |row, column| {
             let mut changes = Changes::new();
@@ -1181,18 +1197,18 @@ pub fn cleaning(recipe: &Recipe, spiral: bool) -> Result<(Coupon, &'static str)>
             } else {
                 on(&mut changes);
                 changes.insert("CleanResidue_SpiralTimes".into(), format!("{}", counts[column]));
+                let radius = format!("{:.2}", radius * CLEAN_RADII[row]);
+                changes.insert("CleanResidue_WorkR".into(), radius);
             }
             changes
-                .insert("CleanResidue_WorkR".into(), format!("{:.2}", radius * CLEAN_RADII[row]));
-            changes
         })?;
-        return Ok((coupon, "Reinigungstest Radius"));
+        return Ok((coupon, "Cleaning test, radius and spirals"));
     }
     let height = read("CleanResidue_WorkH", 10.);
     let power = read("CleanResidue_Power", 10.);
     let powers = below_full(CLEAN_POWERS, power);
-    let rows: Vec<String> = CLEAN_HEIGHTS.iter().map(|f| factor("Höhe", *f)).collect();
-    let columns: Vec<String> = powers.iter().map(|f| factor("Leistung", *f)).collect();
+    let rows: Vec<String> = CLEAN_HEIGHTS.iter().map(|f| factor("Height", *f)).collect();
+    let columns: Vec<String> = powers.iter().map(|f| factor("Power", *f)).collect();
     let coupon = pierce_grid(recipe, &rows, &columns, |row, column| {
         let mut changes = Changes::new();
         on(&mut changes);
@@ -1200,7 +1216,7 @@ pub fn cleaning(recipe: &Recipe, spiral: bool) -> Result<(Coupon, &'static str)>
         changes.insert("CleanResidue_Power".into(), format!("{}", percent(power * powers[column])));
         changes
     })?;
-    Ok((coupon, "Reinigungstest Höhe"))
+    Ok((coupon, "Cleaning test, height and power"))
 }
 
 fn lead(shape: LeadShape, length: f64, radius: f64, angle: f64) -> Lead {
@@ -1426,7 +1442,7 @@ impl Coordinator {
         copy.favourite = false;
         copy.attributes.remove(CALIBRATED);
         let origin = source.file_name.clone().unwrap_or_else(|| source.name.clone());
-        format!("Kalibriert aus: {origin}\n{}", source.note).trim_end().clone_into(&mut copy.note);
+        format!("Calibrated from: {origin}\n{}", source.note).trim_end().clone_into(&mut copy.note);
         let copy = self.library.add_recipe(copy)?;
         self.library_changed();
         if let Some(run) = self.calibration_run.as_mut() {
@@ -1542,6 +1558,27 @@ impl Coordinator {
         Ok(added)
     }
 
+    /// The staged coupon's test cut skipped on the screen counts as not cut
+    /// through in its evaluation, as one skipped on the pendant does.
+    pub(crate) fn skipped_on_screen(&mut self, source: usize) {
+        let generation = self.draft_generation;
+        let Some(run) = self.cut_run.as_mut().filter(|r| r.generation == generation) else {
+            return;
+        };
+        if source < run.view.cells.len() && !run.view.skipped.contains(&source) {
+            run.view.skipped.push(source);
+            run.view.skipped.sort_unstable();
+        }
+    }
+
+    /// Every skipped contour is back in the job, the coupon's test cuts too.
+    pub(crate) fn none_skipped(&mut self) {
+        if let Some(run) = self.cut_run.as_mut() {
+            run.view.skipped.clear();
+            run.skipped_from = None;
+        }
+    }
+
     /// After a focus test column cut through to its end, readies the next
     /// one: the draft leaves out every other column, and the note says
     /// which focus to set. Only for a real cut, not a dry run or frame.
@@ -1567,19 +1604,22 @@ impl Coordinator {
         };
         if let Some(draft) = self.draft.as_mut() {
             draft.current.features.skip_layers = skips;
+            // The head is parked to set the focus, and a floating origin
+            // would go with it: the columns left belong beside the first.
+            draft.keep_place();
         }
         self.reprepare();
         match next {
             Some(value) => self.note(
                 format!(
-                    "Fokustest: Kopf parken, Fokus auf {} mm stellen, dann Start (Spalte {} von {GRID})",
-                    mm(value),
-                    column + 1
+                    "Focus test: column {} of {GRID} next. Leave the sheet, park the head, set the focus to {} mm, then Start.",
+                    column + 1,
+                    mm(value)
                 ),
                 false,
             ),
             None => self.note(
-                "Fokustest fertig: Streifen bewerten, danach den Fokus auf den gefundenen Wert stellen",
+                "Focus test: all columns cut. Judge the strips, then set the head to the focus found.",
                 false,
             ),
         }
@@ -1594,7 +1634,7 @@ impl Coordinator {
         drawing: Drawing,
     ) -> Result<openlaser_library::Part> {
         let part =
-            self.library.add_part(&format!("Kalibrierung {name}.svg"), svg.as_bytes(), drawing)?;
+            self.library.add_part(&format!("Calibration {name}.svg"), svg.as_bytes(), drawing)?;
         Ok(self.library.update_part(&part.id, |p| {
             if !p.tags.iter().any(|t| t == CALIBRATION_TAG) {
                 p.tags.push(CALIBRATION_TAG.to_owned());
@@ -1699,7 +1739,7 @@ impl Coordinator {
             draft.current.features.skip_layers = focus_skips(&cells, 0);
             self.note(
                 format!(
-                    "Fokustest: Fokus am Kopf auf {} mm stellen, dann Start (Spalte 1 von {GRID})",
+                    "Focus test: column 1 of {GRID} next. Set the focus to {} mm, then Start.",
                     mm(values[0])
                 ),
                 false,
@@ -1976,5 +2016,13 @@ mod tests {
         assert_eq!(Strategy::Single.changes(&r)["ManuType"], "2");
         assert!(Strategy::Recipe.changes(&r).is_empty());
         assert_eq!(stages_of(&with(&r, &pre)), vec![0, 1, 2, 3]);
+
+        // No row repeats the recipe's: one that glides is tried without.
+        assert_eq!(Strategy::Gliding.name(&r), "Gliding");
+        let gliding = with(&r, &Strategy::Gliding.changes(&r));
+        assert_eq!(Strategy::Gliding.name(&gliding), "Fixed height");
+        let fixed = Strategy::Gliding.changes(&gliding);
+        assert_eq!(fixed["EnableGradualDrill0"], "0");
+        assert_eq!(fixed["EnableGradualDrill2"], "0");
     }
 }

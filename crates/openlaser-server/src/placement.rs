@@ -320,13 +320,19 @@ pub(crate) async fn prepare_revision(shared: &Shared, revision: Option<u64>) -> 
             .map_err(|_| Error::Refused("invalid coordinate scale".into()))?,
     )?;
     let extent = c.extent().ok_or_else(|| Error::Refused("machine travel is unknown".into()))?;
-    for p in [bounds.min, bounds.max] {
-        let p = [p.x + zero[0], p.y + zero[1]];
-        if (0..2).any(|axis| p[axis] < extent[axis][0] - 1e-9 || p[axis] > extent[axis][1] + 1e-9) {
-            return Err(Error::Refused(
-                "the positioned cut leaves machine travel; adjust the sheet position".into(),
-            ));
-        }
+    let low = [bounds.min.x + zero[0], bounds.min.y + zero[1]];
+    let high = [bounds.max.x + zero[0], bounds.max.y + zero[1]];
+    let over = [
+        (extent[0][0] - low[0], "on the left"),
+        (high[0] - extent[0][1], "on the right"),
+        (extent[1][0] - low[1], "at the front"),
+        (high[1] - extent[1][1], "at the back"),
+    ];
+    match over.into_iter().max_by(|a, b| a.0.total_cmp(&b.0)) {
+        Some((by, side)) if by > 1e-9 => Err(Error::Refused(format!(
+            "the positioned cut leaves machine travel by {:.0} mm {side}; adjust the sheet position",
+            by.ceil()
+        ))),
+        _ => Ok(()),
     }
-    Ok(())
 }

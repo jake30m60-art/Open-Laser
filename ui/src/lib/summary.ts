@@ -84,5 +84,5 @@ export function summaryItems(source: SummarySource): SummaryItem[] {
 
 /** The summary on one line, values that are set only: `Speed 25 mm/s · Power 90 % · …`. */
 export function summaryLine(source: SummarySource, keys: readonly SummaryKey[] = ORDER): string {
-  return summaryItems(source).filter((i) => i.set && keys.includes(i.key)).map((i) => `${i.label} ${i.value}`).join(' · ');
+  return summaryItems(source).filter((i) => i.set && keys.includes(i.key)).map((i) => `${t(i.label)} ${i.value}`).join(' · ');
 }

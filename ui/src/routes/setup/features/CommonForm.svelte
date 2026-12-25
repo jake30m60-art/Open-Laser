@@ -21,14 +21,14 @@
 
   const common = $derived(features.common ?? defaultCommon(selectedContours));
   const summary = $derived(features.common
-    ? `${plural(common.contours.length, 'contour')} in this common-edge group`
+    ? t('{0} in this common-edge group', plural(common.contours.length, 'contour'))
     : t('Select adjacent contours on the drawing, then switch on common edges.'));
   const useSelected = () => set(f => { if (f.common) f.common.contours = [...selectedContours]; });
   const setTolerance = (v: number) => set(f => { f.common!.tolerance = v; });
   const setOvercut = (v: boolean) => set(f => { f.common!.allow_overcut = v; });
 </script>
 
-<div class="param"><div class="lbl">{t(summary)}</div></div>
+<div class="param"><div class="lbl">{summary}</div></div>
 <button class="btn btn-soft" disabled={!on || selectedContours.length < 2 || !!ui.picking} onclick={useSelected}>{t("Use selected contours (")}{selectedContours.length})</button>
 <Stepper label={t("Matching tolerance")} min={0.001} max={1} value={common.tolerance} unit="mm" step={0.01} disabled={!on} apply={setTolerance} />
 <Toggle label={t("Allow overcut between remaining spans")} value={common.allow_overcut} disabled={!on} apply={setOvercut} />

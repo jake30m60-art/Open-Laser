@@ -8,7 +8,9 @@
   import { server } from '../stores/server.svelte';
   import { ui } from '../stores/ui.svelte';
   import { plural, size } from '../lib/format';
+  import { jobLabel } from '../lib/coupon-labels';
   import { livePicks, partsOf, togglePick } from '../lib/job-parts';
+  import { openInSetup } from '../lib/open-job';
   import { withBusy } from '../lib/busy';
 
   /** The parts the page shows now, for picking them all at once. */
@@ -24,7 +26,7 @@
   async function run(action: () => Promise<unknown>, done: string): Promise<void> {
     if (busy) return;
     await withBusy((b) => (busy = b), async () => {
-      await action();
+      if (await action() === false) return;
       ui.partPicks = null;
       ui.tab = 'setup';
       ui.say(done);
@@ -32,7 +34,7 @@
   }
 
   const count = (n: number) => plural(n, 'part');
-  const setUp = () => run(() => api.openParts(picks), picks.length > 1 ? t('{0} side by side · Nest parts fills a sheet', count(picks.length)) : t('Part opened'));
+  const setUp = () => run(() => openInSetup({ parts: [...picks] }), picks.length > 1 ? t('{0} side by side · Nest parts fills a sheet', count(picks.length)) : t('Part opened'));
   const add = () => run(() => api.addParts(picks), t('Added {0} beside the sheet · Undo takes them off', count(picks.length)));
 </script>
 
@@ -54,8 +56,8 @@
   <div class="side-foot">
     {#if rest.length}<button class="btn btn-ghost lg block" disabled={busy} onclick={() => (ui.partPicks = [...picks, ...rest])}>{t('Pick all {0} here', plural(shown.length, 'part'))}</button>{/if}
     {#if draft}
-      <button class="btn btn-ghost lg block add" disabled={busy || !picks.length || inDraft.length > 0} onclick={add}>{t('Add to {0}', draft.name)}</button>
-      {#if inDraft.length}<p class="gate-reason">{t('{0} is already in {1}; copy it on the sheet for more.', inDraft[0]!.name, draft.name)}</p>{/if}
+      <button class="btn btn-ghost lg block add" disabled={busy || !picks.length || inDraft.length > 0} onclick={add}>{t('Add to {0}', jobLabel(draft.name))}</button>
+      {#if inDraft.length}<p class="gate-reason">{t('{0} is already in {1}; copy it on the sheet for more.', inDraft[0]!.name, jobLabel(draft.name))}</p>{/if}
     {/if}
     <button class="btn btn-primary lg block" disabled={busy || !picks.length} onclick={setUp}>{picks.length > 1 ? t('Set up job with {0} →', count(picks.length)) : t('Set up job →')}</button>
     <button class="btn btn-ghost lg block" disabled={busy} onclick={() => (ui.partPicks = null)}>{t("Cancel")}</button>

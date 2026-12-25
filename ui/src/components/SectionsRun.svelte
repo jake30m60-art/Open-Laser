@@ -12,7 +12,7 @@
   import { explain } from '../lib/format';
   import { plain, serverText } from '../lib/plain';
   import { askNewSheet } from '../lib/new-sheet';
-  import { crossesTilt, DISTANCE_WORTH_A_LOOK, sectionsOf, sectionStep } from '../lib/sections';
+  import { crossesTilt, DISTANCE_WORTH_A_LOOK, sectionsOf, sectionStep, toPush } from '../lib/sections';
   import { distance, unitLabel } from '../lib/units.svelte';
   import { server } from '../stores/server.svelte';
   import { ui } from '../stores/ui.svelte';
@@ -22,6 +22,8 @@
   const step = $derived(sectionStep(s));
   const count = $derived(s?.sections.length ?? 0);
   const tilt = $derived(s && crossesTilt(s));
+  const push = $derived(s ? toPush(s) : 0);
+  const corner = $derived(doc.draft?.sheet_corner);
   /** A later section was opened to look at it; it is not the one cut next. */
   const looking = $derived(!!s && step?.kind === 'cut' && s.active !== s.done);
 
@@ -82,14 +84,14 @@
       <button class="btn btn-primary block" disabled={locked} onclick={() => change({ kind: 'show', section: s.done })}>{t("Show section {0}", s.done + 1)}</button>
     {:else if step.kind === 'find'}
       {#if !s.found[0] && !s.found[1]}
-        {#if s.push !== null && Math.abs(s.push) >= 1}
-          <p class="do"><b>1</b><span>{s.push > 0 ? t("Push the sheet about {0} mm to the front.", distance(s.push, 0)) : t("Push the sheet about {0} mm to the back.", distance(-s.push, 0))}</span></p>
+        {#if push}
+          <p class="do"><b>1</b><span>{push > 0 ? t("Push the sheet about {0} mm to the front.", distance(push, 0)) : t("Push the sheet about {0} mm to the back.", distance(-push, 0))}</span></p>
         {/if}
       {:else}
         <p class="done"><i class="ic ic-check"></i><span>{step.cross ? t("Left cross taken") : t("Right cross taken")}</span>
           <button class="text-button" disabled={locked} onclick={() => change({ kind: 'again' })}>{t("Search again")}</button></p>
       {/if}
-      <p class="do"><b>{step.cross ? 3 : 2}</b><span>{step.cross ? t("Put the red light exactly on the right cross.") : t("Put the red light exactly on the left cross.")}</span></p>
+      <p class="do"><b>{(push ? 2 : 1) + step.cross}</b><span>{step.cross ? t("Put the red light exactly on the right cross.") : t("Put the red light exactly on the left cross.")}</span></p>
       <div class="pair">
         {@render drives(step.cross, t("Go to the cross"))}
         {@render lamp()}
@@ -108,12 +110,14 @@
       <div class="pair">
         {@render drives(0, t("Check left"))}{@render drives(1, t("Check right"))}
         {@render lamp()}
-        <button class="text-button" class:wide={!pointer} disabled={locked} onclick={() => change({ kind: 'again' })}>{t("Search both crosses again")}</button>
+        <HoldButton class="btn btn-move {pointer ? '' : 'wide'}" kind="zero" onhold={() => change({ kind: 'again' })} disabled={locked}>{t("Search both crosses again")}</HoldButton>
       </div>
     {:else if s.started}
       <p>{t("The origin is where it was. If the sheet still lies as before, just start.")}</p>
     {:else}
-      <p>{t("Lay the lower end of the drawing on the table; the rest of the sheet stands out at the back. Then set the origin and start as always.")}</p>
+      <!-- A sheet with a place of its own: the crosses go near its edges, so it must lie there. -->
+      <p>{corner ? t("Lay the sheet with its front left corner at X {0} · Y {1} {2}; the rest stands out at the back. The crosses go near its edges.", distance(corner[0]), distance(corner[1]), unitLabel('mm'))
+        : t("Lay the lower end of the drawing on the table; the rest of the sheet stands out at the back.")}{#if !doc.draft?.placement.captured}{' '}{t("Then set the origin and start as always.")}{/if}</p>
     {/if}
 
     {#if step.kind === 'cut' && !looking && !s.blocked && !s.sections[s.active]?.cuts}
@@ -149,5 +153,5 @@
   .sections-run :global(.take:disabled) { opacity:.4; }
   .text-button { min-height:44px; padding:0 8px; border:0; background:transparent; color:var(--accent); font:inherit; font-size:var(--t-sm); font-weight:600; cursor:pointer; }
   .text-button:disabled { opacity:.4; cursor:default; }
-  .text-button.wide { grid-column:1 / -1; }
+  .sections-run :global(.wide) { grid-column:1 / -1; }
 </style>

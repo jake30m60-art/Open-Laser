@@ -1,9 +1,11 @@
-import { t } from '../i18n/index';
+import { region, t } from '../i18n/index';
 // Gas and laser cost presentation. The server prices jobs and runs
 // (crates/openlaser-server/src/gas); this file only formats the figures,
 // totals the run history and turns a flow-test reading into litres.
 import type { Consumption, GasCosts, GasKind, GasRouteView, RunRecord, Source } from '../api';
+import { ownName } from './gas-names';
 import { quantity, toDisplay, units } from './units.svelte';
+import { server } from '../stores/server.svelte';
 
 export const GAS_NAMES: Record<GasKind, string> = { nitrogen: 'N₂', oxygen: 'O₂', air: 'Air' };
 export const GAS_COLORS: Record<GasKind, string> = { nitrogen: 'var(--gas-n2)', oxygen: 'var(--gas-o2)', air: 'var(--gas-air)' };
@@ -11,6 +13,15 @@ export const GASES: GasKind[] = ['nitrogen', 'oxygen', 'air'];
 
 /** The gas a valve selector carries: low/high air, oxygen, nitrogen. */
 export const gasOfSelector = (selector: number): GasKind => (['air', 'oxygen', 'nitrogen'] as const)[selector % 3]!;
+
+/** A gas as the machine names its valves: compressed air on the nitrogen
+ *  valve is not nitrogen, and is priced as what it is. The gas itself when a
+ *  valve of it has no name of its own. */
+export function gasKindName(gas: GasKind): string {
+  const valves = new Set((server.doc?.files?.capabilities ?? []).flatMap((c) => routesFor(c.gases, gas)).map((r) => r.selector));
+  const names = [...valves].sort((a, b) => a - b).map(ownName);
+  return names.length && names.every((n) => n !== null) ? [...new Set(names)].join(' / ') : t(GAS_NAMES[gas]);
+}
 
 /** The machine's valve routes that carry `gas`. */
 export const routesFor = (routes: GasRouteView[], gas: GasKind): GasRouteView[] => routes.filter(r => r.valve && gasOfSelector(r.selector) === gas);
@@ -51,7 +62,7 @@ export function litres(c: Pick<Consumption, 'gases'>): number | null {
 /** What the gas label reads: the one gas used, or "Gas" for a mix. */
 export function gasLabel(c: Pick<Consumption, 'gases'>): string {
   const kinds = [...new Set(c.gases.map(g => g.gas))];
-  return kinds.length === 1 ? GAS_NAMES[kinds[0]!] : 'Gas';
+  return kinds.length === 1 ? gasKindName(kinds[0]!) : t('Gas');
 }
 
 /** One job's run history added up. Cost is null when any run is unpriced. */
@@ -116,6 +127,6 @@ export function calibrationStatus(costs: GasCosts, gas: GasKind): string {
   if (supply.flow.kind === 'manual') return t('Manual flow · no calibration needed');
   const c = supply.calibration;
   if (!c) return t('Not calibrated · nozzle estimate');
-  const date = new Date(c.at * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  const date = new Date(c.at * 1000).toLocaleDateString(region(), { day: 'numeric', month: 'short' });
   return t('Calibrated ×{0} · {1} · {2} · {3} {4}', c.factor.toFixed(2), date, quantity(c.pressure, 'bar'), quantity(c.nozzle.diameter, 'mm'), t(c.nozzle.kind));
 }

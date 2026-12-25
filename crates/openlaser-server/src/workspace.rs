@@ -47,6 +47,9 @@ pub struct PendingDraft {
     pub job: Option<Id>,
     /// Whether it has a material and can be saved as a job.
     pub can_save: bool,
+    /// How many sections of its long sheet are cut, and how many there are,
+    /// while that sheet is under way.
+    pub sheet: Option<[usize; 2]>,
     /// Missing or invalid source that prevents opening this retained draft.
     pub problem: Option<String>,
     /// When it was last kept, in seconds since the epoch.
@@ -182,8 +185,13 @@ impl Coordinator {
         } else {
             self.draft_changed();
         }
-        if old_key != format!("job-{}", saved.id) {
+        let new_key = format!("job-{}", saved.id);
+        if old_key != new_key {
             self.draft_store.remove(&old_key);
+        }
+        // A section of it that is being cut goes on counting for it.
+        if let Some(cut) = self.cut_section.as_mut().filter(|cut| cut.key == old_key) {
+            cut.key = new_key;
         }
         self.library_changed();
         Ok(JobView::new(saved, &self.library.job_drawing(&saved.parts)?))
@@ -195,7 +203,7 @@ impl Coordinator {
         let draft =
             self.retained(key)?.ok_or_else(|| Error::Missing("no retained working copy".into()))?;
         if self.draft.as_ref().is_some_and(|current| self::key(current) != key) {
-            self.leave_draft();
+            self.leave_draft(key);
         }
         self.opened_another_draft();
         self.draft = Some(draft);
@@ -205,7 +213,11 @@ impl Coordinator {
 
     /// Keeps edited setups separate from their source part. Merely opening
     /// a part must not accumulate empty working copies in the draft store.
-    pub(crate) fn leave_draft(&mut self) {
+    /// `next` is what is opened instead.
+    pub(crate) fn leave_draft(&mut self, next: &str) {
+        if let Some(draft) = self.draft.as_mut().filter(|draft| key(draft) != next) {
+            draft.sheet_left();
+        }
         self.queue_draft();
         if let Some(draft) = &self.draft
             && draft.job.is_none()
@@ -324,6 +336,7 @@ impl Coordinator {
                             parts: Vec::new(),
                             job: None,
                             can_save: false,
+                            sheet: None,
                             problem: Some(error.to_string()),
                             updated: written(&self.config.data_dir, key),
                         });
@@ -331,13 +344,15 @@ impl Coordinator {
                     }
                 }
             };
-            if let Some(draft) = draft.filter(Draft::dirty) {
+            let sheet = draft.as_ref().and_then(|draft| self.sheet_under_way(draft));
+            if let Some(draft) = draft.filter(|draft| draft.dirty() || sheet.is_some()) {
                 pending.push(PendingDraft {
                     key: key.to_owned(),
                     name: self.draft_name(&draft),
                     parts: draft.current.parts,
                     job: draft.job,
                     can_save: draft.current.recipe.is_some(),
+                    sheet,
                     problem: None,
                     updated: written(&self.config.data_dir, key),
                 });
@@ -491,8 +506,14 @@ pub async fn flush(shared: &Shared) -> Result<()> {
 }
 
 impl Draft {
-    /// Current authoring values as a saved-job candidate.
+    /// Current authoring values as a saved-job candidate. Of a sheet that is
+    /// under way nothing is kept: the job is saved as its next sheet begins.
     pub(crate) fn job_value(&self, name: &str) -> Result<Job> {
+        if self.current.sections.as_ref().is_some_and(|s| s.started) {
+            let mut next = self.clone();
+            next.begin_sheet();
+            return next.job_value(name);
+        }
         let recipe = self
             .current
             .recipe
@@ -565,15 +586,18 @@ impl Draft {
         self.current.features.clone_from(&job.features);
         self.current.placed.clone_from(&job.placed);
         self.current.grouping.clone_from(&job.grouping);
-        self.current.placement.clone_from(&job.placement);
-        if !retained_capture {
-            self.current.sheet_offset = job.sheet_offset;
-            self.capture_epoch = None;
+        // A sheet under way stays where its crosses were found.
+        if !self.current.sections.as_ref().is_some_and(|s| s.started) {
+            self.current.placement.clone_from(&job.placement);
+            if !retained_capture {
+                self.current.sheet_offset = job.sheet_offset;
+                self.capture_epoch = None;
+            }
+            self.current.anchor = job.anchor;
+            self.current.origin_point = job.origin_point;
+            self.current.sheet_corner = job.sheet_corner;
+            self.current.sheet_angle_deg = job.sheet_angle_deg;
         }
-        self.current.anchor = job.anchor;
-        self.current.origin_point = job.origin_point;
-        self.current.sheet_corner = job.sheet_corner;
-        self.current.sheet_angle_deg = job.sheet_angle_deg;
         let before = std::mem::replace(&mut self.current.sections, job.sections.clone());
         if let (Some(sections), Some(before)) = (&mut self.current.sections, before)
             && before.started

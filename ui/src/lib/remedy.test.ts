@@ -33,11 +33,20 @@ it('switches a tool off for the job and for single contours, and nothing else', 
   expect(without(features, 'seam').seam).toBe('seal');
 });
 
+it('says how far a cut runs past the travel, and on which side', () => {
+  expect(explain('the positioned cut leaves machine travel by 18 mm on the left; adjust the sheet position'))
+    .toBe('Der Schnitt ragt links 18 mm über den Verfahrweg hinaus.\nNullpunkt oder Teil verschieben oder das Blech drehen.');
+});
+
 it('keeps the technical words of a failed calculation behind Details', () => {
   const raw = 'the cutting path could not be calculated: corner cap repair did not settle';
   expect(explain(raw)).toContain('Schneidweg konnte nicht berechnet werden');
   expect(technicalDetail(explain(raw))).toBe(raw);
   expect(explain('the cutting path could not be calculated: gas pressure exceeds the analog maximum')).toContain('Gasdruck ist höher');
+  for (const long of ['sample budget exhausted', 'the program exceeds 32 million samples; split the layout into smaller jobs']) {
+    expect(explain(`the cutting path could not be calculated: ${long}`)).toContain('größeren Linienabstand');
+    expect(explain(long)).toContain('länger als gut zwei Stunden');
+  }
 });
 
 it('puts the same note about many contours on one line', () => {

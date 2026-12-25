@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { baseChoice, bestCell, hints, initialRatings, peak, rate, ringCurve, type Rating } from './cut-evaluation';
-import type { CutRunView } from '../api';
+import { baseChoice, bestCell, CLEAN_PATTERNS, hints, initialRatings, PATTERNS, peak, PIERCE_PATTERNS, rate, ringCurve, type Rating } from './cut-evaluation';
+import catalog from '../i18n/de.json';
+import type { CutCouponKind, CutRunView } from '../api';
 
 const SPEEDS = [25, 35, 50, 75, 100];
 const ENERGIES = [1.3, 1, 0.85, 0.7, 0.5];
@@ -11,23 +12,23 @@ function rings(skipped: number[] = []): CutRunView {
     const duty = Math.min(100, speed * energy);
     return { label: '', speed: speed * 0.7, speed_percent: speed, duty, duty_percent: duty, peak: null, peak_percent: null, changes: {} };
   }));
-  return { kind: 'rings', title: 'Ringtest', recipe: 'r', cells, skipped, strips: false, focus: null };
+  return { kind: 'rings', title: 'Ring test', recipe: 'r', cells, skipped, strips: false, focus: null };
 }
 
 function strips(): CutRunView {
   const cells = FACTORS.flatMap((peakFactor) => FACTORS.map((duty) => ({
     label: '', speed: 70, speed_percent: 100, duty: Math.min(100, duty * 0.8), duty_percent: duty, peak: Math.min(100, peakFactor), peak_percent: peakFactor, changes: {},
   })));
-  return { kind: 'base', title: 'Grundrezept-Test', recipe: 'r', cells, skipped: [], strips: true, focus: null };
+  return { kind: 'base', title: 'Base test', recipe: 'r', cells, skipped: [], strips: true, focus: null };
 }
 
 /** Focus across, cut height up; every cell runs the recipe's duty and peak. */
 function focusStrips(): CutRunView {
   const cells = [0.6, 0.8, 1, 1.2, 1.4].flatMap((height) => [-3, -2, -1, 0, 1].map((focus) => ({
-    label: `Höhe ${height} mm · Fokus ${focus} mm`, speed: 70, speed_percent: 100, duty: 80, duty_percent: 100, peak: 100, peak_percent: 100,
+    label: `A1: Height ${height} mm · Focus ${focus} mm`, speed: 70, speed_percent: 100, duty: 80, duty_percent: 100, peak: 100, peak_percent: 100,
     changes: { CutHeight: String(height), OpenLaserManualFocus: String(focus) },
   })));
-  return { kind: 'focus', title: 'Fokustest', recipe: 'r', cells, skipped: [], strips: true, focus: { column: 5, values: [-3, -2, -1, 0, 1] } };
+  return { kind: 'focus', title: 'Focus test', recipe: 'r', cells, skipped: [], strips: true, focus: { column: 5, values: [-3, -2, -1, 0, 1] } };
 }
 
 const q = (quality: number): Rating => ({ pattern: quality >= 10 ? 'clean' : 'fine_burr', quality });
@@ -70,8 +71,19 @@ describe('cut calibration evaluation', () => {
   });
 
   it('points to gas or focus when a defect shows whatever the energy', () => {
-    expect(hints(Array(10).fill(rate('beaded')))[0]).toMatch(/Gasdruck/);
+    expect(hints(Array(10).fill(rate('beaded')))[0]).toMatch(/gas pressure/);
     expect(hints([rate('clean'), rate('clean'), rate('clean'), rate('clean'), rate('clean')])).toEqual([]);
+  });
+
+  it('says everything in both languages', () => {
+    const german = catalog as Record<string, string>;
+    const said = [PATTERNS, PIERCE_PATTERNS, CLEAN_PATTERNS].flatMap((info) => Object.values(info)).flatMap((p) => [p.name, p.looks, p.hint]);
+    for (const kind of ['rings', 'base', 'focus', 'pierce', 'cleaning', 'cleaning_spiral'] satisfies CutCouponKind[]) {
+      for (const pattern of ['beaded', 'heavy_dross', 'fine_burr', 'nozzle', 'spatter', 'crater']) said.push(...hints(Array(10).fill(rate(pattern, kind)), kind));
+    }
+    const texts = [...new Set(said)].filter(Boolean);
+    expect(texts.length).toBeGreaterThan(55);
+    expect(texts.filter((text) => german[text] === undefined)).toEqual([]);
   });
 
   it('suggests the best pierce, on a tie the later and shorter one', () => {
@@ -85,11 +97,42 @@ describe('cut calibration evaluation', () => {
     expect(bestCell([rate('fail', 'pierce'), null])).toBeNull();
   });
 
+  it('prefers what takes less time when two cuts are equally good', () => {
+    const good = [q(10), q(10)];
+    const cells = (...changes: Array<Record<string, string>>) => changes.map((c) => ({ changes: c }));
+    // A shorter pierce of an earlier strategy beats a longer later one.
+    expect(bestCell(good, cells({ DrillDelay0: '622', DrillPower0: '88' }, { DrillDelay0: '1243', GradualTime0: '1243', DrillPower0: '88' }))).toBe(0);
+    // An added stage takes its time too.
+    expect(bestCell(good, cells({ DrillDelay0: '700', DrillPower0: '88' }, { DrillDelay0: '600', DrillDelay1: '600', DrillPower0: '88' }))).toBe(0);
+    // No cleaning beats any cleaning, fewer or smaller spirals beat more.
+    const on = (turns: string, radius: string) => ({ CleanResidue_Enable: '1', CleanResidue_SpiralTimes: turns, CleanResidue_WorkR: radius });
+    expect(bestCell(good, cells({ CleanResidue_Enable: '0', CleanResidue_WorkR: '6' }, on('4', '4')))).toBe(0);
+    expect(bestCell(good, cells(on('2', '4'), on('5', '3')))).toBe(0);
+    // Quality still comes first.
+    expect(bestCell([q(8), q(9)], cells({ CleanResidue_Enable: '0' }, on('4', '4')))).toBe(1);
+  });
+
   it('picks the focus test cell whose neighbours cut best, on a tie the middle one', () => {
     // All alike: the middle of the grid, the recipe's own focus and height.
     expect(baseChoice(focusStrips(), Array(25).fill(q(8)))?.index).toBe(12);
     // Better toward one more millimetre of focus and lower cut height.
     const ratings = Array.from({ length: 25 }, (_, i) => q(i % 5 === 3 && Math.floor(i / 5) <= 1 ? 10 : 5));
     expect(baseChoice(focusStrips(), ratings)?.index).toBe(3);
+  });
+
+  it('proposes a burr-free strip when only some were judged', () => {
+    // A strip at the edge has fewer neighbours: those nobody judged must not
+    // speak for it, nor against a strip in the middle.
+    const ratings: Array<Rating | null> = Array(25).fill(null);
+    for (const [i, pattern] of [[0, 'heavy_dross'], [6, 'beaded'], [12, 'clean'], [13, 'clean'], [18, 'clean'], [14, 'fine_burr'], [20, 'fail'], [8, 'clean']] as const) ratings[i] = rate(pattern);
+    expect(baseChoice(focusStrips(), ratings)?.index).toBe(13);
+    // One good strip off on its own is not better than one among good ones.
+    ratings[24] = rate('clean');
+    ratings[14] = rate('clean');
+    expect(baseChoice(focusStrips(), ratings)?.index).toBe(13);
+    // Judged alone, it is all there is to go by.
+    const one: Array<Rating | null> = Array(25).fill(null);
+    one[4] = rate('clean');
+    expect(baseChoice(focusStrips(), one)?.index).toBe(4);
   });
 });

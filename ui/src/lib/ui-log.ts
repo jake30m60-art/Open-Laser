@@ -95,7 +95,7 @@ export function startUiLog(): () => void {
   window.addEventListener('error', crash);
   window.addEventListener('unhandledrejection', rejected);
   window.addEventListener('pagehide', leave);
-  logUi('view', 'Seite geöffnet');
+  logUi('view', 'Page opened');
   return () => {
     document.removeEventListener('click', press, true);
     document.removeEventListener('change', change, true);

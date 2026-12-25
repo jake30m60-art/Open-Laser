@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from '../i18n/index';
 
-  import { distance, quantity, unitLabel } from '../lib/units.svelte';
+  import { axisPosition, quantity, unitLabel } from '../lib/units.svelte';
   // The run side: the DRO, homing and origin, and the jog pad. An axis
   // moves while its button is held and a heartbeat renews the lease;
   // anything that could lose the release, a blur, a hidden page or a
@@ -138,7 +138,7 @@
  <div class="run-side-scroll">
   {#if machine.program?.state === 'held' && doc.recovery?.pause_position}
     <div class="pause-position" role="status">
-      <strong>{t('Paused at X {0} · Y {1} {2}', distance(doc.recovery.pause_position[0]), distance(doc.recovery.pause_position[1]), unitLabel('mm'))}</strong>
+      <strong>{t('Paused at X {0} · Y {1} {2}', axisPosition(doc.recovery.pause_position[0]), axisPosition(doc.recovery.pause_position[1]), unitLabel('mm'))}</strong>
       <span>{t("You can move the head. Resume returns to this saved position.")}</span>
     </div>
   {/if}
@@ -150,11 +150,11 @@
   {#if !bySections}<WorkpieceAlignment />{/if}
   <div class="dro">
     {#each [['X', 0], ['Y', 1], ['Z', 2]] as [name, i]}
-      {@const reading = work ? distance(work[i as number]!) : '—'}
+      {@const reading = work ? axisPosition(work[i as number]!) : '—'}
       <div class="cell" class:off={!work}>
         <div class="ax"><span>{name} <small>{unitLabel('mm')}</small></span></div>
         <div class="val" style:--characters={Math.max(6, reading.length)}>{reading}</div>
-        <div class="mach">{#if feedback}M {distance(feedback.position_mm[i as number]!)}{:else}—{/if}</div>
+        <div class="mach">{#if feedback}M {axisPosition(feedback.position_mm[i as number]!)}{:else}—{/if}</div>
       </div>
     {/each}
   </div>

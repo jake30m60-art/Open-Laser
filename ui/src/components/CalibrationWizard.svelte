@@ -3,7 +3,7 @@
   // turn: place the pattern, cut it, judge it here. Every result taken over
   // is saved at once in a calibrated copy; the recipe itself stays as it is.
   import Modal from './Modal.svelte';
-  import CutEvaluation from '../routes/materials/CutEvaluation.svelte';
+  import CutEvaluation, { forgetRatings, ratingsKey } from '../routes/materials/CutEvaluation.svelte';
   import { t } from '../i18n/index';
   import { api } from '../api/client';
   import { server } from '../stores/server.svelte';
@@ -61,9 +61,9 @@
   const focusStep = $derived.by((): string | null => {
     const f = coupon?.focus;
     if (!f) return null;
-    const mm = (v: number) => String(Math.round(v * 100) / 100).replace('.', ',');
+    const mm = (v: number) => String(Math.round(v * 100) / 100);
     return f.column < f.values.length
-      ? t('Focus test: column {0} of {1} next. Park the head, set the focus to {2} mm, then Start.', f.column + 1, f.values.length, mm(f.values[f.column]!))
+      ? t('Focus test: column {0} of {1} next. Leave the sheet, park the head, set the focus to {2} mm, then Start.', f.column + 1, f.values.length, mm(f.values[f.column]!))
       : t('Focus test: all columns cut. Judge the strips.');
   });
 
@@ -81,6 +81,7 @@
   const start = () => act(async () => {
     if (!recipeId) return;
     finished = false;
+    forgetRatings();
     await api.startCalibration(recipeId, chosen);
   });
   function place(): void {
@@ -111,7 +112,8 @@
   <div class="wizard">
     {#if evaluating && coupon}
       <button class="btn btn-ghost back" onclick={() => (evaluating = false)}><i class="ic ic-arrow-left"></i>{t('Back')}</button>
-      <CutEvaluation run={coupon} onnext={judged} />
+      <!-- Every coupon has judgements of its own. -->
+      {#key ratingsKey(coupon)}<CutEvaluation run={coupon} last={!!run && run.step + 1 >= run.steps.length} onnext={judged} />{/key}
     {:else if finished}
       <div class="notice info">{t('Calibration finished: the recipe is in the Calibrated tab.')}</div>
       <button class="btn btn-primary" onclick={close}>{t('Close')}</button>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { materialLabel } from '../../lib/materials';
+  import { andDetail } from '../../lib/recipe-choice';
   // Engraving, in one place on the Setup page: shapes picked on the drawing
   // go to an engraving layer; each engraving layer has its recipe and its
   // scan fill, shows or hides on the drawing, and shows its run-ups and
@@ -11,8 +12,9 @@
   import { featureEdits } from '../../stores/feature-edits';
   import { scanOffsets } from '../../stores/scan-offsets.svelte';
   import { explain } from '../../lib/format';
+  import { gasLabel } from '../../lib/gas-names';
   import { serverText } from '../../lib/plain';
-  import { defaultFill, layerLabel, setFill, swatchColor } from '../../lib/drawing-layers';
+  import { defaultFill, layerLabel, newEngravingLayer, setFill, swatchColor } from '../../lib/drawing-layers';
   import { fillOf, isEngraving, offsetAt, sameMaterial } from '../../lib/engraving';
   import FillSettings from './FillSettings.svelte';
   import { editPart } from '../../lib/sketch-workflow';
@@ -122,7 +124,7 @@
         await api.changeLayers({ kind: 'recipe', layer: NAME, recipe: preferred.id });
       }
       // The panel stays open: the layer's recipe and lines are set right here.
-      ui.say(tr("Engraving selection saved. Choose the recipe below; Undo restores the previous engraving."));
+      ui.say(tr("Engraving selection saved. Choose the recipe below; Undo takes it back step by step."));
     } catch (error) { ui.say(explain(error), true); }
     finally { busy = false; }
   }
@@ -168,11 +170,7 @@
     ui.engravingLayer = name; ui.engravingSession++; ui.engravingPreview = null;
   }
   /** A fresh engraving layer, with its own recipe to come. */
-  function newLayer(): void {
-    const names = new Set(draft.layers.map((l) => l.name));
-    let number = 1; while (names.has('Gravur ' + number)) number++;
-    workOn('Gravur ' + number);
-  }
+  const newLayer = () => workOn(newEngravingLayer(draft.layers));
 </script>
 
 <div class="feat-head">
@@ -187,9 +185,9 @@
     <button class="chip" class:on={pickMode === 'contour'} onclick={() => (pickMode = 'contour')}>{tr("Select contours")}</button>
   </div>
   <p class="muted">{tr("Area: click the face to fill. A 0 ring keeps its hole clear; click the hole to fill only that inner face. Contour: trace only the clicked outline.")}</p>
-  <p class="muted">{tr("Click adds to the engraving preview; click again removes it. Apply saves the selection; Close cancels unsaved selection changes.")}</p>
+  <p class="muted">{tr("Click adds to the engraving preview; click again removes it. Done saves the selection; Close cancels unsaved selection changes.")}</p>
   {#if previewBusy || busy || draft.error === 'preparing geometry'}<p role="status">{tr("Updating engraving preview…")}</p>{/if}
-  <p class="muted">{tr("Selected now: {0} contours", selectedContours.length)}</p>
+  <p class="muted">{selectedContours.length === 1 ? tr("Selected now: 1 contour") : tr("Selected now: {0} contours", selectedContours.length)}</p>
   <h3>{tr("Contours in engraving preview")}</h3>
   <ol class="contour-list">
     {#each selectedContours as source}<li class:focused={focused === source}>
@@ -208,7 +206,7 @@
       <button class:on={!fixedHeight} aria-pressed={!fixedHeight} onclick={() => setHeight(false)}>{tr("Regulated height")}</button>
       <button class:on={fixedHeight} aria-pressed={fixedHeight} onclick={() => setHeight(true)}>{tr("Fixed height")}</button>
     </div>
-    <p class="muted">{tr("Saved in the recipe {0}", engravingRecipe.name)}</p>
+    <p class="muted">{tr("Saved in the recipe {0}", materialLabel(engravingRecipe.name))}</p>
   {/if}
   {#if pickMode === 'area' && !pictures.has(NAME)}<FillSettings fill={areaFill} apply={c => (pendingFill = { ...areaFill, ...c })} speed={speedOf(draft.layers.find(l => l.name === NAME) ?? draft.layers[0]!)} />{/if}
   <h3>{tr("Layer visibility")}</h3>
@@ -251,7 +249,7 @@
       <header>
         <span class="layer-swatch mark" style:--layer={swatchColor(draft.layers, layer.name)}></span>
         <strong>{layerLabel(layer.name)}</strong>
-        <small>{tr("On this layer: {0} contours", layer.contours)}</small>
+        <small>{layer.contours === 1 ? tr("On this layer: 1 contour") : tr("On this layer: {0} contours", layer.contours)}</small>
         {#if layer.name === NAME}<small class="editing">{tr("Selecting")}</small>{:else}<button class="btn btn-ghost" disabled={busy || previewBusy} onclick={() => workOn(layer.name)}>{tr("Select shapes for this layer")}</button>{/if}
         <button class="icon-btn" aria-label={hidden ? tr("Show on the drawing") : tr("Hide on the drawing")} onclick={() => ui.toggleDrawingLayer(layer.name)}>
           <i class="ic {hidden ? 'ic-eye-off' : 'ic-eye'}"></i>
@@ -267,7 +265,7 @@
           <button class="chip" class:on={!layer.recipe} disabled={busy} onclick={() => change({ kind: 'recipe', layer: layer.name, recipe: null }).catch(() => undefined)}>{tr("Material")}: {materialLabel(draft.recipe.name)} · {draft.recipe.attributes['CutSpeed'] ?? '?'} mm/s</button>
         {/if}
         {#each recipes as r (r.id)}
-          <button class="chip" class:on={layer.recipe?.id === r.id} disabled={busy} onclick={() => useRecipe(layer, r)}>{materialLabel(r.name)} · {r.attributes['CutSpeed'] ?? '?'} mm/s · {tr(r.gas)}</button>
+          <button class="chip" class:on={layer.recipe?.id === r.id} disabled={busy} onclick={() => useRecipe(layer, r)}>{materialLabel(r.name)} · {r.attributes['CutSpeed'] ?? '?'} mm/s · {gasLabel(r.gas)}{andDetail(r, recipes, ['speed'])}</button>
         {:else}
           <p class="muted">{tr("No engraving recipe yet: in Materials, open a recipe and choose Make it an engraving recipe.")}</p>
         {/each}

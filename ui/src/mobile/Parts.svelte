@@ -12,6 +12,7 @@
   import { ui } from '../stores/ui.svelte';
   import { fuzzyScore } from '../lib/search';
   import { recipeLabel, size } from '../lib/format';
+  import { jobLabel } from '../lib/coupon-labels';
   import Preview from './Preview.svelte';
   import Modal from '../components/Modal.svelte';
   import ImportParts from '../components/ImportParts.svelte';
@@ -21,6 +22,7 @@
   import { api } from '../api/client';
   import { plural } from '../lib/format';
   import { livePicks, togglePick } from '../lib/job-parts';
+  import { openInSetup } from '../lib/open-job';
   import { withBusy } from '../lib/busy';
 
   let kind = $state<'all' | 'parts' | 'jobs' | 'sheets' | 'sketches'>('all');
@@ -58,7 +60,7 @@
     .filter(entry => (kind === 'all' || entry.kind === kind) && (!favorites || entry.item.favourite))
     .map(entry => {
       const { item } = entry;
-      const text = `${item.name} ${item.notes} ${item.tags.join(' ')} ${'recipe' in item ? recipeLabel(item.recipe) : ''}`;
+      const text = `${jobLabel(item.name)} ${item.notes} ${item.tags.join(' ')} ${'recipe' in item ? recipeLabel(item.recipe) : ''}`;
       return { ...entry, score: search.trim() ? fuzzyScore(text, search.trim()) : 1 };
     })
     .filter(entry => entry.score > 0)
@@ -88,8 +90,9 @@
   async function finish(add: boolean): Promise<void> {
     if (busy || !picks.length) return;
     await withBusy((b) => (busy = b), async () => {
-      await (add ? api.addParts(picks) : api.openParts(picks));
       const n = picks.length;
+      if (add) await api.addParts(picks);
+      else if (!await openInSetup({ parts: [...picks] })) return;
       ui.partPicks = null;
       ui.tab = 'setup';
       const opened = n > 1 ? t('{0} side by side · Nest parts fills a sheet', plural(n, 'part')) : t('Part opened');
@@ -160,10 +163,10 @@
         aria-pressed={picking && type === 'parts' ? pick >= 0 : undefined}
         onclick={() => choose(item.id, type)}>
         {#if 'has_image' in item && item.has_image}
-          <img class="part-image" src={`${api.partImageUrl(item.id)}?v=${item.updated}`} alt={item.name} loading="lazy" />
+          <img class="part-image" src={`${api.partImageUrl(item.id)}?v=${item.updated}`} alt={jobLabel(item.name)} loading="lazy" />
         {:else}<Preview outline={item.outline} small />{/if}
         <span>
-          <strong>{item.name}</strong>
+          <strong>{jobLabel(item.name)}</strong>
           <small>{type === 'jobs' && 'recipe' in item ? recipeLabel(item.recipe) : size(item.bounds)}</small>
         </span>
         {#if picking && type === 'parts'}
@@ -187,8 +190,8 @@
   <div class="phone-picks-bar">
     <p>{picksNote}</p>
     {#if doc.draft}
-      <button class="btn btn-ghost" disabled={busy || blocked || !picks.length || inDraft} onclick={() => finish(true)}>{t('Add to {0}', doc.draft.name)}</button>
-      {#if inDraft}<p class="gate-reason">{t('A picked part is already in {0}.', doc.draft.name)}</p>{/if}
+      <button class="btn btn-ghost" disabled={busy || blocked || !picks.length || inDraft} onclick={() => finish(true)}>{t('Add to {0}', jobLabel(doc.draft.name))}</button>
+      {#if inDraft}<p class="gate-reason">{t('A picked part is already in {0}.', jobLabel(doc.draft.name))}</p>{/if}
     {/if}
     <button class="phone-primary" disabled={busy || blocked || !picks.length} onclick={() => finish(false)}>
       {setupLabel}<i class="ic ic-arrow-right"></i>

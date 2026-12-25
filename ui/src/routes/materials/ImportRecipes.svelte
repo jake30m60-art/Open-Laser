@@ -17,8 +17,9 @@
   import { ui } from '../../stores/ui.svelte';
   import { osk } from '../../lib/osk.svelte';
   import { explain, laserLabel, plural } from '../../lib/format';
+  import { gasLabel } from '../../lib/gas-names';
   import { inputValue, quantity, sourceInput, unitLabel, units } from '../../lib/units.svelte';
-  import { materialsOf } from '../../lib/materials';
+  import { materialLabel, materialsOf } from '../../lib/materials';
   import { num, refused, shown } from '../../lib/recipe';
   import {
     MAX_FILES, choicesFor, duplicatesOf, importRequest, needsChoice, recipeFiles, reviewItem,
@@ -72,9 +73,9 @@
   const newMaterials = $derived([...new Set(items.filter((i) => i.isNew && importRequest(i, items, recipes)).map((i) => i.material))]);
   /** The notes after the file count in the heading, each led by a dot. */
   const headNotes = $derived([
-    duplicates.length ? `${duplicates.length} already in the library` : '',
-    failures.length ? `${failures.length} unreadable` : '',
-    newMaterials.length ? `new material${newMaterials.length === 1 ? '' : 's'}: ${newMaterials.join(', ')}` : '',
+    duplicates.length ? t('{0} already in the library', duplicates.length) : '',
+    failures.length ? t('{0} unreadable', failures.length) : '',
+    newMaterials.length ? t(newMaterials.length === 1 ? 'new material: {0}' : 'new materials: {0}', newMaterials.map(materialLabel).join(', ')) : '',
   ].filter(Boolean).map((part) => ` · ${part}`).join(''));
   const importLabel = $derived(
     saving.length ? `${t('Import {0}', saving.length)}${replacing ? ` · ${t('replace {0}', replacing)}` : ''}` : t('Nothing to import'),
@@ -133,7 +134,7 @@
   /** Why a row is a duplicate: the same file, a library recipe, or an earlier file of this import. */
   function dupText(item: ImportItem, dup: ReturnType<typeof duplicatesOf>): string {
     if (dup.identical) return t('This exact file is already in the library');
-    const what = `${item.material} ${quantity(item.thickness_mm, 'mm')} ${item.preview.gas}`;
+    const what = `${materialLabel(item.material)} ${quantity(item.thickness_mm, 'mm')} ${gasLabel(item.preview.gas)}`;
     return dup.recipes.length ? t('{0} is already in the library', what) : t('An earlier file in this import is also {0}', what);
   }
 
@@ -166,9 +167,9 @@
       progress.done += 1;
     }
     const skipped = items.length - steps.length;
-    const known = tally.known ? `, ${tally.known} already there` : '';
-    const failed = tally.failed.length ? `, ${tally.failed.length} failed` : '';
-    ui.say(t("{0} added, {1} replaced{2}{3}{4}.", tally.added, tally.replaced, known, skipped ? `, ${skipped} skipped` : '', failed), tally.failed.length > 0);
+    const known = tally.known ? `, ${t('{0} already there', tally.known)}` : '';
+    const failed = tally.failed.length ? `, ${t('{0} failed', tally.failed.length)}` : '';
+    ui.say(t("{0} added, {1} replaced{2}{3}{4}.", tally.added, tally.replaced, known, skipped ? `, ${t('{0} skipped', skipped)}` : '', failed), tally.failed.length > 0);
     if (tally.failed.length) {
       failures = tally.failed;
       items = [];
@@ -201,14 +202,14 @@
           <div class="file-line">
             <span class="file">{item.preview.file_name}</span>
             <span class="tag {item.preview.laser}">{laserLabel(item.preview.laser)}</span>
-            <span class="tag">{t(item.preview.gas)}</span>
+            <span class="tag">{gasLabel(item.preview.gas)}</span>
             {#if item.photo}<span class="tag">{t("Photo")}</span>{/if}
           </div>
           <div class="identity">
             <label class="pick"><span>{t('Material')}{#if item.isNew}<b class="new">{t("New")}</b>{/if}</span>
               <select value={item.material} onchange={(e) => chooseMaterial(item, e.currentTarget)}>
-                {#if item.isNew}<option value={item.material}>{item.material} ({t('new')})</option>{/if}
-                {#each materialsFor(item.preview.laser) as name (name)}<option value={name}>{name}</option>{/each}
+                {#if item.isNew}<option value={item.material}>{materialLabel(item.material)} ({t('new')})</option>{/if}
+                {#each materialsFor(item.preview.laser) as name (name)}<option value={name}>{materialLabel(name)}</option>{/each}
                 <option value={'\u0000new'}>{t("New material…")}</option>
               </select>
             </label>

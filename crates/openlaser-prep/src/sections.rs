@@ -9,6 +9,10 @@
 //! in the waste. Boundaries are chosen where few contours cross, on
 //! straight stretches running across them, away from corners.
 //!
+//! A part that lies across a boundary and is cut out whole is loose, or gone,
+//! after that. So all that lies in it is cut in the same section, on
+//! whichever side of the boundary it is.
+//!
 //! Just past each boundary two crosses are marked in the waste beside the
 //! parts, far apart in X and at exactly the same Y: from one to the other
 //! the head moves along X alone, so the operator sees how straight the sheet
@@ -31,6 +35,11 @@ const TINY: f64 = 1e-6;
 const BOUNDARY_STEP: f64 = 2.;
 /// A crossing nearer than this to a line's end is as good as in a corner.
 const CORNER_MM: f64 = 5.;
+/// Engraved lines nearer to each other than this belong to one area.
+const AREA_GAP: f64 = 2.5;
+/// How bad a boundary through an engraved area is, whose halves show a seam:
+/// worse than some straight edges, better than a hole.
+const SEAM_COST: f64 = 4.;
 /// The least room between a cross and any contour.
 const MARK_ROOM: f64 = 3.;
 /// How far apart the places tried for a cross lie.
@@ -40,6 +49,11 @@ const MARK_STEP: f64 = 3.;
 pub const MIN_MARK_DISTANCE: f64 = 100.;
 /// How many of the best boundaries are tried for room for crosses.
 const MARK_TRIES: usize = 60;
+/// At how many places along a contour is looked what it lies in.
+const SAMPLES: u32 = 16;
+/// The path that cuts out a part runs no farther than this from the part's
+/// outline, kerf and all.
+const OUTLINE_MM: f64 = 1.;
 
 /// How a drawing is divided.
 #[derive(Clone, Debug, PartialEq)]
@@ -115,6 +129,46 @@ pub struct Division {
     /// The two crosses past each boundary, left and right; none where there
     /// is no room for them in the waste.
     pub marks: Vec<Option<[Point; 2]>>,
+    /// The shapes that one section cuts out though a boundary runs through
+    /// them.
+    loose: Vec<Loose>,
+}
+
+/// A shape across a boundary that one section cuts out whole.
+#[derive(Clone, Debug, PartialEq)]
+struct Loose {
+    section: usize,
+    shape: Path,
+}
+
+impl Division {
+    /// The section most of `places` are cut in because of the shapes cut out
+    /// whole that they lie in or on.
+    fn goes_with(&self, places: &[Point]) -> Option<usize> {
+        let mut votes = vec![0_usize; self.starts.len()];
+        places.iter().filter_map(|p| self.held_by(*p)).for_each(|section| votes[section] += 1);
+        let all: usize = votes.iter().sum();
+        let most = votes.iter().enumerate().rev().max_by_key(|(_, count)| **count);
+        most.map(|(section, _)| section).filter(|_| 2 * all > places.len())
+    }
+
+    /// The section of the outermost shape around `p`, as what lies in that is
+    /// in the others too; on the outlines of several the first one's.
+    fn held_by(&self, p: Point) -> Option<usize> {
+        let size = |l: &Loose| l.shape.0.width() * l.shape.0.height();
+        let close = || self.loose.iter().filter(|l| near(&l.shape.0, p, OUTLINE_MM));
+        let on = |l: &Loose| passes(&l.shape.1, p, OUTLINE_MM);
+        close()
+            .filter(|l| inside(&l.shape.1, p) && !on(l))
+            .max_by(|a, b| size(a).total_cmp(&size(b)))
+            .map(|l| l.section)
+            .or_else(|| close().filter(|l| on(l)).map(|l| l.section).min())
+    }
+
+    /// Whether a shape cut out whole comes near this extent at all.
+    fn may_go_with(&self, extent: Bounds) -> bool {
+        self.loose.iter().any(|l| meet(&l.shape.0, &extent))
+    }
 }
 
 fn refused(reason: impl Into<String>) -> Error {
@@ -137,10 +191,11 @@ pub fn divide(
         return Err(refused("a section must be 50 mm to the machine's travel long"));
     }
     if bounds.width() > options.width {
+        let turn = if bounds.height() <= options.width { "; turn it by 90°" } else { "" };
         return Err(refused(format!(
-            "the drawing is {:.0} mm wide, the machine reaches {:.0} mm; turn it by 90°",
-            bounds.width(),
-            options.width
+            "the drawing is {:.0} mm wide, the machine reaches {:.0} mm{turn}",
+            bounds.width().ceil(),
+            options.width.floor()
         )));
     }
     let room = Room::new(toolpath, sheet, options, bounds);
@@ -174,9 +229,16 @@ pub fn divide(
             "the two crosses must be at least {MIN_MARK_DISTANCE:.0} mm apart"
         )));
     }
-    let extents: Vec<Bounds> = toolpath.contours.iter().filter_map(reach_of).collect();
-    let mut division =
-        Division { bounds, boundaries: chosen, starts: vec![bounds.min.y], marks: Vec::new() };
+    let mut division = Division {
+        bounds,
+        boundaries: chosen,
+        starts: vec![bounds.min.y],
+        marks: Vec::new(),
+        loose: Vec::new(),
+    };
+    let across = across(toolpath, sheet, &division.boundaries);
+    let extents: Vec<Bounds> =
+        toolpath.contours.iter().filter_map(reach_of).chain(across.iter().map(|a| a.0)).collect();
     // One boundary after the other: how far down a section goes decides what
     // it reaches at its far end, and that what is left to the next one.
     for (i, &at) in division.boundaries.clone().iter().enumerate() {
@@ -193,7 +255,72 @@ pub fn divide(
         division.marks.push(pair);
         division.starts.push(start);
     }
+    let whole = |(extent, shape)| {
+        whole_in(extent, &division, options).map(|section| Loose { section, shape })
+    };
+    division.loose = across.into_iter().filter_map(whole).collect();
     Ok(division)
+}
+
+/// The shapes a boundary runs through, each with the extent of all that cuts
+/// it out, leads included.
+fn across(toolpath: &Toolpath, sheet: &[Contour], boundaries: &[f64]) -> Vec<(Bounds, Path)> {
+    let across = |e: &Bounds| section_at(boundaries, e.min.y) != section_at(boundaries, e.max.y);
+    let mut found = Vec::new();
+    let mut open: Vec<(Bounds, Path)> = Vec::new();
+    for contour in &toolpath.contours {
+        let Some(extent) = reach_of(contour) else { continue };
+        if is_fill(contour) {
+            open.extend(cut(contour).filter_map(|c| path(&[c])).map(|p| (p.0, p)));
+            continue;
+        }
+        let Some(run) = path(&cut(contour).collect::<Vec<_>>()) else { continue };
+        if !contour.closed {
+            open.push((extent, run));
+        } else if across(&extent) {
+            found.push((extent, run));
+        }
+    }
+    if open.is_empty() || boundaries.is_empty() {
+        return found;
+    }
+    // A part can be cut out along open paths too: with shared edges, in
+    // flight, or drawn in pieces.
+    for outline in crate::outline::assembled(sheet.to_vec()).iter().filter(|c| c.is_closed()) {
+        let Some(shape) = path(&outline.curves).filter(|(extent, _)| across(extent)) else {
+            continue;
+        };
+        let along = |(_, run): &&(Bounds, Path)| {
+            meet(&run.0, &shape.0)
+                && spread(&run.1, 3).iter().all(|p| passes(&shape.1, *p, OUTLINE_MM))
+        };
+        let extent = open.iter().filter(along).map(|(extent, _)| *extent).reduce(Bounds::union);
+        found.extend(extent.map(|extent| (extent.union(shape.0), shape)));
+    }
+    found
+}
+
+/// What a contour cuts or marks, its leads and laser-off stretches aside.
+fn cut(contour: &PreparedContour) -> impl Iterator<Item = Curve> {
+    let on = |s: &&PreparedSegment| s.process.lead.is_none() && !s.process.run_up;
+    contour.segments.iter().filter(on).map(|s| s.curve)
+}
+
+/// `count` places spread evenly along a path.
+fn spread(points: &[Point], count: u32) -> Vec<Point> {
+    let total: f64 = points.windows(2).map(|w| w[0].distance(w[1])).sum();
+    let step = total / f64::from(count);
+    let (mut gone, mut next) = (0., step * 0.5);
+    let mut places = Vec::new();
+    for w in points.windows(2) {
+        let length = w[0].distance(w[1]);
+        while next < gone + length {
+            places.push(w[0].lerp(w[1], (next - gone) / length));
+            next += step;
+        }
+        gone += length;
+    }
+    places
 }
 
 /// The boundaries, one after another: as few sections as the length needs,
@@ -214,6 +341,15 @@ fn choose_boundaries(
         .filter_map(|c| c.segments.iter().map(|s| s.curve.bounds()).reduce(Bounds::union))
         .flat_map(|b| [b.min.y, b.max.y])
         .collect();
+    let mut lines: Vec<f64> = toolpath
+        .contours
+        .iter()
+        .filter(|c| is_fill(c))
+        .flat_map(|c| &c.segments)
+        .filter(|s| !s.process.run_up)
+        .map(|s| s.curve.point(0.5).y)
+        .collect();
+    lines.sort_by(f64::total_cmp);
     let mut chosen = Vec::new();
     let mut from = bounds.min.y;
     for left in (1..count).rev() {
@@ -227,7 +363,7 @@ fn choose_boundaries(
             // Beside a contour rather than along its edge.
             let along = ends.iter().any(|y| (y - at).abs() < CORNER_MM);
             let cost = boundary_cost(toolpath, at) + f64::from(u8::from(along)) * 0.5;
-            tried.push((cost + (high - at) * 0.002, at));
+            tried.push((cost + seam_cost(&lines, at) + (high - at) * 0.002, at));
             at -= BOUNDARY_STEP;
         }
         tried.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -266,6 +402,21 @@ fn boundary_cost(toolpath: &Toolpath, y: f64) -> f64 {
         }
     }
     cost
+}
+
+/// How bad it is to divide the engraved areas at `y`, from the heights of
+/// all their `lines` in order: none of them crosses there.
+fn seam_cost(lines: &[f64], y: f64) -> f64 {
+    let next = lines.partition_point(|line| *line < y);
+    let to = |line: Option<&f64>| line.map_or(f64::INFINITY, |line| (line - y).abs());
+    let (below, above) = (to(lines[..next].last()), to(lines.get(next)));
+    if below + above < AREA_GAP {
+        SEAM_COST
+    } else if below.min(above) < CORNER_MM {
+        0.5
+    } else {
+        0.
+    }
 }
 
 /// Where a curve passes through `y`, as fractions of it, in order.
@@ -320,9 +471,17 @@ fn paths_of(toolpath: &Toolpath) -> Vec<Path> {
 
 /// Whether no path comes nearer to `at` than `clear`.
 fn clear_of(paths: &[Path], at: Point, clear: f64) -> bool {
-    !paths.iter().any(|(b, path)| {
-        near(b, at, clear) && path.windows(2).any(|w| to_line(at, w[0], w[1]) < clear)
-    })
+    !paths.iter().any(|(b, path)| near(b, at, clear) && passes(path, at, clear))
+}
+
+/// Whether the path comes nearer to `at` than `by`.
+fn passes(path: &[Point], at: Point, by: f64) -> bool {
+    path.windows(2).any(|w| to_line(at, w[0], w[1]) < by)
+}
+
+/// Whether two extents touch each other.
+fn meet(a: &Bounds, b: &Bounds) -> bool {
+    a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y && a.max.y >= b.min.y
 }
 
 fn near(b: &Bounds, at: Point, by: f64) -> bool {
@@ -341,11 +500,17 @@ struct Room<'a> {
 
 impl<'a> Room<'a> {
     fn new(toolpath: &Toolpath, sheet: &[Contour], options: &'a Options, bounds: Bounds) -> Self {
+        // An outline drawn in pieces has a part inside it as well.
+        let shapes = crate::outline::assembled(sheet.to_vec());
         Self {
             options,
             bounds,
             paths: paths_of(toolpath),
-            parts: sheet.iter().filter(|c| c.is_closed()).filter_map(|c| path(&c.curves)).collect(),
+            parts: shapes
+                .iter()
+                .filter(|c| c.is_closed())
+                .filter_map(|c| path(&c.curves))
+                .collect(),
         }
     }
 
@@ -516,10 +681,16 @@ pub fn section(
     let mut paths: Option<Vec<Path>> = None;
     for contour in &toolpath.contours {
         let Some(extent) = reach_of(contour) else { continue };
-        match whole_in(extent, division, options) {
+        let whole = whole_in(extent, division, options);
+        let near = division.may_go_with(extent);
+        if is_fill(contour) && (whole.is_none() || near) {
+            contours.extend(fill_lines(contour, division, whole, index)?);
+            continue;
+        }
+        let with = near.then(|| division.goes_with(&samples(contour))).flatten();
+        match with.or(whole) {
             Some(at) if at == index => contours.push(contour.clone()),
             Some(_) => {}
-            None if is_fill(contour) => contours.extend(fill_lines(contour, division, index)?),
             None => {
                 let paths = paths.get_or_insert_with(|| paths_of(toolpath));
                 contours.extend(pieces(contour, paths, division, options, index));
@@ -550,6 +721,11 @@ fn cross(at: Point, size: f64) -> [PreparedContour; 2] {
 /// The extent of all the head does for a contour.
 fn reach_of(contour: &PreparedContour) -> Option<Bounds> {
     contour.segments.iter().map(|s| s.curve.bounds()).reduce(Bounds::union)
+}
+
+/// Some places along what a contour cuts.
+fn samples(contour: &PreparedContour) -> Vec<Point> {
+    spread(&points(&cut(contour).collect::<Vec<_>>()), SAMPLES)
 }
 
 /// The section the height `y` lies in.
@@ -591,24 +767,36 @@ pub fn is_fill(contour: &PreparedContour) -> bool {
     contour.segments.iter().any(|s| s.process.run_up || s.process.levels.is_some())
 }
 
-/// The scan lines of an engraving that lie in the section. The lines run
-/// along X, so each belongs to one section.
+/// The lines of an engraving or a flying cut that the section runs: those
+/// in a part it cuts out whole, and of the others the ones that lie in it,
+/// or all when the contour is cut `whole` in it.
 fn fill_lines(
     contour: &PreparedContour,
     division: &Division,
+    whole: Option<usize>,
     index: usize,
 ) -> Result<Vec<PreparedContour>> {
-    let of = |s: &PreparedSegment| {
-        let y = s.curve.point(0.5).y;
-        section_at(&division.boundaries, y)
-    };
     let marks = |s: &PreparedSegment| !s.process.run_up;
-    if contour.segments.iter().any(|s| {
-        marks(s) && division.boundaries.iter().any(|b| !crossings(&s.curve, *b).is_empty())
-    }) {
-        return Err(refused(
-            "an engraved area or a flying cut runs across a boundary; engrave it with lines at 0°, switch flying cut off, or move the boundary",
-        ));
+    // The section of every line; none for the stretches between them.
+    let mut sections: Vec<Option<usize>> = Vec::with_capacity(contour.segments.len());
+    for segment in &contour.segments {
+        if !marks(segment) {
+            sections.push(None);
+            continue;
+        }
+        let places = [0.1, 0.3, 0.5, 0.7, 0.9].map(|t| segment.curve.point(t));
+        let section = division.goes_with(&places).or(whole);
+        if section.is_none()
+            && division.boundaries.iter().any(|b| !crossings(&segment.curve, *b).is_empty())
+        {
+            return Err(refused(
+                "an engraved area or a flying cut runs across a boundary; engrave it with lines at 0°, switch flying cut off, or move the boundary",
+            ));
+        }
+        sections.push(section.or_else(|| Some(section_at(&division.boundaries, places[2].y))));
+    }
+    if sections.iter().flatten().all(|at| *at == index) {
+        return Ok(vec![contour.clone()]);
     }
     let mut found = Vec::new();
     let mut run: Vec<PreparedSegment> = Vec::new();
@@ -616,12 +804,17 @@ fn fill_lines(
     let mut keep = |run: &mut Vec<PreparedSegment>| {
         let segments = std::mem::take(run);
         if segments.iter().any(marks) {
-            found.push(PreparedContour { segments, film: Vec::new(), ..contour.clone() });
+            // The film pass runs along the same lines.
+            let film = match contour.film[..] {
+                [] => Vec::new(),
+                _ => segments.iter().filter(|s| marks(s)).map(|s| s.curve).collect(),
+            };
+            found.push(PreparedContour { segments, film, ..contour.clone() });
         }
     };
-    for segment in &contour.segments {
-        if marks(segment) {
-            if of(segment) == index {
+    for (segment, section) in contour.segments.iter().zip(sections) {
+        if let Some(section) = section {
+            if section == index {
                 if run.is_empty() {
                     run.extend(lead_in.take());
                 }
@@ -1054,6 +1247,164 @@ mod tests {
         assert_eq!(whole, [1, 2, 1], "each once, whole");
     }
 
+    /// A part across a boundary that is cut out whole is loose, or gone, once
+    /// its outline is cut: all that lies in it is cut in the same section.
+    #[test]
+    fn what_lies_in_a_part_is_cut_with_its_outline() {
+        let mut drawn = Vec::new();
+        for column in 0..4 {
+            let x = 150. * f64::from(column);
+            // Over the boundary at 800 mm, whole in the first section.
+            drawn.push(rectangle(x, 700., 120., 200.));
+            drawn.push(hole(x + 60., 870., 15.));
+            drawn.push(hole(x + 60., 730., 15.));
+            // Too high up for the first section, so whole in the second.
+            drawn.push(rectangle(x, 770. + 160., 120., 300.));
+            drawn.push(rectangle(x, 0., 120., 600.));
+        }
+        // Reaches from below the boundary past the first section's end.
+        drawn.push(rectangle(620., 750., 120., 400.));
+        drawn.push(hole(680., 780., 15.));
+        drawn.push(hole(680., 1100., 15.));
+        let (toolpath, sheet) = prepared(drawn, &Features::default());
+        let options = options();
+        let division = divide(&toolpath, &sheet, &options, Some(&[800.]), None).unwrap();
+        let section_of = sections_of(&toolpath, &division, &options);
+        for column in 0..4 {
+            let part = 5 * column;
+            assert_eq!([0, 1, 2].map(|i| section_of[&(part + i)]), [0; 3], "{section_of:?}");
+        }
+        assert_eq!([20, 21, 22].map(|i| section_of[&i]), [1; 3], "{section_of:?}");
+    }
+
+    /// The one section every contour of the drawing is cut in.
+    fn sections_of(
+        toolpath: &Toolpath,
+        division: &Division,
+        options: &Options,
+    ) -> std::collections::BTreeMap<usize, usize> {
+        let mut found = std::collections::BTreeMap::new();
+        for i in 0..=division.boundaries.len() {
+            for contour in section(toolpath, division, options, i).unwrap().contours {
+                for source in contour.sources {
+                    assert_eq!(*found.entry(source).or_insert(i), i, "{source} in two sections");
+                }
+            }
+        }
+        found
+    }
+
+    /// The same for parts that no closed path cuts out: two that share an
+    /// edge, and one with an edge on a layer cut in another way.
+    #[test]
+    fn what_lies_in_a_part_cut_along_open_paths_goes_with_it() {
+        use openlaser_core::features::{CommonEdges, Kerf, Layer, LayerMode, Machining, Side};
+        use openlaser_core::units::Millimeters;
+        let kerf = |width| Kerf { width: Millimeters(width), side: Side::Auto };
+        let line = |layer: &str, points: &[(f64, f64)]| Contour {
+            layer: layer.into(),
+            curves: points
+                .windows(2)
+                .map(|p| Curve::Line {
+                    start: Point::new(p[0].0, p[0].1),
+                    end: Point::new(p[1].0, p[1].1),
+                })
+                .collect(),
+        };
+        let shared = 0.2;
+        let drawn = vec![
+            rectangle(0., 700., 120., 200.),
+            hole(60., 870., 15.),
+            rectangle(120. + shared, 700., 120., 200.),
+            hole(180., 870., 15.),
+            line("0", &[(300., 900.), (300., 700.), (420., 700.), (420., 900.)]),
+            line("Kante", &[(420., 900.), (300., 900.)]),
+            hole(360., 870., 15.),
+            // So long that there is a second section.
+            rectangle(500., 0., 100., 1600.),
+        ];
+        let edge = Layer {
+            name: "Kante".into(),
+            mode: LayerMode::Cut,
+            color: None,
+            machining: Some(Machining { kerf: Some(kerf(0.4)), ..Machining::default() }),
+        };
+        let common = CommonEdges { contours: vec![0, 2], tolerance: 0.01, allow_overcut: false };
+        let features = Features {
+            kerf: Some(kerf(shared)),
+            common: Some(common),
+            layers: vec![edge],
+            ..Features::default()
+        };
+        let (toolpath, sheet) = prepared(drawn, &features);
+        let open = toolpath.contours.iter().filter(|c| !c.closed).count();
+        assert!(open >= 3, "the parts are cut along open paths: {open}");
+        let options = options();
+        let division = divide(&toolpath, &sheet, &options, Some(&[800.]), None).unwrap();
+        let mut found = std::collections::BTreeMap::new();
+        for i in 0..2 {
+            let part = section(&toolpath, &division, &options, i).unwrap();
+            for contour in part.contours.iter().filter(|c| !c.sources.contains(&7)) {
+                for source in &contour.sources {
+                    assert_eq!(*found.entry(*source).or_insert(i), i, "{source}");
+                }
+            }
+        }
+        assert!((0..7).all(|i| found[&i] == 0), "{found:?}");
+    }
+
+    /// Holes cut in flight go with their part as well, each with its film
+    /// pass, though the flight goes on over the parts beside it.
+    #[test]
+    fn holes_cut_in_flight_go_with_their_part() {
+        use openlaser_core::features::FlyCut;
+        let mut drawn = vec![
+            rectangle(0., 700., 250., 200.),
+            rectangle(0., 920., 250., 600.),
+            rectangle(300., 0., 250., 1600.),
+        ];
+        // Rows of holes through the first part and the tall one beside it.
+        for (row, column) in (0..16).flat_map(|row| (0..8).map(move |column| (row, column))) {
+            let x = if column < 4 { 20. } else { 320. - 240. } + 60. * f64::from(column);
+            drawn.push(rectangle(x, 710. + 12. * f64::from(row), 30., 5.));
+        }
+        let fly = FlyCut {
+            contours: (3..drawn.len()).collect(),
+            run_up: 3.,
+            overcut: 0.,
+            tolerance: 0.01,
+            one_way: false,
+            from_far_side: false,
+            directions_reversed: false,
+            circles: false,
+            outlines: false,
+            overlap: 0.,
+        };
+        let features = Features { fly: Some(fly), ..Features::default() };
+        let (toolpath, sheet) = prepared(drawn, &features);
+        let options = options();
+        // Between two rows, so nothing is divided in flight.
+        let division = divide(&toolpath, &sheet, &options, Some(&[803.5]), None).unwrap();
+        // What is cut of the holes left and right, with the film pass.
+        let mut cut = [[0.; 2]; 2];
+        let mut film = 0.;
+        for (i, cut) in cut.iter_mut().enumerate() {
+            let part = section(&toolpath, &division, &options, i).unwrap();
+            for contour in part.contours.iter().filter(|c| is_fill(c)) {
+                for curve in super::cut(contour) {
+                    cut[usize::from(curve.point(0.5).x > 280.)] += curve.length();
+                }
+                film += contour.film.iter().map(Curve::length).sum::<f64>();
+            }
+        }
+        let holes = 16. * 4. * 70.;
+        assert!((cut[0][0] - holes).abs() < 1e-6 && cut[1][0] == 0., "{cut:?}");
+        // The panel beside it is divided, and its holes with it.
+        assert!(cut[0][1] > 0. && cut[1][1] > 0., "{cut:?}");
+        assert!((cut[0][1] + cut[1][1] - holes).abs() < 1e-6, "{cut:?}");
+        assert!((film - 2. * holes).abs() < 1e-6, "{film}");
+    }
+
     /// The short leads at a boundary become shorter in a narrow slot, and are
     /// left out where they would cut into the next part.
     #[test]
@@ -1182,8 +1533,9 @@ mod tests {
             color: None,
             machining: Some(Machining { fill: Some(fill), ..Machining::default() }),
         };
-        let features = Features { fly: Some(fly), layers: vec![engraved], ..Features::default() };
-        let (toolpath, sheet) = prepared(drawn, &features);
+        let mut features =
+            Features { fly: Some(fly), layers: vec![engraved], ..Features::default() };
+        let (toolpath, sheet) = prepared(drawn.clone(), &features);
         assert!(toolpath.contours.iter().filter(|c| is_fill(c)).count() > 1);
         let options = options();
         let division = divide(&toolpath, &sheet, &options, None, None).unwrap();
@@ -1194,24 +1546,67 @@ mod tests {
             on.fold((0, 0.), |(count, sum), s| (count + 1, sum + s.curve.length()))
         };
         let whole = marked(&toolpath);
-        let mut found = (0, 0.);
-        for i in 0..=division.boundaries.len() {
-            let part = section(&toolpath, &division, &options, i).unwrap();
-            assert!(part.bounds().unwrap().height() <= options.reach);
-            for contour in part.contours.iter().filter(|c| is_fill(c)) {
-                for pair in contour.segments.windows(2) {
-                    assert!(pair[0].curve.end().distance(pair[1].curve.start()) < 1e-6);
+        let shared_out = |division: &Division| {
+            let mut found = (0, 0.);
+            for i in 0..=division.boundaries.len() {
+                let part = section(&toolpath, division, &options, i).unwrap();
+                assert!(part.bounds().unwrap().height() <= options.reach);
+                for contour in part.contours.iter().filter(|c| is_fill(c)) {
+                    for pair in contour.segments.windows(2) {
+                        assert!(pair[0].curve.end().distance(pair[1].curve.start()) < 1e-6);
+                    }
                 }
+                let (count, length) = marked(&part);
+                assert!(count > 100, "{i}: {count}");
+                found = (found.0 + count, found.1 + length);
             }
-            let (count, length) = marked(&part);
-            assert!(count > 100, "{i}: {count}");
-            found = (found.0 + count, found.1 + length);
-        }
-        assert_eq!(found.0, whole.0);
-        assert!((found.1 - whole.1).abs() < 1e-6, "{found:?} {whole:?}");
-        // At a height where cuts run across, nothing is divided in flight.
+            assert_eq!(found.0, whole.0);
+            assert!((found.1 - whole.1).abs() < 1e-6, "{found:?} {whole:?}");
+        };
+        shared_out(&division);
+        // Holes a boundary runs through are cut whole, in flight as well.
         let through = divide(&toolpath, &sheet, &options, Some(&[700.]), None).unwrap();
-        assert!(section(&toolpath, &through, &options, 0).is_err());
+        shared_out(&through);
+        let above = section(&toolpath, &through, &options, 1).unwrap();
+        let flying = above.contours.iter().filter(|c| is_fill(c) && c.layer == "0");
+        let lowest = flying.flat_map(super::cut).map(|c| c.bounds().min.y).reduce(f64::min);
+        assert_eq!(lowest, Some(60. + 62. * 11.), "the row over the boundary went before");
+        // Lines longer than the travel cannot be divided in flight.
+        features.layers[0].machining.as_mut().unwrap().fill.as_mut().unwrap().angle = 90.;
+        let (upright, sheet) = prepared(drawn, &features);
+        let through = divide(&upright, &sheet, &options, Some(&[790.]), None).unwrap();
+        assert!(section(&upright, &through, &options, 0).is_err());
+    }
+
+    /// A boundary keeps out of engraved areas while there is room beside
+    /// them: the two halves would show a seam.
+    #[test]
+    fn a_boundary_keeps_out_of_engraved_areas() {
+        use openlaser_core::features::{Fill, Layer, LayerMode, Machining};
+        let areas = (0..12).map(|i| 100. + 170. * f64::from(i)).map(|low| [low, low + 50.]);
+        let mut drawn = vec![rectangle(0., 0., 500., 2100.)];
+        for row in (0..34).map(|i| 61. * f64::from(i)) {
+            drawn.extend([hole(60., 40. + row, 12.), rectangle(400., 30. + row, 30., 30.)]);
+        }
+        drawn.extend(areas.clone().map(|[low, high]| Contour {
+            layer: "Gravur".into(),
+            ..rectangle(150., low, 180., high - low)
+        }));
+        let fill = Fill { spacing: 0.5, image: None, ..Fill::for_image() };
+        let engraved = Layer {
+            name: "Gravur".into(),
+            mode: LayerMode::Mark,
+            color: None,
+            machining: Some(Machining { fill: Some(fill), ..Machining::default() }),
+        };
+        let features = Features { layers: vec![engraved], ..Features::default() };
+        let (toolpath, sheet) = prepared(drawn, &features);
+        assert!(toolpath.contours.iter().any(is_fill));
+        let boundaries = divide(&toolpath, &sheet, &options(), None, None).unwrap().boundaries;
+        assert_eq!(boundaries.len(), 2);
+        for at in boundaries {
+            assert!(areas.clone().all(|[low, high]| at <= low - 5. || at >= high + 5.), "{at}");
+        }
     }
 
     /// A contour left open by a gap at its seam still begins and ends there
@@ -1287,6 +1682,10 @@ mod tests {
         let (wide, sheet) = prepared(vec![rectangle(0., 0., 2000., 600.)], &Features::default());
         let refused = divide(&wide, &sheet, &options(), None, None).unwrap_err().to_string();
         assert!(refused.contains("turn it by 90°"), "{refused}");
+        // Too wide either way: turning it is no help.
+        let (wide, sheet) = prepared(vec![rectangle(0., 0., 2000., 2600.)], &Features::default());
+        let refused = divide(&wide, &sheet, &options(), None, None).unwrap_err().to_string();
+        assert!(refused.contains("2000 mm wide") && !refused.contains("turn"), "{refused}");
     }
 
     /// Cutting only a selection again leaves the boundaries where they are,

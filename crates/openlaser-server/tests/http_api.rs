@@ -228,6 +228,40 @@ async fn editing_builds_automatically_and_repeated_jobs_keep_home_and_calibratio
     server.close().await;
 }
 
+/// Undo pressed again while the press before is still worked out goes with
+/// the others as one request; without a number it is one step.
+#[tokio::test]
+async fn undo_presses_made_meanwhile_go_back_together() {
+    use serde_json::{Value, json};
+
+    let server = Server::start().await;
+    let part = {
+        let mut c = server.shared.lock().await;
+        let drawing = std::fs::read(common::fixture("dxf/minimal-line.dxf")).unwrap();
+        c.import_part("line.dxf", &drawing).unwrap().id
+    };
+    let (status, response) =
+        server.request("POST", &format!("/api/draft/part/{part}"), None, &[]).await;
+    assert_eq!(status, 200, "{response}");
+    let history = |reply: &Value| {
+        let of = |name: &str| reply["draft"][name].as_u64().unwrap();
+        (of("past"), of("future"))
+    };
+    for _ in 0..5 {
+        server.edit("transform", json!({"contours":[0],"matrix":[1,0,0,1,1,0]})).await;
+    }
+    assert_eq!(history(&server.edit("undo", json!({"steps":3})).await), (2, 3));
+    assert_eq!(history(&server.edit("redo", json!({"steps":2})).await), (4, 1));
+    // More presses than there are edits end at the first one.
+    assert_eq!(history(&server.edit("undo", json!({"steps":9})).await), (0, 5));
+    let revision = server.shared.lock().await.document().draft_revision;
+    let (status, response) =
+        server.request("POST", &format!("/api/draft/redo?revision={revision}"), None, &[]).await;
+    assert_eq!(status, 200, "{response}");
+    assert_eq!(history(&response_json(&response)), (1, 4), "one step without a number");
+    server.close().await;
+}
+
 #[tokio::test]
 async fn browser_commands_reject_foreign_origins_and_rebound_hostnames() {
     let server = Server::start().await;

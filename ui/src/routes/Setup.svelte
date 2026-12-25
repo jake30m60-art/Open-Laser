@@ -25,6 +25,7 @@
   import { pasteable, type CopiedShapes, type PasteSettings } from '../lib/copy-paste';
   import { twinsOf } from '../lib/same-contours';
   import { editableContours, fillAreas } from '../lib/viewer-geometry';
+  import { newEngravingLayer } from '../lib/drawing-layers';
   import { LEADOUT, TOOLS, toolbarOn, toolbarState, toggled } from '../lib/features';
   import ToolBar, { type Tool } from './setup/ToolBar.svelte';
   import { onDestroy } from 'svelte';
@@ -85,9 +86,7 @@
   function runTool(id: string): void {
     keepPendingPicks();
     if (id === 'engrave') {
-      const names = new Set(draft?.layers.map(l=>l.name) ?? []);
-      let number=1; while(names.has('Gravur '+number)) number++;
-      ui.engravingLayer='Gravur '+number; ui.engravingSession++; ui.engravingPreview=null;
+      ui.engravingLayer=newEngravingLayer(draft?.layers ?? []); ui.engravingSession++; ui.engravingPreview=null;
       ui.setupPanel='engrave'; return;
     }
     ui.setupPanel = ui.setupPanel === id ? null : (id as typeof ui.setupPanel);
@@ -105,7 +104,7 @@
       return;
     }
     if (id === 'fly' && !draft.features.fly && selectedContours.length < 1) {
-      ui.say('Select the contours to cut flying on the drawing, such as a grid of square holes.', true);
+      ui.say('Select the contours to cut flying on the drawing, such as a grid of square holes.');
       return;
     }
     try {

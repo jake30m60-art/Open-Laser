@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import catalog from './de.json';
-import { setLocale, t } from './index';
+import { region, setLocale, t } from './index';
 
-afterEach(() => setLocale('en'));
+afterEach(() => { setLocale('en'); vi.unstubAllGlobals(); });
 describe('operator translations', () => {
   it('translates German labels while preserving unknown text', () => {
     setLocale('de');
@@ -24,6 +24,15 @@ describe('operator translations', () => {
       expect(translated.trim(), source).not.toBe('');
       expect(translated, source).not.toContain('\uFFFD');
     }
+  });
+  it('writes dates in the chosen language, as the browser has it', () => {
+    vi.stubGlobal('navigator', { languages: ['en-US', 'de-AT', 'en-GB'] });
+    expect(region()).toBe('en-US');
+    setLocale('de');
+    expect(region()).toBe('de-AT');
+    vi.stubGlobal('navigator', { languages: ['en-US'] });
+    expect(region()).toBe('de');
+    expect(new Date(2026, 11, 25, 17, 1).toLocaleTimeString(region(), { hour: '2-digit', minute: '2-digit' })).toBe('17:01');
   });
   it('retains English fallback and parameters', () => {
     setLocale('en');

@@ -11,6 +11,7 @@
   import { api } from '../api/client';
   import { server } from '../stores/server.svelte';
   import { explain, laserLabel, plural } from '../lib/format';
+  import { jobLabel } from '../lib/coupon-labels';
   import type { SheetView } from '../api';
   let { onchoose }: { onchoose?: (sheet: SheetView) => Promise<void> } = $props();
   let items = $state<SheetView[]>([]), next = $state<string | null>(null);
@@ -21,7 +22,7 @@
   let inspected = $state<string | null>(null), adding = $state(false), search = $state('');
   const recipe = $derived(server.doc?.draft?.recipe);
   const jobs = $derived((server.doc?.library.jobs ?? [])
-    .filter(j => !search.trim() || `${j.name} ${j.recipe.name}`.toLowerCase().includes(search.toLowerCase()))
+    .filter(j => !search.trim() || `${jobLabel(j.name)} ${j.recipe.name} ${materialLabel(j.recipe.name)}`.toLowerCase().includes(search.toLowerCase()))
     .slice().reverse().slice(0, 60));
   function compatible(sheet: SheetView): boolean {
     return !recipe || (recipe.laser === sheet.mode
@@ -96,7 +97,7 @@
         </div>
         <div class="card-info">
           <strong>{sheet.name}</strong>
-          <span>{sheet.material} · {quantity(sheet.thickness_mm, 'mm')} · {laserLabel(sheet.mode)}</span>
+          <span>{materialLabel(sheet.material)} · {quantity(sheet.thickness_mm, 'mm')} · {laserLabel(sheet.mode)}</span>
           <small>{boundsLabel(sheet.bounds)} · {plural(sheet.cutouts.length, 'cut area')}</small>
           <em>{sheetStatus(sheet)}</em>
         </div>
@@ -125,7 +126,7 @@
     <div class="job-choices">
       {#each jobs as job}
         <button disabled={busy} onclick={() => report(job.id)}>
-          <strong>{job.name}</strong>
+          <strong>{jobLabel(job.name)}</strong>
           <span>{materialLabel(job.recipe.name)} · {quantity(job.recipe.thickness_mm, 'mm')} · {laserLabel(job.recipe.laser)}</span>
         </button>
       {/each}

@@ -6,6 +6,7 @@
   import { featureEdits } from '../../stores/feature-edits';
   import { ui } from '../../stores/ui.svelte';
   import { explain, plural } from '../../lib/format';
+  import { jobLabel } from '../../lib/coupon-labels';
   import { layerLabel } from '../../lib/drawing-layers';
   import type { Features, Preview } from '../../api';
   import type { SetFeatures } from './features/form';
@@ -60,7 +61,7 @@
   }
   function name(source:number) {
     const placed=draft.placed[source]; const part=draft.parts.find(p=>placed && placed.source>=p.first && placed.source<p.first+p.contours);
-    return server.doc?.library.parts.find(p=>p.id===part?.id)?.name ?? draft.name;
+    return jobLabel(server.doc?.library.parts.find(p=>p.id===part?.id)?.name ?? draft.name);
   }
 </script>
 <svelte:window onpointermove={pointerMove} onpointerup={e=>pointerEnd(e)} onpointercancel={e=>pointerEnd(e,true)} />

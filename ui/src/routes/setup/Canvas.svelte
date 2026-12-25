@@ -47,6 +47,7 @@
   import { boundariesBeside, crossZone, draggedBoundaries, otherSections, sameBoundaries, sectionsBox, sectionsOf, withBoundaries } from '../../lib/sections';
   import { explain, plural } from '../../lib/format';
   import { withBusy } from '../../lib/busy';
+  import { HistorySteps } from '../../lib/history-steps';
   import { apply, centre, mirror, mirrorVertical, rotation, scaling, svgMatrix, translate, type Point } from '../../lib/transform';
   import { channelBand, snapBridge, bridgeOpening } from '../../lib/bridge-preview';
   import { issueSources } from '../../lib/geometry-issues';
@@ -160,7 +161,8 @@
   /** How a large job is divided: the drawing holds the paths of one section only. */
   const sections = $derived(ui.nestShown ? null : sectionsOf(draft));
   /** Boundaries dragged elsewhere, shown there until the job is worked out with them. */
-  let sectionDrag = $state<{ moved: number[]; at: number[]; revision: number } | null>(null);
+  /** Boundaries under the finger, and until the server has worked them out. */
+  let sectionDrag = $state<{ moved: number[]; at: number[]; revision: number; sent: boolean } | null>(null);
   const sectionsShown = $derived(sections && sectionDrag ? withBoundaries(sections, sectionDrag.at) : sections);
   /** The Large format tool is open on a divided job: the drawing is there to divide it, its parts stay put. */
   const dividing = $derived(ui.setupPanel === 'sections' && !!sections && sections.sections.length > 1);
@@ -250,10 +252,8 @@
   const sizeShown = $derived.by(() => {
     const chosen = new Set(selectedContours);
     const contours = drawnContours(preview).filter((c) => !chosen.size || c.sources.some((s) => chosen.has(s)));
-    const points = contours.flatMap((c) => c.paths.filter((p) => p.kind !== 'travel').flatMap((p) => p.points));
-    if (!points.length) return null;
-    const xs = points.map((p) => p[0]!), ys = points.map((p) => p[1]!);
-    return { x: Math.max(...xs) - Math.min(...xs), y: Math.max(...ys) - Math.min(...ys), selection: chosen.size > 0 };
+    const box = boxOf(contours.flatMap((c) => c.paths.filter((p) => p.kind !== 'travel').map((p) => p.points)));
+    return box && { x: box.maxX - box.minX, y: box.maxY - box.minY, selection: chosen.size > 0 };
   });
   const pickSet = $derived(new Set(picks));
   /** Where a change to the chosen contours goes as well, marked while they are taken one by one. */
@@ -503,10 +503,18 @@
   }
   /** Deleting everything starts over with an empty sheet. */
   async function clearSheet(revision: number): Promise<void> {
-    const sure = await ui.confirm({ title: t('Clear the sheet?'), body: t('Nothing is open afterwards. Saved parts, jobs and sketches stay.'), confirm: t('Clear the sheet') });
+    const s = draft?.sections;
+    const begun = s?.started && s.done < s.sections.length;
+    const body = begun ? t('{0} of {1} sections of this sheet are cut. Where it got to is forgotten. Saved parts, jobs and sketches stay.', s.done, s.sections.length)
+      : t('Nothing is open afterwards. Saved parts, jobs and sketches stay.');
+    const sure = await ui.confirm({ title: t('Clear the sheet?'), body, confirm: t('Clear the sheet'), danger: begun });
     if (sure) await api.closeDraft(revision).catch(fail);
   }
-  const history = (back: boolean) => (back ? api.undo() : api.redo()).catch(fail);
+  const steps = new HistorySteps(async (back, count) => {
+    const left = Math.min(count, (back ? server.doc?.draft?.past : server.doc?.draft?.future) ?? 0);
+    if (left) await (back ? api.undo(left) : api.redo(left));
+  });
+  const history = (back: boolean) => steps.press(back).catch(fail);
   let groupKeys: string[][] = [], placeKeys: string[] = [];
   function selectPending(): void {
     if (!pending) return;
@@ -547,7 +555,7 @@
     const box = selection;
     const length = axis === 0 ? box.maxX - box.minX : box.maxY - box.minY;
     const chosen = [...selected], revision = draft?.revision;
-    const label = axis === 'scale' ? 'Scale selection' : axis === 0 ? 'Selection width (height linked)' : 'Selection height (width linked)';
+    const label = axis === 'scale' ? t('Scale selection') : axis === 0 ? t('Selection width (height linked)') : t('Selection height (width linked)');
     const scaled = axis === 'scale';
     osk.number(label, scaled ? 100 : length, scaled ? '%' : 'mm', v => {
       const scale = scaled ? v / 100 : v / length;
@@ -578,7 +586,7 @@
     const current = (axis ? selection.minY : selection.minX) + zero[axis];
     const chosen = [...selected];
     const revision = draft?.revision;
-    const label = axis ? 'Selection Y, machine' : 'Selection X, machine';
+    const label = axis ? t('Selection Y, machine') : t('Selection X, machine');
     osk.number(label, current, 'mm', (v) => commit(chosen, translate(axis ? 0 : v - current, axis ? v - current : 0), revision));
   }
   function turnBy(): void {
@@ -620,7 +628,9 @@
     if (held === 'boundary' || held === 'section') {
       if (!sections || !draft) return;
       const moved = held === 'boundary' ? [index] : boundariesBeside(sections.sections, index);
-      sectionDrag = { moved, at: draggedBoundaries(sections.sections, sections.longest, moved, to[1] - from[1]), revision: sectionDrag?.revision ?? draft.revision };
+      // The drag before may still be worked out: this one starts from where that one left them.
+      const revision = sectionDrag && !sectionDrag.sent ? sectionDrag.revision : draft.revision;
+      sectionDrag = { moved, at: draggedBoundaries(sections.sections, sections.longest, moved, to[1] - from[1]), revision, sent: false };
       return;
     }
     if (kind.startsWith('lead:')) {
@@ -669,10 +679,12 @@
   }
 
   function ondragend(_kind: string, cancelled: boolean): void {
-    if (sectionDrag) {
+    if (sectionDrag && !sectionDrag.sent) {
       const { at, revision } = sectionDrag;
-      if (cancelled || !draft || !sections || draft.revision !== revision || sameBoundaries(sections.sections, at)) { sectionDrag = null; return; }
-      api.changeSections({ kind: 'boundaries', at }).catch(fail).finally(() => { sectionDrag = null; });
+      if (cancelled || !sections || sameBoundaries(sections.sections, at)) { sectionDrag = null; return; }
+      sectionDrag.sent = true;
+      const mine = sectionDrag;
+      api.changeSections({ kind: 'boundaries', at }, revision).catch(fail).finally(() => { if (sectionDrag === mine) sectionDrag = null; });
       return;
     }
     if (leadDrag) {

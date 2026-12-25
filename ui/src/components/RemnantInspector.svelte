@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from '../i18n/index';
 
+  import { materialLabel } from '../lib/materials';
   import { quantity } from '../lib/units.svelte';
   import { onMount } from 'svelte';
   import Modal from './Modal.svelte';
@@ -26,11 +27,14 @@
     : sheet.reported ? t('Marked cut by operator')
     : sheet.state === 'completed' ? t('Job completed')
     : t('Unfinished cut'));
-  const dimensions: [string, number][] = $derived([[t('Width'), width], [t('Height'), height], [t('Front-left X'), x], [t('Front-left Y'), y]]);
+  const dimensions: [string, number, (v: number) => void][] = $derived([
+    [t('Width'), width, (v) => { width = v; }], [t('Height'), height, (v) => { height = v; }],
+    [t('Front-left X'), x, (v) => { x = v; }], [t('Front-left Y'), y, (v) => { y = v; }],
+  ]);
   onMount(() => {
     void api.sheet(id).then(value => {
       sheet = value;
-      name = value.state === 'remnant' ? value.name : `${value.name} remnant`;
+      name = value.state === 'remnant' ? value.name : t('{0} remnant', value.name);
       x = value.bounds.min.x;
       y = value.bounds.min.y;
       width = value.bounds.max.x - x;
@@ -39,14 +43,6 @@
   });
   function close(): void {
     if (!busy) onclose();
-  }
-  function editDimension(label: string, value: number): void {
-    osk.number(label, value, 'mm', v => {
-      if (label === 'Width') width = v;
-      else if (label === 'Height') height = v;
-      else if (label === 'Front-left X') x = v;
-      else y = v;
-    });
   }
   async function run(action: () => Promise<void>): Promise<void> {
     if (busy) return; busy = true; error = '';
@@ -85,7 +81,7 @@
       <div class="details">
         <span class="eyebrow">{t(status)}</span>
         <h3>{sheet.name}</h3>
-        <p>{sheet.material} · {quantity(sheet.thickness_mm, 'mm')} · {laserLabel(sheet.mode)}</p>
+        <p>{materialLabel(sheet.material)} · {quantity(sheet.thickness_mm, 'mm')} · {laserLabel(sheet.mode)}</p>
         <p>{t('{0} cut areas will be excluded from future nests. Check the remaining sheet against this drawing before saving it.', sheet.cutouts.length)}</p>
         {#if sheet.clearance > 0}
           <p>{t('Previous kerf and leads keep at least {0} clear around cut areas.', quantity(sheet.clearance, 'mm'))}</p>
@@ -98,9 +94,9 @@
           {#if !sheet.boundary_known}
             <p class="missing">{t("This job had no sheet boundary. Enter the actual sheet size and its front-left corner in the drawing shown.")}</p>
             <div class="dimensions">
-              {#each dimensions as [label, value]}
-                <button class="field" disabled={busy} onclick={() => editDimension(label, value)}>
-                  <span>{t(label)}</span>
+              {#each dimensions as [label, value, set]}
+                <button class="field" disabled={busy} onclick={() => osk.number(label, value, 'mm', set)}>
+                  <span>{label}</span>
                   <strong>{quantity(value, 'mm')}</strong>
                 </button>
               {/each}

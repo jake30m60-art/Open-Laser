@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pickArea, fillAreas, editableContours } from './viewer-geometry';
+import { BoundsIndex, boundsOfShapes, pickArea, pickLine, fillAreas, editableContours } from './viewer-geometry';
 import { selectContour } from './picking';
 import type { Preview, PreviewContour } from '../api';
 const box = (id: number, lo: number, hi: number, layer = '0'): PreviewContour => ({ sources:[id], layer, closed:true, lead_target:null, matching_contour:null, problem:null, depth:0, inner:false, start:[lo,lo], cooling:[], paths:[{kind:'cut',points:[[lo,lo],[hi,lo],[hi,hi],[lo,hi],[lo,lo]]}] });
@@ -11,6 +11,20 @@ describe('engraving connected faces', () => {
     expect(pickArea(shapes,[5,5])?.contour.sources).toEqual([2]);
     expect(fillAreas([outer,hole,island],[0,1,2])).toEqual([{contour:0,holes:[1]},{contour:1,holes:[2]},{contour:2,holes:[]}]);
     expect(pickArea(shapes,[3,3], c=>c.sources[0]!==1)?.contour.sources).toEqual([0]);
+  });
+  it('takes a face whose outline is cut in pieces by joints, or left open at its seam', () => {
+    const joined={...box(0,0,10),paths:[{kind:'lead_in',points:[[-1,-1],[0,0]]},{kind:'cut',points:[[0,0],[10,0],[10,4]]},{kind:'joint',points:[[10,4],[10,5]]},{kind:'cut',points:[[10,5],[10,10],[0,10],[0,0]]},{kind:'lead_out',points:[[0,0],[1,-1]]}]} as PreviewContour;
+    const gap={...box(0,0,10),paths:[{kind:'cut',points:[[0,0],[10,0],[10,10],[0,10],[0,.3]]}]} as PreviewContour;
+    const hole=box(1,3,7);
+    for (const outer of [joined,gap]) {
+      const shapes=new Map([[0,[outer,hole]]]);
+      expect(pickArea(shapes,[1,5])?.contour.sources).toEqual([0]);
+      expect(pickArea(shapes,[9,5])?.contour.sources).toEqual([0]);
+      expect(pickArea(shapes,[5,5])?.contour.sources).toEqual([1]);
+      expect(pickArea(shapes,[12,5])).toBeNull();
+      expect(fillAreas([outer,hole],[0])).toEqual([{contour:0,holes:[1]}]);
+      expect(pickLine(new Map([[0,[outer]]]),new BoundsIndex(boundsOfShapes(shapes)),[5,5],.1)?.contour.sources).toEqual([0]);
+    }
   });
   it('discards computed hatch as picking geometry and keeps the inner contour', () => {
     const outer=box(0,0,10,'Engraving'), inner=box(1,2,8);

@@ -914,7 +914,15 @@ impl Coordinator {
         ) {
             return Err(Error::Refused("pause or stop the job before selecting recovery".into()));
         }
+        let (skip, all) =
+            (matches!(change, RecoveryChange::Skip), matches!(change, RecoveryChange::IncludeAll));
+        let source = recovery.selected_source().filter(|_| skip);
         recovery.change(change)?;
+        if let Some(source) = source {
+            self.skipped_on_screen(source);
+        } else if all {
+            self.none_skipped();
+        }
         self.publish();
         Ok(())
     }

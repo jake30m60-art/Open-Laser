@@ -11,7 +11,7 @@
   import { ui } from '../stores/ui.svelte';
   import { osk } from '../lib/osk.svelte';
   import { numberAtLeast } from '../lib/prompt';
-  import { GASES, GAS_COLORS, GAS_NAMES, calibrationStatus, money, pricePerM3 } from '../lib/gas';
+  import { GASES, GAS_COLORS, gasKindName, calibrationStatus, money, pricePerM3 } from '../lib/gas';
   import GasCalibration from './GasCalibration.svelte';
   import { withBusy } from '../lib/busy';
   import { quantity, toDisplay, unitLabel } from '../lib/units.svelte';
@@ -63,15 +63,15 @@
     numberAtLeast(t(label), costs.shop[key], unit, v => change(c => { c.shop[key] = v; }));
   }
   function editRefillPrice(gas: GasKind, source: Refill): void {
-    numberAtLeast(t('{0} price per refill', t(GAS_NAMES[gas])), source.price, costs.currency,
+    numberAtLeast(t('{0} price per refill', gasKindName(gas)), source.price, costs.currency,
       v => change(c => { c[gas].source = { ...source, price: v }; }));
   }
   function editVolume(gas: GasKind, source: Refill): void {
-    numberAtLeast(t('{0} cylinder volume', t(GAS_NAMES[gas])), source.volume, 'm³',
+    numberAtLeast(t('{0} cylinder volume', gasKindName(gas)), source.volume, 'm³',
       v => { if (v > 0) change(c => { c[gas].source = { ...source, volume: v }; }); });
   }
   function editBulkPrice(gas: GasKind, source: Bulk): void {
-    numberAtLeast(t('{0} price per {1}', t(GAS_NAMES[gas]), unitLabel('m³')), source.price_per_m3, '/m³',
+    numberAtLeast(t('{0} price per {1}', gasKindName(gas), unitLabel('m³')), source.price_per_m3, '/m³',
       v => change(c => { c[gas].source = { ...source, price_per_m3: v }; }));
   }
   function editRunningCost(gas: GasKind, source: Compressor): void {
@@ -85,7 +85,7 @@
     change(c => { if (c[gas].flow.kind !== 'manual') c[gas].flow = { kind: 'manual', rate: 100 }; });
   }
   function editFlowRate(gas: GasKind, rate: number): void {
-    numberAtLeast(t('{0} flow', t(GAS_NAMES[gas])), rate, 'L/min',
+    numberAtLeast(t('{0} flow', gasKindName(gas)), rate, 'L/min',
       v => { if (v > 0) change(c => { c[gas].flow = { kind: 'manual', rate: v }; }); });
   }
 </script>
@@ -125,9 +125,9 @@
   {#each GASES as gas (gas)}
     {@const supply = costs[gas]}
     <section class="supply" style="--gas:{GAS_COLORS[gas]}">
-      <div class="gas-head"><span class="swatch"></span><strong>{t(GAS_NAMES[gas])}</strong><span class="derived">{priceText(gas)}</span></div>
+      <div class="gas-head"><span class="swatch"></span><strong>{gasKindName(gas)}</strong><span class="derived">{priceText(gas)}</span></div>
       <div class="setting"><div class="lbl">{tl("Source")}</div>
-        <div class="seg" role="group" aria-label={t('{0} source', t(GAS_NAMES[gas]))}>
+        <div class="seg" role="group" aria-label={t('{0} source', gasKindName(gas))}>
           {#if gas === 'air'}
             <button
               class:on={supply.source.kind === 'compressor'}
@@ -169,7 +169,7 @@
         </div>
       {/if}
       <div class="setting"><div class="lbl">{tl("Flow")}<small>{unitLabel('L/min')}</small></div>
-        <div class="seg" role="group" aria-label={t('{0} flow', t(GAS_NAMES[gas]))}>
+        <div class="seg" role="group" aria-label={t('{0} flow', gasKindName(gas))}>
           <button class:on={supply.flow.kind === 'estimated'} aria-pressed={supply.flow.kind === 'estimated'} onclick={() => estimateFlow(gas)}>
             {tl("Nozzle estimate")}
           </button>

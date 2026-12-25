@@ -6,6 +6,7 @@
   // the words the operator uses. Places on the drawing are picked on the
   // canvas; the panel only starts and ends the picking. Each feature's form
   // is its own component under features/.
+  import { jobLabel } from '../../lib/coupon-labels';
   import { featureEdits } from '../../stores/feature-edits';
   import { server } from '../../stores/server.svelte';
   import { ui, type FeatureId } from '../../stores/ui.svelte';
@@ -236,7 +237,7 @@
 </div>
 <div class="side-foot">
   {#if draft.recipe}<div class="source">
-    {#if draft.feature_source}{tl('Prefilled from {0} ({1}) on {2}.', draft.feature_source.name, ago(draft.feature_source.at), recipeLabel(draft.recipe))}{:else}{tl('First job on {0}.', recipeLabel(draft.recipe))}{/if}
+    {#if draft.feature_source}{tl('Prefilled from {0} ({1}) on {2}.', jobLabel(draft.feature_source.name), ago(draft.feature_source.at), recipeLabel(draft.recipe))}{:else}{tl('Prefilled with the values set last.')}{/if}
       {tl('Saved with this job; the next job on this recipe starts from these.')}
   </div>{/if}
   <div class="row">

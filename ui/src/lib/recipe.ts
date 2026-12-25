@@ -344,7 +344,8 @@ export type Status = 'active' | 'inactive' | 'unavailable' | 'unresolved';
 export function status(key: string, v: Values, a: Available): Status {
   const base = /^(.*?)_?\d+$/.exec(key)?.[1] ?? key;
   const stage = stageOf(key);
-  if (!FIELDS[key] && !(stage !== null && FIELDS[base])) return 'unresolved';
+  // What OpenLaser does not know, such as the vendor's own notes in the file, nothing reads.
+  if (!FIELDS[key] && !(stage !== null && FIELDS[base])) return 'unavailable';
   if (key.startsWith('OpenLaser') || UNAVAILABLE.has(key) || (stage !== null && UNAVAILABLE_STAGE.has(base))) return 'unavailable';
   if (a.fixedGas !== null && (key === 'CutGasType' || key === 'CutAirPressure' || base === 'DrillGasType' || base === 'DrillGasPressure' || key === 'CleanResidue_GasType' || key === 'CleanResidue_GasP')) return 'inactive';
   if ((key === 'CutGasType' || base === 'DrillGasType' || key === 'CleanResidue_GasType') && a.gas && !a.gases.includes(Number(v[key]))) return 'unresolved';

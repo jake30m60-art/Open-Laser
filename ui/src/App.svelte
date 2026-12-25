@@ -15,6 +15,7 @@
   import { server } from './stores/server.svelte';
   import { ui, type Tab } from './stores/ui.svelte';
   import { explain } from './lib/format';
+  import { jobLabel } from './lib/coupon-labels';
   import { WORKFLOW, SETTINGS } from './lib/navigation';
   import { confirmDisconnect, connectionLabel } from './lib/connection';
   import { setupAlarms } from './lib/setup-alarms';
@@ -56,7 +57,7 @@
   const label = $derived(connectionLabel(doc));
   const alarms = $derived((doc?.machine.alarms.length ?? 0) + setupAlarms(doc).length);
   /** The open job, by its saved name or its parts'. */
-  const brandSub = $derived(doc?.draft?.name ?? '');
+  const brandSub = $derived(jobLabel(doc?.draft?.name ?? ''));
 
   /** Another page. What was drawn goes along into the job, so the machine
    *  never cuts the drawing as it was before. */
@@ -98,7 +99,7 @@
 </script>
 
 <div class="app">
-  <header class="topbar">
+  <header class="topbar" class:crowded={!!doc?.calibration_run}>
     <div class="brand">
       <Brand />
       <span class="brand-sub" title={brandSub}>{brandSub}</span>
@@ -113,7 +114,7 @@
     </nav>
 
     <div class="topbar-actions">
-      {#if doc?.calibration_run}<button class="btn btn-primary page-btn" onclick={() => (ui.calibrationOpen = true)}>{t('Calibration · step {0} of {1}', doc.calibration_run.step + 1, doc.calibration_run.steps.length)}</button>{/if}
+      {#if doc?.calibration_run}<button class="btn btn-primary page-btn" title={t('Calibration · step {0} of {1}', doc.calibration_run.step + 1, doc.calibration_run.steps.length)} onclick={() => (ui.calibrationOpen = true)}>{t('Calibration {0}/{1}', doc.calibration_run.step + 1, doc.calibration_run.steps.length)}</button>{/if}
       <button class="btn btn-ghost icon-btn page-btn" class:active={ui.tab === 'materials'} onclick={() => togglePage('materials')} title={recipeEdits.pending.length ? t("Material library · unsaved values") : t("Material library")}><i class="ic ic-layers"></i><span>{t("Materials")}</span>{#if recipeEdits.pending.length}<i class="staged" aria-hidden="true"></i>{/if}</button>
       <button class="btn btn-ghost icon-btn page-btn" class:active={ui.tab === SETTINGS.id} onclick={() => togglePage(SETTINGS.id)} title={settingsEdits.pending.length ? t("Settings · unsaved values") : t(SETTINGS.label)}><i class="ic ic-gear"></i><span>{t(SETTINGS.label)}</span>{#if settingsEdits.pending.length}<i class="staged" aria-hidden="true"></i>{/if}</button>
       <button class="btn btn-ghost icon-btn" class:alarm={alarms > 0} onclick={() => (ui.modal = 'alarms')} title={t("Alarms")}><i class="ic ic-bell"></i><span>{t("Alarms")}</span>{#if alarms > 0}<span class="badge">{alarms}</span>{/if}</button>

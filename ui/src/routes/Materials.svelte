@@ -18,7 +18,8 @@
   import { osk } from '../lib/osk.svelte';
   import { explain, plural } from '../lib/format';
   import { recipeEdits } from '../lib/recipe-edits.svelte';
-  import { materialKey } from '../lib/materials';
+  import { gasLabel } from '../lib/gas-names';
+  import { materialKey, materialLabel } from '../lib/materials';
   import type { RecipeView } from '../api';
 
   let { compact = false }: { compact?: boolean } = $props();
@@ -71,7 +72,7 @@
   async function discard(): Promise<void> {
     if (!recipe) return;
     const count = recipeEdits.count(recipe.id);
-    const confirmed = await ui.confirm({ title: 'Discard these recipe edits?', body: t("{0} edited {1} thrown away; {2} keeps its saved values.", count, t(count === 1 ? 'value is' : 'values are'), recipe.name), confirm: t("Discard edits"), danger: true });
+    const confirmed = await ui.confirm({ title: 'Discard these recipe edits?', body: t("{0} edited {1} thrown away; {2} keeps its saved values.", count, t(count === 1 ? 'value is' : 'values are'), materialLabel(recipe.name)), confirm: t("Discard edits"), danger: true });
     if (confirmed) recipeEdits.discard(recipe.id);
   }
   function add(): void {
@@ -85,10 +86,10 @@
     const source = recipe;
     osk.number('New thickness', source.thickness_mm, 'mm', async (v) => {
       if (v <= 0) return;
-      if (recipes.some((r) => materialKey(r) === materialKey(source) && r.gas === source.gas && r.thickness_mm === v)) { ui.say(t("{0} {1} {2} is already there.", source.name, quantity(v, 'mm'), source.gas), true); return; }
+      if (recipes.some((r) => materialKey(r) === materialKey(source) && r.gas === source.gas && r.thickness_mm === v)) { ui.say(t("{0} {1} {2} is already there.", materialLabel(source.name), quantity(v, 'mm'), gasLabel(source.gas)), true); return; }
       try {
         ui.selectedRecipe = (await api.duplicateRecipe(source.id, v)).id;
-        ui.say(t("{0} {1} added; tune its values.", source.name, quantity(v, 'mm')));
+        ui.say(t("{0} {1} added; tune its values.", materialLabel(source.name), quantity(v, 'mm')));
       } catch (error) {
         ui.say(explain(error), true);
       }

@@ -18,8 +18,17 @@ describe('the next step of a job being prepared', () => {
     expect(kind({ layers: [layers[0], { ...layers[1], output: false }] })).toBe('ready');
   });
   it('sends a job longer than the table to the tool that divides it', () => {
-    expect(setupStep(job(), true, null, true)?.kind).toBe('large');
-    expect(setupStep(job({ recipe: null }), true, null, true)?.kind).toBe('material');
+    expect(setupStep(job(), true, null, 'divide')?.kind).toBe('large');
+    // Several sheets of a nest are saved first: each is then a job of its own.
+    expect(setupStep(job({ sheets: { active: 0, pages: [{ job: null }, { job: null }] } }), true, null, 'divide')?.kind).toBe('save');
+    expect(setupStep(job({ sheets: { active: 0, pages: [{ job: 'a' }, { job: 'b' }] } }), true, null, 'divide')?.kind).toBe('large');
+    expect(setupStep(job(), true, null, 'turned')?.text).toMatch(/turn it by 90°/);
+    expect(setupStep(job(), true, null, 'too-wide')?.text).toMatch(/cannot be divided/);
+    expect(setupStep(job({ recipe: null }), true, null, 'divide')?.kind).toBe('material');
+  });
+  it('is not ready while the machine is set to the other laser', () => {
+    expect(setupStep(job(), true, null, null, 'co2')?.text).toMatch(/CO₂/);
+    expect(setupStep(job(), true, null, null, null)?.kind).toBe('ready');
   });
   it('says what is wrong, and nothing while the paths are worked out', () => {
     expect(kind({ error: 'contours 1 and 2 cross' })).toBe('problem');

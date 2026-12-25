@@ -83,6 +83,11 @@ export function quantity(value: number | string | null | undefined, source: stri
   return shown === '—' ? shown : `${shown}${unitLabel(source) ? ` ${unitLabel(source)}` : ''}`;
 }
 export const distance = (value: number, digits = 2): string => displayNumber(value, 'mm', digits);
+/** Where an axis stands: always the same decimals, so the readout keeps its
+ *  width, and an axis that rests a few µm beside zero reads zero. */
+export function axisPosition(value: number): string {
+  return toDisplay(value, 'mm').toFixed(conversion('mm', units.system).digits ?? 2).replace(/^-(0(?:\.0+)?)$/, '$1');
+}
 
 /** Convert explicitly unit-labelled numbers in machine-generated diagnostics. */
 export function diagnosticText(text: string): string {

@@ -11,7 +11,7 @@
   import { SETTINGS_PAGES } from '../lib/navigation';
   import { ago, explain } from '../lib/format';
   import { quantity } from '../lib/units.svelte';
-  import { GAS_COLORS, GAS_NAMES, duration, gasLabel, litres, money, totals, volume } from '../lib/gas';
+  import { GAS_COLORS, gasKindName, duration, gasLabel, litres, money, totals, volume } from '../lib/gas';
 
   const doc = $derived(server.doc!);
   const draft = $derived(doc.draft);
@@ -64,7 +64,7 @@
   <div class="card2-head"><span></span>
     <div class="runs" role="group" aria-label={t("Runs")}>
       <button class="step" aria-label={t("One run fewer")} disabled={runs <= 1} onclick={() => step(-1)}>−</button>
-      <span class="count"><b>{runs}</b> {runs === 1 ? 'run' : 'runs'}</span>
+      <span class="count"><b>{runs}</b> {runs === 1 ? t('run') : t('runs')}</span>
       <button class="step" aria-label={t("One run more")} disabled={runs >= 99} onclick={() => step(1)}>+</button>
     </div>
   </div>
@@ -75,7 +75,7 @@
       <div><b>{estimate.cost === null ? '—' : money(estimate.cost * runs, currency)}</b><span>{t("Gas cost")}</span></div>
     </div>
     <p class="detail">
-      {#each estimate.gases as line, i}{#if i}, {/if}<span class="dot" style="background:{GAS_COLORS[line.gas]}"></span>{t(GAS_NAMES[line.gas])} {quantity(line.pressure, 'bar')}{/each}
+      {#each estimate.gases as line, i}{i ? ', ' : ''}<span class="dot" style="background:{GAS_COLORS[line.gas]}"></span>{gasKindName(line.gas)} {quantity(line.pressure, 'bar')}{/each}
       {#if estimate.nozzle}{' · '}{t('{0} {1} nozzle', quantity(estimate.nozzle.diameter, 'mm', 1), t(estimate.nozzle.kind))}{:else}{' · '}{t('no nozzle in the recipe')}{/if}
       · {t('{0} pierces', estimate.pierces * runs)} · {t('{0} cut', quantity(estimate.cut * runs / 1000, 'm', 1))}
     </p>

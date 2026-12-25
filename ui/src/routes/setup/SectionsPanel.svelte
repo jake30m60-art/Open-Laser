@@ -15,10 +15,12 @@
   import { isEngraving, sameMaterial } from '../../lib/engraving';
   import { frameOf } from '../../lib/frame';
   import { materialLabel } from '../../lib/materials';
+  import { gasLabel } from '../../lib/gas-names';
+  import { andDetail } from '../../lib/recipe-choice';
   import { serverText } from '../../lib/plain';
   import { available, field, num, refused, shown } from '../../lib/recipe';
   import { askNewSheet } from '../../lib/new-sheet';
-  import { boundariesOf, drawingBox, movedBoundaries, sameBoundaries, sectionsOf, SHORTEST, tableFit, type Point } from '../../lib/sections';
+  import { boundariesOf, crossRoom, drawingBox, movedBoundaries, sameBoundaries, sectionsOf, SHORTEST, tableFit, type Point } from '../../lib/sections';
   import { distance, unitLabel } from '../../lib/units.svelte';
 
   const doc = $derived(server.doc!);
@@ -155,6 +157,7 @@
         {/each}
       </div>
     {/each}
+    {#if list.slice(0, -1).some((section) => !section.marks)}<p class="hint-line warn">{t("Each cross needs a free strip of {0} mm beside the parts. When nesting, set the edge margin to that, or make the crosses smaller under More.", distance(crossRoom(s.mark_size)))}</p>{/if}
     {#if s.own_marks}<button class="btn btn-ghost block" disabled={locked} onclick={() => change({ kind: 'mark', at: null })}>{t("Place the crosses automatically")}</button>{/if}
 
     <h3>{t("Engraving the crosses")}</h3>
@@ -162,7 +165,7 @@
       <label class="recipe">{t("Recipe")}
         <select value={s.mark.id} disabled={busy} onchange={(e) => change({ kind: 'recipe', recipe: e.currentTarget.value })}>
           {#if !recipes.some((r) => r.id === s.mark!.id)}<option value={s.mark.id}>{t("From the cutting recipe")}</option>{/if}
-          {#each recipes as r (r.id)}<option value={r.id}>{materialLabel(r.name)} · {r.attributes['CutSpeed'] ?? '?'} mm/s</option>{/each}
+          {#each recipes as r (r.id)}<option value={r.id}>{materialLabel(r.name)} · {r.attributes['CutSpeed'] ?? '?'} mm/s · {gasLabel(r.gas)}{andDetail(r, recipes, ['speed'])}</option>{/each}
         </select>
       </label>
       <div class="values">

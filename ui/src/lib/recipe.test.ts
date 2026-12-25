@@ -18,6 +18,12 @@ describe('CO2 assist gas', () => {
     expect(a.gases).toEqual([3, 5]);
     expect(a.pressure(5)).toBe(false);
   });
+
+  it('is asked for only where the recipe names a valve the machine lacks', () => {
+    const a = { ...available(undefined, 'co2'), gases: [3] };
+    expect(status('CutGasType', { CutGasType: '5' }, a)).toBe('unresolved');
+    expect(status('RecentFile', { RecentFile: '' }, a)).toBe('unavailable');
+  });
 });
 
 describe('constant energy per millimetre', () => {

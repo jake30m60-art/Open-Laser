@@ -138,10 +138,12 @@ Use your own commissioned backup when moving from simulation to a real machine.
 Selecting a job or compiling can select its recipe's Fiber or CO₂ mode. A mode
 change while connected requires homing again before a run.
 
-CO₂ uses **High Air** for cutting, piercing and gas checks. Assign the High Air
-valve in the machine settings and set its pressure at the regulator. Manual
-optical focus is a physical setup value; it is separate from Z following,
-pierce height, retraction and the CO₂ manual-focus/controller-bypass setting.
+CO₂ blows the gas its recipe names, through the same valves as fiber. The
+bundled recipes name **High Air**: assign that valve in the machine settings and
+set its pressure at the regulator, or choose another gas in the recipe where the
+air of the CO₂ head comes through another valve. Manual optical focus is a
+physical setup value; it is separate from Z following, pierce height, retraction
+and the CO₂ manual-focus/controller-bypass setting.
 
 ## Parts, jobs, materials and sheets
 
@@ -465,8 +467,8 @@ side lies along X the button reads **Turn and divide**. The other side must fit
 the table's X.
 
 - **Sections.** Each is at first at most 100 mm shorter than the machine's Y
-  travel. Boundaries go where few contours cross, on straight stretches and away
-  from corners. A contour that fits a section is cut there whole; a
+  travel. Boundaries go where few contours cross, on straight stretches, away
+  from corners and beside engraved areas. A contour that fits a section is cut there whole; a
   longer one is divided at the boundary, its pieces overlapping a little and
   starting and ending in the waste. Tap a section to see it with its leads.
 - **Move them.** Drag a boundary up or down in the drawing, or a whole section
@@ -483,6 +485,13 @@ the table's X.
   the drawing for the crosses, and their size.
 
 Time, length, pierces and cost are those of the whole job.
+
+Nesting onto a sheet larger than the table needs a free strip at its sides for the
+crosses: 16 mm edge margin with crosses of 10 mm. The nesting panel says so and
+sets it with one tap.
+
+A nest over several sheets is not divided as a whole. Save it first: every sheet
+becomes a job of its own, and each of those can be divided.
 
 ### Cut the sections
 
@@ -508,10 +517,15 @@ from its beginning again; Pause and Resume work as usual.
 
 The card's menu can cut the last section again as long as the sheet has not been
 moved on, take a section as cut, or begin a new sheet. Until then the division
-stays as it is. What is cut and where the sheet lies survive a restart of
-OpenLaser; if the sheet has moved, search both crosses again. A finished sheet is
-one entry in the cut history. With **Absolute** positioning the next sheet begins
-at the same place.
+stays as it is, and what is cut cannot be moved, turned or nested. What is cut and where the sheet lies survive a restart of
+OpenLaser; if the sheet has moved, hold **Search both crosses again**. A finished
+sheet is one entry in the cut history. With **Absolute** positioning the next
+sheet begins at the same place.
+
+Another job can be opened in between, also while a section is cut. Open the same
+parts or the saved job again, and OpenLaser asks whether to go on with the next
+section or to begin a new sheet. Both crosses are found again then, as the sheet
+may have been off the table.
 
 ## Pause, resume, stop and restart
 

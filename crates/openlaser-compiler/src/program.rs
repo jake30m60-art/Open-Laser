@@ -666,14 +666,35 @@ impl Outputs {
 }
 
 /// A relative lift followed by the height controller's completion wait.
-fn retraction(s: &Settings) -> Result<[Record; 2]> {
-    Ok([
+/// Nothing when the head already stands that high.
+fn retraction(s: &Settings) -> Result<Vec<Record>> {
+    // A cut runs close to the sheet, so the vendor lifts by the whole
+    // retract height. An engraving may stand well above it: lifting it by
+    // as much again would drive the head into its upper limit.
+    let lift = if s.hold_height { s.retract_height - held_height(s) } else { s.retract_height };
+    if s.hold_height && lift < 0.01 {
+        return Ok(Vec::new());
+    }
+    Ok(vec![
         Record::Lift {
             speed_tenths: to_u32(s.z_follow_speed * 10.)?,
-            delta_microns: to_i32(s.retract_height * -1000.)?,
+            delta_microns: to_i32(lift * -1000.)?,
         },
         Record::WaitStatus { selector: 2, timeout_ms: s.timeouts.follow_ms },
     ])
+}
+
+/// How far over the sheet an engraving's head stands. The vendor's fixed
+/// height measures at 1 mm and lifts by the height and one more, so its
+/// head stands 2 mm higher than the recipe says.
+fn held_height(s: &Settings) -> f64 {
+    if s.fixed_height { s.cut_height + 2. } else { s.cut_height.max(0.5) }
+}
+
+/// Whether a head measured for `before` already stands where `next` wants
+/// it: another height, or following instead of holding, is measured anew.
+fn same_height(before: &Settings, next: &Settings) -> bool {
+    before.fixed_height == next.fixed_height && (before.cut_height - next.cut_height).abs() < 0.01
 }
 
 /// One program build in progress.
@@ -787,14 +808,16 @@ impl Build<'_> {
                 && p.pass.batch == c.pass.batch
                 && p.settings.pre_pierce.is_some_and(|pre| pre.keep_down)
         });
-        let holds = self.state.height_held
-            && s.hold_height
-            && previous.is_some_and(|p| p.settings.hold_height);
+        let engraved = previous.map(|p| &p.settings).filter(|p| p.hold_height && s.hold_height);
         let transition = if !self.z {
             Transition::Retract
-        } else if holds {
-            // Measured once: the head stays where it stands.
-            Transition::KeepHeight
+        } else if let Some(before) = engraved {
+            if self.state.height_held && same_height(before, s) {
+                // Measured once: the head stays where it stands.
+                Transition::KeepHeight
+            } else {
+                Transition::Retract
+            }
         } else {
             head_transition(previous, c, self.state.following, self.current, self.z_scale)?
         };
@@ -845,11 +868,10 @@ impl Build<'_> {
             // Its transfer producer only does this after lowering the head.
             // Startup clearance belongs to the controller's referenced head
             // preparation; a relative lift from home would exceed Z travel.
-            self.program.commands(
-                Kind::RetractBeforeTravel,
-                Some(index),
-                retraction(retract)?.into(),
-            )?;
+            let lift = retraction(retract)?;
+            if !lift.is_empty() {
+                self.program.commands(Kind::RetractBeforeTravel, Some(index), lift)?;
+            }
         }
         Ok(())
     }
@@ -2316,6 +2338,68 @@ mod tests {
             Job::schedule_prepared(&plain, &contours, None).unwrap().program(bound()).unwrap();
         let follows = program.records.iter().filter(|r| matches!(r, Record::Follow { .. })).count();
         assert_eq!(follows, 3, "a fixed height without holding measures every contour");
+    }
+
+    /// Engravings at another height than the one before are measured anew:
+    /// the fine crosses of a divided sheet stand lower than its engraved
+    /// texts, and the texts must not depend on what was engraved first.
+    #[test]
+    fn an_engraving_at_another_height_is_measured_anew() {
+        let engraving = |height: f64, fixed: bool| {
+            let mut s = piercing();
+            s.pierce.clear();
+            s.hold_height = true;
+            s.fixed_height = fixed;
+            s.cut_height = height;
+            s
+        };
+        let contours = [
+            line([10., 10.], [20., 10.]),
+            line([30., 10.], [40., 10.]),
+            line([60., 10.], [70., 10.]),
+            line([80., 10.], [90., 10.]),
+        ];
+        let lifts = |first: &Settings, second: &Settings| {
+            let program =
+                Job::schedule_layered(first, &contours, None, &[first, first, second, second])
+                    .unwrap()
+                    .program(bound())
+                    .unwrap();
+            let follows =
+                program.records.iter().filter(|r| matches!(r, Record::Follow { .. })).count();
+            let lifts: Vec<i32> = program
+                .records
+                .iter()
+                .filter_map(|r| match r {
+                    Record::Lift { delta_microns, .. } => Some(*delta_microns),
+                    _ => None,
+                })
+                .collect();
+            (follows, lifts)
+        };
+        let (cross, text) = (engraving(1., false), engraving(5., true));
+        // Up from the crosses to 15 mm over the sheet, down to 1 mm and up
+        // to where a fixed height of 5 mm stands, and from there to 15 mm.
+        assert_eq!(lifts(&cross, &text), (2, vec![-14_000, -6_000, -8_000]));
+        assert_eq!(lifts(&text, &cross), (2, vec![-6_000, -8_000, -14_000]));
+        // The same height again needs neither a lift nor a measurement.
+        assert_eq!(lifts(&text, &text), (1, vec![-6_000, -8_000]));
+        // Following and holding the same height are two different things.
+        assert_eq!(lifts(&engraving(5., false), &text).0, 2);
+    }
+
+    /// An engraving standing higher than the retract height stays there.
+    #[test]
+    fn an_engraving_above_the_retract_height_is_not_lifted_further() {
+        let mut s = piercing();
+        s.pierce.clear();
+        s.hold_height = true;
+        s.cut_height = 18.;
+        let program = Job::schedule_prepared(&s, &[line([10., 10.], [20., 10.])], None)
+            .unwrap()
+            .program(bound())
+            .unwrap();
+        assert!(!program.records.iter().any(|r| matches!(r, Record::Lift { .. })));
     }
 
     /// Padding samples and PWM records have distinct counts. The complete

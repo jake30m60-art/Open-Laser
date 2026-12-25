@@ -34,11 +34,18 @@ export function drawingBox(preview: Preview | null | undefined): Box | null {
   return box;
 }
 
-/** Whether the drawing, as it lies, is larger than the table. */
-export function largerThanTable(preview: Preview | null | undefined, bed: Box | null): boolean {
+/** What a drawing larger than the table needs; null when it fits as it lies. */
+export type Outsize = Exclude<TableFit, 'fits'>;
+export function outsizeOf(preview: Preview | null | undefined, bed: Box | null): Outsize | null {
   const box = bed && drawingBox(preview);
-  return !!box && tableFit([box.maxX - box.minX, box.maxY - box.minY], [bed.maxX - bed.minX, bed.maxY - bed.minY]) !== 'fits';
+  const fit = box ? tableFit([box.maxX - box.minX, box.maxY - box.minY], [bed.maxX - bed.minX, bed.maxY - bed.minY]) : 'fits';
+  return fit === 'fits' ? null : fit;
 }
+
+/** The free strip beside the parts a cross of this size needs: its room to
+ *  the sheet's edge (2 mm) and to the next cut (3 mm), as the server places
+ *  them, and one more for the cut's own width. */
+export const crossRoom = (size = 10): number => size + 6;
 
 /** What the sheet under way needs next. */
 export type SectionStep = { kind: 'cut' } | { kind: 'find'; cross: 0 | 1 } | { kind: 'finished' };
@@ -50,6 +57,10 @@ export function sectionStep(s: SectionsView | null | undefined): SectionStep | n
   if (s.done > 0 && !s.aligned) return { kind: 'find', cross: s.found[0] ? 1 : 0 };
   return { kind: 'cut' };
 }
+
+/** How far the sheet has to be pushed towards the front before its crosses are
+ *  looked for; none once it lies about where they are. */
+export const toPush = (s: SectionsView): number => (Math.abs(s.push ?? 0) >= 1 ? s.push! : 0);
 
 /** Where the boundaries lie, measured from the drawing's lower end. */
 export const boundariesOf = (sections: SectionView[]): number[] =>

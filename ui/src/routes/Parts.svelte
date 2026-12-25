@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from '../i18n/index';
   import { listed } from '../lib/library-parts';
+  import { materialLabel } from '../lib/materials';
 
   import { beginProject } from '../lib/sketch-workflow';
   import { sketchStore } from '../sketch/store.svelte';
@@ -24,6 +25,7 @@
   import { quantity as quantityOf } from '../lib/units.svelte';
   import { boxOf, pathOf, viewBoxFor } from '../lib/svg';
   import { hasAllParts, togglePick } from '../lib/job-parts';
+  import { jobLabel } from '../lib/coupon-labels';
   import type { Folder, JobView } from '../api';
 
   const doc = $derived(server.doc!);
@@ -102,7 +104,7 @@
     const jobs = library.jobs.flatMap((j: JobView): Card[] => {
       if (!hasAllParts(j, library.parts)) return [];
       return [{
-        id: j.id, kind: 'job', name: j.name, search: `${j.tags.join(' ')} ${j.notes}`, folder: j.folder, laser: j.recipe.laser,
+        id: j.id, kind: 'job', name: jobLabel(j.name), search: `${j.tags.join(' ')} ${j.notes}`, folder: j.folder, laser: j.recipe.laser,
         material: recipeLabel(j.recipe), size: size(j.bounds), contours: j.contours, favourite: j.favourite, updated: j.updated,
         outline: j.outline, parts: j.parts.length,
       }];
@@ -110,13 +112,13 @@
     // Sheets show beside the jobs they are kept for; the Stock tab lists them all.
     const box = (w: number, h: number) => [[[0, 0], [w, 0], [w, h], [0, h], [0, 0]]];
     const stock = library.stock.filter((i) => i.folder).map((i): Card => ({
-      id: i.id, kind: 'stock', name: `${i.material} · ${plural(i.quantity, 'sheet')}`, search: i.material, folder: i.folder,
+      id: i.id, kind: 'stock', name: `${materialLabel(i.material)} · ${plural(i.quantity, 'sheet')}`, search: i.material, folder: i.folder,
       laser: i.laser, material: quantityOf(i.thickness_mm, 'mm'), size: sheetLabel(i.width_mm, i.height_mm), contours: 0,
       favourite: false, updated: 0, outline: box(i.width_mm, i.height_mm), parts: 0,
     }));
     const remnants = library.remnants.filter((r) => r.folder).map((r): Card => ({
       id: r.id, kind: 'remnant', name: r.name, search: r.material, folder: r.folder, laser: r.mode,
-      material: `${r.material} · ${quantityOf(r.thickness_mm, 'mm')}`,
+      material: `${materialLabel(r.material)} · ${quantityOf(r.thickness_mm, 'mm')}`,
       size: boundsLabel(r.bounds), contours: 0, favourite: false,
       updated: r.at, outline: [r.outline, ...r.cutouts], parts: 0,
     }));

@@ -68,12 +68,22 @@ impl Store {
         self.requests.send_replace(pending.revision);
     }
 
+    /// Keeps the open draft.
     pub(crate) fn save(&self, key: &str, draft: Arc<AuthoringState>) {
         let mut pending = self.state();
-        self.changed(&mut pending);
+        self.keep_in(&mut pending, key, draft);
+        pending.active = Some(key.to_owned());
+    }
+
+    /// Keeps a draft that was left for another one.
+    pub(crate) fn keep(&self, key: &str, draft: Arc<AuthoringState>) {
+        self.keep_in(&mut self.state(), key, draft);
+    }
+
+    fn keep_in(&self, pending: &mut Pending, key: &str, draft: Arc<AuthoringState>) {
+        self.changed(pending);
         let revision = pending.revision;
         pending.entries.insert(key.to_owned(), Entry { revision, draft: Some(draft) });
-        pending.active = Some(key.to_owned());
     }
 
     pub(crate) fn remove(&self, key: &str) {

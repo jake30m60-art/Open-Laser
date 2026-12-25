@@ -464,3 +464,35 @@ async fn a_measured_sheet_angle_turns_the_machine_paths_about_its_corner() {
     draft.place_anchor_at(draft.origin().unwrap()).unwrap();
     near(draft.origin().unwrap(), [200., 150.]);
 }
+
+/// Whether a job keeps clear of the sheet's edges is seen on the sheet as it
+/// lies: one measured at an angle takes its cuts along.
+#[tokio::test]
+async fn cuts_keep_clear_of_the_edges_of_a_sheet_lying_at_an_angle() {
+    let (_simulator, shared) = start("turned-sheet-edges").await;
+    setup(&shared).await;
+    // The square is cut `inset` from the left edge, 300 mm up the sheet.
+    let check = async |inset: f64, angle: f64| {
+        let (sin, cos) = angle.to_radians().sin_cos();
+        {
+            let mut c = shared.lock().await;
+            c.set_stock(StockChoice::Rectangle { width: 60., height: 400., min: None }).unwrap();
+            c.set_sheet_corner(Some([200., 50.]), false, Some(angle)).unwrap();
+        }
+        machine::prepare(&shared).await.unwrap();
+        {
+            let mut c = shared.lock().await;
+            let origin = [200. + cos * inset - sin * 300., 50. + sin * inset + cos * 300.];
+            c.set_origin(origin).unwrap();
+            near(c.draft.as_ref().unwrap().origin().unwrap(), origin);
+        }
+        machine::prepare(&shared).await.unwrap();
+        machine::compile(&shared, false).await.map_err(|e| e.to_string())
+    };
+    for angle in [0., 5., -5.] {
+        check(6., angle).await.unwrap();
+        let refused = check(1., angle).await.unwrap_err();
+        assert!(refused.contains("the sheet edge margin"), "{refused}");
+    }
+    openlaser_server::shutdown(&shared).await.unwrap();
+}

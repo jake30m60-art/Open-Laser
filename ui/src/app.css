@@ -60,6 +60,7 @@ h3 { font-size: var(--t-sm); font-weight: 700; margin: 0; color: var(--ink-3); t
 .chart text { font: 600 7px var(--font); fill: var(--ink-3); }
 .sheet { display: grid; grid-template-columns: 1fr 300px; gap: 0; }
 .sheet-list { padding: 16px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; overflow: auto; max-height: calc(100vh - 220px); }
+.sheet-list > * { flex: none; }
 .sheet-side { padding: 20px; display: flex; flex-direction: column; gap: 16px; }
 .mat-row.on { border-color: var(--accent); background: #fff8f3; box-shadow: 0 0 0 3px var(--accent-soft); }
 .mat-row .swatch { width: 44px; height: 34px; border-radius: 8px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.08); }
@@ -281,6 +282,11 @@ h3 { font-size: var(--t-sm); font-weight: 700; margin: 0; color: var(--ink-3); t
 .hint { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 6px 12px; border-radius: 8px; background: rgba(28,33,27,.75); color: #fff; font-size: var(--t-sm); pointer-events: none; }
 /* Over the drawing's top edge, clear of the selection's values at the bottom. */
 .hint.top { top: 14px; bottom: auto; }
+/* A tap beside the words goes on to the drawing, one on Cancel does not. */
+.hint button { pointer-events: auto; }
+/* The words on the left, their button beside them. */
+.hint:has(button) { display: flex; align-items: center; gap: 12px; width: max-content; max-width: min(620px, calc(100% - 28px)); }
+.hint:has(button) button { flex: none; }
 .hud-btn { border: 0; background: var(--accent-soft); color: var(--accent-2); font: 600 var(--t-sm) var(--font); padding: 6px 10px; border-radius: 6px; cursor: pointer; min-height: 44px; }
 .canvas-hud { position: absolute; left: 14px; bottom: 14px; display: flex; gap: 14px; align-items: center; padding: 6px 10px; border-radius: 10px; background: rgba(251,252,249,.9); border: 1px solid var(--line); font: 600 var(--t-sm) var(--font); color: var(--ink-2); }
 .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); padding: 10px 16px; border-radius: 10px; background: rgba(28,33,27,.88); color: #fff; font-size: var(--t-sm); font-weight: 600; z-index: 60; pointer-events: none; }
@@ -520,10 +526,20 @@ body.osk-open .app { padding-bottom: 0; }
 :root[data-theme="dark"] .btn-move:active:not(:disabled), :root[data-theme="dark"] .jog button:active:not(:disabled), :root[data-theme="dark"] .zcol button:active:not(:disabled) { background: #2a4434; }
 
 /* ---------- Responsive ---------- */
+/* The calibration's button takes the room of the other buttons' names, so the
+   steps beside it stay free. */
+@media (max-width: 1800px) {
+  .topbar.crowded .icon-btn span:not(.badge) { display: none; }
+  .topbar.crowded .icon-btn { width: 52px; padding: 0; }
+  .topbar.crowded .icon-btn .badge { position: absolute; top: -6px; right: -6px; }
+}
 @media (max-width: 1440px) {
   .icon-btn span:not(.badge) { display: none; }
   .icon-btn { width: 52px; padding: 0; }
   .icon-btn .badge { position: absolute; top: -6px; right: -6px; }
+}
+@media (max-width: 1440px) {
+  .topbar.crowded .tab:not(.active) span:last-child { display: none; }
 }
 @media (max-width: 1100px) {
   .workspace { grid-template-columns: 1fr 340px; }
@@ -588,7 +604,7 @@ body.osk-open .app { padding-bottom: 0; }
 /* ---------- Materials: photos, notes, banks, imports ---------- */
 .card .thumb img { width: 100%; height: 100%; object-fit: cover; }
 .photo { width: 100%; height: 150px; object-fit: cover; border-radius: 12px; background: var(--panel-2); display: block; }
-.note { white-space: pre-wrap; font-size: var(--t-sm); color: var(--ink-2); line-height: 1.4; max-height: 5.6em; overflow: hidden; }
+.note { flex-shrink: 0; white-space: pre-wrap; font-size: var(--t-sm); color: var(--ink-2); line-height: 1.4; }
 .import-log { font-size: var(--t-sm); color: var(--ink-2); max-height: 200px; overflow-y: auto; white-space: pre-wrap; }
 
 /* ---------- Materials page: library tree, recipe editor, keypad inspector ---------- */
@@ -705,8 +721,8 @@ body.osk-open .app { padding-bottom: 0; }
 .fld.big .box b { font-size: var(--t-xl); letter-spacing: -.02em; }
 .fields .wide { grid-column: 1 / -1; }
 .box.static { cursor: default; background: var(--panel); }
-.box.static b { font: 600 var(--t-lg) var(--font); color: var(--ink-2); }
-.fld.big .box.static b { font-size: var(--t-xl); }
+.box.static b { font: 600 var(--t-lg) var(--font); color: var(--ink-2); white-space: normal; }
+.fld.big .box.static b { font-size: var(--t-lg); letter-spacing: 0; }
 .chip.warn { border-color: var(--warn); color: #7a4c05; background: var(--warn-soft); }
 .chip.warn.on { background: var(--warn); border-color: var(--warn); color: #fff; }
 .setup-strip { display: flex; align-items: center; gap: 24px; min-height: 52px; padding: 8px 22px; border-top: 1px solid var(--line); font-size: var(--t-sm); color: var(--ink-3); }
@@ -757,8 +773,8 @@ body.osk-open .app { padding-bottom: 0; }
 .sheet-body .curve { display: flex; flex-direction: column; gap: 8px; }
 
 /* ---------- Picking on the drawing, order labels, bridges ---------- */
-.pick-bar { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; padding: 6px 8px 6px 14px; border-radius: 14px; background: var(--panel); color: var(--ink); border: 1px solid var(--accent); box-shadow: var(--shadow); z-index: 6; font-weight: 600; white-space: nowrap; }
-.pick-bar .btn { min-height: 44px; padding: 0 12px; }
+.pick-bar { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; padding: 6px 8px 6px 14px; border-radius: 14px; background: var(--panel); color: var(--ink); border: 1px solid var(--accent); box-shadow: var(--shadow); z-index: 6; font-weight: 600; width: max-content; max-width: calc(100% - 16px); }
+.pick-bar .btn { flex: none; min-height: 44px; padding: 0 12px; }
 .order-label { font-family: var(--font); font-weight: 700; fill: var(--accent); paint-order: stroke; stroke: var(--panel); stroke-width: 0.6px; }
 .mark.bridge { fill: none; stroke: #8f52c5; stroke-width: 2.5; }
 

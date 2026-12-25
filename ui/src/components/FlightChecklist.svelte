@@ -10,6 +10,7 @@
   import { server } from '../stores/server.svelte';
   import { ui } from '../stores/ui.svelte';
   import { explain } from '../lib/format';
+  import { jobLabel } from '../lib/coupon-labels';
   import type { CheckAction, PreflightReview, PostflightReview } from '../api';
   import { actionName, checkText, holdKind, movesMachine } from '../lib/preflight';
   import { setChecklist } from '../lib/checklist-toggle';
@@ -140,7 +141,7 @@
 
 <Modal {title} dismissable={!submitting && !busy} onclose={() => { if (!submitting) close(); }}>
   {#snippet actions()}<button class="btn btn-ghost" disabled={submitting || busy} onclick={turnOff}>{t("Turn off")}</button><button class="btn btn-ghost" aria-label={t('Edit {0}', t(title))} disabled={submitting || busy || loading} onclick={edit}>{t("Edit")}</button>{/snippet}
-  <div class="preflight-progress"><span>{postflight ? postflight.notice.name : preflight?.intent === 'resume' ? t("Before resuming") : preflight?.dry_run ? t('Dry run · laser off') : t('Machine and material')}</span><strong>{done} / {total}</strong></div>
+  <div class="preflight-progress"><span>{postflight ? jobLabel(postflight.notice.name) : preflight?.intent === 'resume' ? t("Before resuming") : preflight?.dry_run ? t('Dry run · laser off') : t('Machine and material')}</span><strong>{done} / {total}</strong></div>
   <div class="preflight-checks">
     {#each review.steps as step, i}
       <div class="preflight-check" class:checked={allChecked.includes(i)} class:motion={movesMachine(step.action)}>

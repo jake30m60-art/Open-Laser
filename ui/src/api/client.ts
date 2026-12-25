@@ -316,7 +316,7 @@ export const api = {
   /** Moves shapes between layers, names a layer, or chooses how a layer is cut; one undo step. */
   changeLayers: (change: LayerChange, revision?: number) => draftPost('/api/draft/layers', change, revision),
   /** Divides a job longer than the table into sections, or says how far the sheet under way has got. */
-  changeSections: (change: SectionsChange) => draftPost('/api/draft/sections', change),
+  changeSections: (change: SectionsChange, revision?: number) => draftPost('/api/draft/sections', change, revision),
   /** Moves, turns or mirrors placed contours by `matrix`, applied after what they have; `null` puts them back. */
   transform: (contours: number[], matrix: Transform | null, revision?: number) => draftPost('/api/draft/transform', { contours, matrix }, revision),
   /** Puts drawing contours on the sheet as one more copy; their indices. */
@@ -326,8 +326,8 @@ export const api = {
   /** Clears the sheet: nothing is open afterwards, saved jobs and parts stay. */
   closeDraft: (revision: number) => del(`/api/draft?revision=${revision}`),
   group: (contours: number[], together: boolean) => draftPost(together ? '/api/draft/group' : '/api/draft/ungroup', { contours }),
-  undo: () => draftPost('/api/draft/undo'),
-  redo: () => draftPost('/api/draft/redo'),
+  undo: (steps = 1) => draftPost('/api/draft/undo', { steps }),
+  redo: (steps = 1) => draftPost('/api/draft/redo', { steps }),
   /** A tap on the drawing snapped to a contour within `tolerance` millimetres, or `null`. */
   pick: (point: [number, number], tolerance: number, bridging: boolean, revision: number, features?: Features) =>
     post<{ ok: true; pick: PickView | null; revision: number }>(`/api/draft/pick?revision=${revision}`, { point, tolerance, bridging, features }),

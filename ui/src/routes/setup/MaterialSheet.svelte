@@ -14,6 +14,7 @@
   import { isEngraving } from '../../lib/engraving';
   import { gasLabel } from '../../lib/gas-names';
   import { layerLabel } from '../../lib/drawing-layers';
+  import { recipeDetail } from '../../lib/recipe-choice';
   import type { RecipeView } from '../../api';
 
   // `layer`: the layer chosen under the material; with more than one layer
@@ -64,7 +65,7 @@
         <button class:on={!engraving} aria-pressed={!engraving} onclick={() => (process = 'cut')}>{t("Cutting")}</button>
         <button class:on={engraving} aria-pressed={engraving} onclick={() => (process = 'engrave')}>{t("Engraving")}</button>
       </div>
-      {#if recent.length}<h3>{tl("Recent")}</h3><div class="recent">{#each recent as r}<button class="chip" class:on={pick?.id === r.id} onclick={() => choose(r)}>{recipeLabel(r)}</button>{/each}</div>{/if}
+      {#if recent.length}<h3>{tl("Recent")}</h3><div class="recent">{#each recent as r}<button class="chip" class:on={pick?.id === r.id} onclick={() => choose(r)}>{[recipeLabel(r), recipeDetail(r, recipes)].filter(Boolean).join(' · ')}</button>{/each}</div>{/if}
       <h3 style="margin-top:6px">{t("All materials")}</h3>
       {#each materials as m}
         {@const picture = pictureOf(m.name, m.recipes.find((r) => r.photo)?.photo)}
@@ -86,7 +87,7 @@
         {#if !engraving}<div class="field"><h3>{tl("Thickness")}</h3><div class="chips">{#each thicknesses as t}<button
           class="chip" class:on={t === pick.thickness_mm} onclick={() => choose(group.find((r) => r.thickness_mm === t)!)}
         >{quantity(t, 'mm')}</button>{/each}</div></div>{/if}
-        <div class="field"><h3>{t("Assist gas")}</h3><div class="chips">{#each gases as r}<button class="chip" class:on={r.id === pick.id} onclick={() => choose(r)}>{gasLabel(r.gas)}</button>{/each}</div></div>
+        <div class="field"><h3>{t("Assist gas")}</h3><div class="chips">{#each gases as r}<button class="chip" class:on={r.id === pick.id} onclick={() => choose(r)}>{gasLabel(r.gas)}{#if recipeDetail(r, group)}<small>{recipeDetail(r, group)}</small>{/if}</button>{/each}</div></div>
         <MaterialSummary source={pick} variant="compact" />
         <button class="btn btn-primary lg block" onclick={use}>{t('Use {0}', engraving ? materialLabel(pick.name) : `${materialLabel(pick.name)} ${quantity(pick.thickness_mm, 'mm')}`)}</button>
         <button class="link" onclick={() => { onclose(); ui.selectedRecipe = pick!.id; ui.tab = 'materials'; }}>{tl("Edit recipes in the library")}</button>
@@ -98,4 +99,6 @@
 <style>
   .process { margin-bottom: 10px; }
   .process button { flex: 1; }
+  .chip small { display: block; font-size: var(--t-sm); font-weight: 600; opacity: .85; }
+  .chip:has(small) { padding-block: 6px; text-align: left; }
 </style>

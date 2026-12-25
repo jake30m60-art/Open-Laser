@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { t } from '../i18n/index';
+  import { region, t } from '../i18n/index';
 
   import { onMount } from 'svelte';
   import Modal from './Modal.svelte';
@@ -12,7 +12,7 @@
   let error = $state('');
   async function load(): Promise<void> { try { history = await api.editHistory(); } catch (e) { error = explain(e); } }
   onMount(() => { void load(); });
-  const editTime = (at: number): string => new Date(at * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const editTime = (at: number): string => new Date(at * 1000).toLocaleString(region(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   async function step(back: boolean): Promise<void> {
     if (!history || busy) return;
     busy = true; error = '';

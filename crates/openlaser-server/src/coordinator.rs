@@ -85,6 +85,8 @@ pub struct Held {
     pub sheet_offset: [f64; 2],
     /// The exact dispatched program view and physical pass identities.
     pub view: Arc<crate::document::Compiled>,
+    /// The section of a divided job it cuts.
+    pub section: Option<Arc<crate::sections::CutSection>>,
 }
 
 /// The coordinator: the one owner of the server's state. It holds the
@@ -94,6 +96,8 @@ pub struct Held {
 /// transactions; slow work runs off the lock and checks back in.
 pub struct Coordinator {
     pub(crate) alignment: crate::alignment::Session,
+    /// The section being cut, or left by a stopped run that can go on.
+    pub(crate) cut_section: Option<crate::sections::CutSection>,
     pub(crate) sheet_store: crate::stock_store::Store,
     pub(crate) sheet_persistence_error: Option<String>,
     pub(crate) completed_sheet: Option<String>,
@@ -288,11 +292,7 @@ impl Coordinator {
         reason = "one constructor keeps the coordinator's owned state and startup tasks together"
     )]
     pub fn start(config: Config) -> std::result::Result<Shared, String> {
-        let mut library = Library::open(&config.data_dir).map_err(|e| e.to_string())?;
-        let moved = crate::recipes::co2_on_fiber_valve(&mut library);
-        if moved > 0 {
-            tracing::info!(moved, "CO2 recipes moved onto the gas valve fiber cuts with");
-        }
+        let library = Library::open(&config.data_dir).map_err(|e| e.to_string())?;
         for skipped in library.skipped() {
             tracing::warn!(file = %skipped.file, reason = %skipped.reason, "library file left out");
         }
@@ -340,6 +340,7 @@ impl Coordinator {
             scan_offsets,
             cut_run: None,
             calibration_run: None,
+            cut_section: None,
             fonts,
             sketches,
             nesting_task: None,
@@ -505,8 +506,16 @@ impl Coordinator {
                 at: openlaser_library::now(),
             });
         }
+        // A program just started is the machine's before it is taken over
+        // here. Until then it says nothing about the run shown, which is the
+        // one before it.
+        let taking_over = self
+            .operation
+            .is_some_and(|owner| self.execution.as_ref().is_none_or(|e| e.id != owner));
         if let Some(recovery) = &mut self.recovery {
-            recovery.observe(&machine, self.execution.as_deref());
+            if !taking_over {
+                recovery.observe(&machine, self.execution.as_deref());
+            }
             if self
                 .recovery_view
                 .as_ref()
@@ -1154,6 +1163,10 @@ impl Coordinator {
                     return Err(Error::Request("the source recipe is for the other laser".into()));
                 }
                 let mut copy = source.clone();
+                // Calibrated was what the source is for, not what it is copied to.
+                if copy.name != new.name || (copy.thickness_mm - new.thickness_mm).abs() > 1e-6 {
+                    copy.attributes.remove(crate::cut_calibration::CALIBRATED);
+                }
                 if copy.name != new.name {
                     copy.photo = None;
                 }
@@ -1170,8 +1183,12 @@ impl Coordinator {
             if gas > crate::gas::MAX_GAS_SELECTOR {
                 return Err(Error::Request("the gas selection is 0 to 5".into()));
             }
-            recipe.attributes.insert("CutGasType".into(), gas.to_string());
-            recipe.gas = recipes::gas_name(&gas.to_string());
+            let gas = gas.to_string();
+            if recipe.attributes.get("CutGasType") != Some(&gas) {
+                recipe.attributes.remove(crate::cut_calibration::CALIBRATED);
+            }
+            recipe.gas = recipes::gas_name(&gas);
+            recipe.attributes.insert("CutGasType".into(), gas);
         }
         let recipe = self.library.add_recipe(recipe)?;
         self.library_changed();
@@ -1384,6 +1401,9 @@ impl Coordinator {
     /// for the operator to tune.
     pub fn duplicate_recipe(&mut self, id: &Id, thickness_mm: f64) -> Result<RecipeView> {
         let mut copy = self.library.recipe(id)?.clone();
+        if (copy.thickness_mm - thickness_mm).abs() > 1e-6 {
+            copy.attributes.remove(crate::cut_calibration::CALIBRATED);
+        }
         copy.thickness_mm = thickness_mm;
         copy.source_sha256 = None;
         copy.file_name = None;
@@ -1588,8 +1608,9 @@ impl Coordinator {
     /// Opens a saved job as the draft, with the edits not saved yet.
     pub fn open_job(&mut self, id: &Id) -> Result<()> {
         let saved = self.saved_draft(id)?;
-        self.leave_draft();
-        let draft = self.retained(&format!("job-{id}"))?.unwrap_or(saved);
+        let key = format!("job-{id}");
+        self.leave_draft(&key);
+        let draft = self.retained(&key)?.unwrap_or(saved);
         self.opened_another_draft();
         self.draft = Some(draft);
         self.reprepare();
@@ -1600,8 +1621,9 @@ impl Coordinator {
     /// true when there were any.
     pub fn open_saved_job(&mut self, id: &Id) -> Result<bool> {
         let mut draft = self.saved_draft(id)?;
-        self.leave_draft();
-        let left = self.retained(&format!("job-{id}")).unwrap_or_else(|error| {
+        let key = format!("job-{id}");
+        self.leave_draft(&key);
+        let left = self.retained(&key).unwrap_or_else(|error| {
             tracing::warn!(%id, %error, "the unsaved edits of a job cannot be brought back");
             None
         });
@@ -1641,6 +1663,7 @@ impl Coordinator {
         draft.current.sheet_angle_deg = job.sheet_angle_deg;
         draft.current.preflight = job.preflight.clone();
         draft.current.nesting.clone_from(&job.nesting);
+        draft.current.sections.clone_from(&job.sections);
         draft.current.correction.clone_from(&job.correction);
         draft.calibration = job.calibration;
         draft.current.feature_source =
@@ -1709,6 +1732,11 @@ impl Coordinator {
                     choice.recipe = None;
                 }
             }
+        }
+        // How often each contour is cut suits what it was chosen for: three
+        // passes for thick acrylic would burn the sheet of steel after it.
+        if draft.current.recipe.as_ref().is_some_and(|before| !same_sheet(before, &recipe)) {
+            draft.current.features.passes = None;
         }
         draft.current.recipe = Some(recipe);
         draft.current.film = film;
@@ -1786,7 +1814,8 @@ impl Coordinator {
         if contours.iter().any(|&i| i >= draft.current.placed.len()) {
             return Err(Error::Request("no such contour".into()));
         }
-        draft.transform(contours, matrix)?;
+        self.not_cut_yet(contours, matrix)?;
+        self.draft_mut()?.transform(contours, matrix)?;
         self.reprepare();
         Ok(())
     }
@@ -1914,6 +1943,18 @@ impl Coordinator {
         self.step(false)
     }
 
+    /// Goes back or forward through `count` edits, as far as there are any:
+    /// presses made while the one before was worked out arrive together.
+    pub fn steps(&mut self, back: bool, count: u32) -> Result<()> {
+        self.step(back)?;
+        for _ in 1..count {
+            if self.step(back).is_err() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// Steps through the history, attaching the parts' drawing when the
     /// step changes them; a step whose parts no longer fit is taken back.
     fn step(&mut self, back: bool) -> Result<()> {
@@ -1969,17 +2010,17 @@ impl Coordinator {
         }
         self.not_by_crosses()?;
         let draft = self.draft_mut()?;
-        let bounds = crate::placement::reference_bounds(draft)
-            .ok_or_else(|| Error::Refused("nothing prepared".into()))?;
+        if crate::placement::reference_bounds(draft).is_none() {
+            return Err(Error::Refused("nothing prepared".into()));
+        }
+        draft.remember();
         // A chosen anchor replaces a picked point; without one the origin
         // keeps standing for what it stood for.
-        let point = if anchor.is_some() { None } else { draft.current.origin_point };
-        let anchor = anchor.unwrap_or(draft.current.anchor);
-        let dock = point.unwrap_or_else(|| anchor.on(bounds.min.into(), bounds.max.into()));
-        draft.remember();
-        draft.current.anchor = anchor;
-        draft.current.origin_point = point;
-        draft.current.sheet_offset = Some([origin[0] - dock[0], origin[1] - dock[1]]);
+        if let Some(anchor) = anchor {
+            draft.current.anchor = anchor;
+            draft.current.origin_point = None;
+        }
+        draft.place_anchor_at(origin)?;
         draft.current.placement = Some(openlaser_library::placement::Placement::Fixed { origin });
         if draft.current.correction.is_some() {
             draft.compiled = None;
@@ -2405,6 +2446,10 @@ fn changed() -> Error {
     Error::Refused("the draft changed; refresh the edit or pick".into())
 }
 
+/// How near to the sheet's edge a cross or a lead at a boundary may come, in
+/// millimetres.
+const LEAST_MARGIN: f64 = 1.;
+
 /// Refuses a compiled job of a nested draft whose cutting moves leave the
 /// stock or cross material already removed, checked where the head will
 /// really go: after the bed correction, when one applies.
@@ -2412,18 +2457,27 @@ fn check_within_stock(draft: &Draft, compiled: &draft::CompiledJob) -> Result<()
     let Some(nesting) = &crate::nesting::placed_nesting(draft) else { return Ok(()) };
     let stock = crate::nesting::stock(draft.drawing()?, nesting)?;
     let physical = physical_cuts(draft, compiled)?;
-    openlaser_nest::check_region_polylines(
-        &stock,
-        crate::nesting::cutouts(nesting),
-        physical.iter().map(Vec::as_slice),
-        nesting.margin(),
-    )
-    .map_err(|e| Error::Refused(e.to_string()))
+    let (beside, cuts): (Vec<_>, Vec<_>) =
+        physical.iter().map(Vec::as_slice).partition(|points| draft.by_the_boundary(points));
+    let margin = nesting.margin();
+    // The crosses and the leads where a contour is divided lie in the strip
+    // the margin leaves free: they only have to stay on the sheet.
+    for (paths, margin) in [(cuts, margin), (beside, margin.min(LEAST_MARGIN))] {
+        openlaser_nest::check_region_polylines(
+            &stock,
+            crate::nesting::cutouts(nesting),
+            paths,
+            margin,
+        )
+        .map_err(|e| Error::Refused(e.to_string()))?;
+    }
+    Ok(())
 }
 
 /// The compiled cutting moves (not travel) in drawing coordinates, moved
-/// as the bed correction moves them once the sheet is placed. A calibration
-/// job and an unplaced sheet are not corrected.
+/// as the bed correction moves them once the sheet is placed, and turned
+/// back with a sheet lying at an angle, which the drawing shows square. A
+/// calibration job and an unplaced sheet are not corrected.
 fn physical_cuts(draft: &Draft, compiled: &draft::CompiledJob) -> Result<Vec<Vec<[f64; 2]>>> {
     use openlaser_core::geometry::Point;
     let map = draft
@@ -2435,15 +2489,18 @@ fn physical_cuts(draft: &Draft, compiled: &draft::CompiledJob) -> Result<Vec<Vec
         .transpose()
         .map_err(|e| Error::Refused(e.to_string()))?;
     let offset = Point::from(draft.current.sheet_offset.unwrap_or([0., 0.]));
-    let corrected = |p: &[f64; 2]| -> [f64; 2] {
-        map.as_ref().map_or(*p, |map| (map.forward(Point::from(*p) + offset) - offset).into())
+    let back = sheet_turn(&draft.current).map(|turn| turn.matrix().inverse());
+    let on_the_sheet = |p: &[f64; 2]| -> [f64; 2] {
+        let p = Point::from(*p);
+        let p = map.as_ref().map_or(p, |map| map.forward(p + offset) - offset);
+        back.as_ref().map_or(p, |back| back.apply(p)).into()
     };
     Ok(compiled
         .view
         .moves
         .iter()
         .filter(|m| m.kind != crate::document::PathKind::Travel)
-        .map(|m| m.points.iter().map(corrected).collect())
+        .map(|m| m.points.iter().map(on_the_sheet).collect())
         .collect())
 }
 
@@ -2663,6 +2720,14 @@ pub fn draft_view(coordinator: &Coordinator) -> Option<DraftView> {
     coordinator.draft_view.as_deref().cloned()
 }
 
+/// Whether two recipes cut the same material as thick with the same laser. A
+/// calibrated copy is named after the recipe it came from; the gas may differ.
+fn same_sheet(a: &openlaser_library::Recipe, b: &openlaser_library::Recipe) -> bool {
+    a.laser == b.laser
+        && (a.thickness_mm - b.thickness_mm).abs() < 1e-6
+        && (a.name.starts_with(&b.name) || b.name.starts_with(&a.name))
+}
+
 /// A material's remembered machining over this job: its leads, joints,
 /// cooling, kerf, start policy, seam and order come along; the job's own
 /// layers, which contour lies on which, picked places, bridges, selections
@@ -2710,23 +2775,27 @@ fn turned_with_sheet(
     current: &draft::Snapshot,
     prepared: Arc<draft::Prepared>,
 ) -> Arc<draft::Prepared> {
-    let (Some(angle), Some(corner)) = (current.sheet_angle_deg, current.sheet_corner) else {
-        return prepared;
-    };
-    if angle == 0. {
-        return prepared;
+    match sheet_turn(current) {
+        Some(pose) => Arc::new(crate::alignment::geometry::prepare(&prepared, pose)),
+        None => prepared,
     }
+}
+
+/// The turn of a sheet lying at an angle, about its corner, in drawing
+/// coordinates.
+fn sheet_turn(current: &draft::Snapshot) -> Option<crate::alignment::geometry::Pose> {
+    let angle = current.sheet_angle_deg.filter(|angle| *angle != 0.)?;
+    let corner = current.sheet_corner?;
     // The corner in drawing coordinates: the machine adds the sheet offset.
     let offset = current.sheet_offset.unwrap_or([0., 0.]);
     let pivot = [corner[0] - offset[0], corner[1] - offset[1]];
     let radians = angle.to_radians();
     let (sin, cos) = radians.sin_cos();
-    let pose = crate::alignment::geometry::Pose {
+    Some(crate::alignment::geometry::Pose {
         translation: [
             pivot[0] - (cos * pivot[0] - sin * pivot[1]),
             pivot[1] - (sin * pivot[0] + cos * pivot[1]),
         ],
         angle: radians,
-    };
-    Arc::new(crate::alignment::geometry::prepare(&prepared, pose))
+    })
 }

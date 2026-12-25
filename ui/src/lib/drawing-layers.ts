@@ -3,14 +3,30 @@
 // layer table, so editing it is a features edit like any other.
 import { t } from '../i18n/index';
 import type { DraftLayer, Features, Fill, Layer, Machining } from '../api';
+import { couponLayer } from './coupon-labels';
 
 /** The layer that holds the plain cuts of several of the file's layers:
  *  `CUTS` in the server's layers.rs. */
 export const CUTS = 'Cut';
 
-/** What the screens call a layer: by its name in the file, or that of the
- *  cuts put together in the operator's language. */
-export const layerLabel = (name: string): string => (name === CUTS ? t('Cut contours') : name === 'Engraving' ? t('Engraving') : name);
+/** What the screens call a layer: by its name in the file, or in the
+ *  operator's language when OpenLaser named it: the cuts put together, an
+ *  engraving layer, a calibration test's cut. */
+export function layerLabel(name: string): string {
+  if (name === CUTS) return t('Cut contours');
+  const engraving = name.match(/^(?:Engraving( \d+)?|Gravur( \d+))$/);
+  if (engraving) return `${t('Engraving')}${engraving[1] ?? engraving[2] ?? ''}`;
+  return couponLayer(name) ?? name;
+}
+
+/** A name for one more engraving layer: "Engraving 2". */
+export function newEngravingLayer(layers: ReadonlyArray<{ name: string }>): string {
+  const names = new Set(layers.map((l) => l.name));
+  const named = (number: number) => `${t('Engraving')} ${number}`;
+  let number = 1;
+  while (names.has(named(number))) number++;
+  return named(number);
+}
 
 /** Whether a layer's name says it is folded along or engraved: cut through,
  *  it deserves a second look. */

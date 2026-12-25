@@ -44,7 +44,7 @@ impl Coordinator {
         draft.current.features.leads =
             self.last_features.as_ref().and_then(|l| l.features.leads.clone());
         crate::layers::set_out(&mut draft);
-        self.leave_draft();
+        self.leave_draft("");
         self.opened_another_draft();
         self.draft = Some(draft);
         self.reprepare();

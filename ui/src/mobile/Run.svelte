@@ -10,6 +10,7 @@
   import { server } from '../stores/server.svelte';
   import { ui } from '../stores/ui.svelte';
   import { explain, recipeLabel, seconds } from '../lib/format';
+  import { jobLabel } from '../lib/coupon-labels';
   import { quantity } from '../lib/units.svelte';
   import Preview from './Preview.svelte';
   import FlightChecklist from '../components/FlightChecklist.svelte';
@@ -39,7 +40,7 @@
   const retained = $derived(execution && !execution.frame && original?.id === doc.recovery?.id ? original : null);
   const compiled = $derived(retained?.compiled ?? execution?.compiled ?? draft?.compiled);
   const material = $derived(execution?.material ?? draft?.recipe);
-  const name = $derived(execution?.name ?? (draft?.name || t('Current job')));
+  const name = $derived(jobLabel(execution?.name ?? (draft?.name || t('Current job'))));
   const program = $derived(doc.machine.program);
   const running = $derived(program?.state === 'running' || program?.state === 'finishing');
   const paused = $derived(program?.state === 'held');

@@ -19,14 +19,24 @@ export const COMMON_SHEETS: SheetSize[] = [
   { label: '5 × 10 ft', long: 3048, short: 1524 },
 ];
 
-/** Width and height on the bed: the long side follows the bed's long side. */
-export function oriented(long: number, short: number, bed: { width: number; height: number } | null): [number, number] {
-  return !bed || bed.width >= bed.height ? [long, short] : [short, long];
+/** The travel of the bed in X and Y; nothing is known without a machine. */
+type Bed = { width: number; height: number } | null;
+
+/** Width and height on the bed: the long side follows the bed's long side, or
+ *  Y when the sheet has to be pushed on. */
+export function oriented(long: number, short: number, bed: Bed): [number, number] {
+  const along: [number, number] = !bed || bed.width >= bed.height ? [long, short] : [short, long];
+  return !fits(along, bed) && pushes([short, long], bed) ? [short, long] : along;
 }
 
 /** Whether a sheet fits on the bed in its given orientation. */
-export const fits = ([width, height]: [number, number], bed: { width: number; height: number } | null): boolean =>
+export const fits = ([width, height]: [number, number], bed: Bed): boolean =>
   !bed || (width <= bed.width + 1e-6 && height <= bed.height + 1e-6);
+
+/** Whether a sheet is too long for the bed but narrow enough to be pushed on
+ *  along Y: Large format cuts its job in sections. */
+export const pushes = ([width, height]: [number, number], bed: Bed): boolean =>
+  !!bed && width <= bed.width + 1e-6 && height > bed.height + 1e-6;
 
 /** A sheet side the way stock is sold: whole millimetres, or inches to 0.01. */
 export const side = (mm: number): string =>

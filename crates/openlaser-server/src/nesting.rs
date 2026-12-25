@@ -542,6 +542,7 @@ pub async fn start(shared: &Shared, revision: u64, request: NestRequest) -> Resu
     let revision = {
         let mut c = shared.lock().await;
         c.check_draft(revision)?;
+        c.not_under_way()?;
         let draft =
             c.draft.as_ref().ok_or_else(|| Error::Refused("open a drawing first".into()))?;
         let together: Vec<usize> = draft
@@ -839,6 +840,7 @@ pub async fn apply(shared: &Shared, id: u64) -> Result<()> {
     let mut c = shared.lock().await;
     let task = task(&c, id)?;
     c.check_draft(task.revision)?;
+    c.not_under_way()?;
     if task.cancel.load(Ordering::Relaxed) {
         return Err(Error::Refused("nesting was cancelled".into()));
     }

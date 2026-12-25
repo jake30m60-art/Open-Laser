@@ -12,6 +12,8 @@
   import { ui } from '../../stores/ui.svelte';
   import { osk } from '../../lib/osk.svelte';
   import { explain, plural } from '../../lib/format';
+  import { frameOf } from '../../lib/frame';
+  import { crossRoom, tableFit } from '../../lib/sections';
   let { selectedContours, onselectall }: { selectedContours: number[]; onselectall: () => void } = $props();
   const draft = $derived(server.doc!.draft!);
   const effectiveSelection = $derived(selectedContours.length ? selectedContours : draft.groups.length === 1 ? draft.groups[0]! : []);
@@ -54,6 +56,17 @@
   /** The operator's own list once they change it. */
   let chosen = $state<StockSource[] | null>(null);
   const plan = $derived(current(chosen ?? own, library.stock, library.remnants));
+  /** A sheet longer than the table is cut in sections, and their crosses need
+   *  a free strip at its sides. */
+  const outsize = $derived.by(() => {
+    const { bed } = frameOf(server.doc!);
+    return !!bed && plan.some((source) => {
+      const size = source.kind === 'sheet' ? source : source.kind === 'stock' ? library.stock.find((i) => i.id === source.id) : null;
+      const [x, y] = !size ? [0, 0] : 'width_mm' in size ? [size.width_mm, size.height_mm] : [size.width, size.height];
+      return ['divide', 'turn-divide'].includes(tableFit([x, y], [bed.maxX - bed.minX, bed.maxY - bed.minY]));
+    });
+  });
+  const crossMargin = crossRoom();
   /** The chosen sheets filled up: the operator picks the next. */
   const full = $derived(!!result && !result.running && result.needs_sheets && !stale);
   const more = $derived(oneMore(plan.at(-1), library.stock));
@@ -336,6 +349,12 @@
         <strong>{measure(settings.margin, 'mm')}</strong>
       </button>
     </div>
+    {#if outsize && settings.margin < crossMargin}
+      <div class="notice warn crosses">
+        <span>{t("Larger than the table: Large format engraves its crosses at the sides of the sheet and needs {0} edge margin for them.", measure(crossMargin, 'mm'))}</span>
+        <button class="btn btn-ghost" onclick={() => { settings.margin = crossMargin; invalidate(); }}>{t("Set {0} edge margin", measure(crossMargin, 'mm'))}</button>
+      </div>
+    {/if}
     {#if flush}
       <label class="common">
         <input type="checkbox" bind:checked={commonEdges} onchange={invalidate} />
@@ -369,9 +388,7 @@
       <small class="nest-note">{t("Large quantities are laid out in rows and columns at once; the search time is for the rest.")}</small>
     </details>
   </fieldset>
-  {#if stale}<p class="error">{t("The drawing changed. Preview again.")}</p>{/if}
 {/if}
-{#if error}<p class="error" role="alert">{error}</p>{/if}
 <details class="credits">
   <summary>{t("Powered by Sparrow · credits")}</summary>
   <p><a href="https://github.com/JeroenGar/sparrow" target="_blank" rel="noreferrer">{t("Sparrow")}</a> {t("and")}
@@ -380,6 +397,10 @@
     <a href="/licenses/jagua-rs-MPL-2.0.txt" target="_blank" rel="noreferrer">{t("MPL-2.0")}</a>.</p>
 </details>
 </div>
+<!-- Beside the button that was pressed, wherever the options are scrolled to. -->
+{#if error || (stale && !ready && !result?.running)}
+  <p class="error" role="alert">{error || t("The drawing changed. Preview again.")}</p>
+{/if}
 {#if ready && result}
   <div class="nest-actions">
     <button class="btn btn-primary lg block primary" disabled={busy} onclick={apply}>{t("Use this layout")}</button>
@@ -419,6 +440,7 @@
   .full span { font-size:var(--t-sm); color:var(--ink-2); line-height:1.5; }
   .quantity { display:flex; align-items:center; justify-content:space-between; gap:16px; margin:24px 0; font-size:var(--t-sm); } .quantity small { display:block; font-size:var(--t-sm); color:var(--ink-3); margin-top:7px; line-height:1.6; }
   .number { min-width:76px; min-height:58px; border:1px solid var(--line); background:var(--panel-2); color:var(--ink); font-size:var(--t-xl); border-radius:10px; cursor:pointer; }
+  .crosses { display:grid; gap:10px; margin-top:12px; }
   .distances, .rotations { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
   .value, .rotations button { border:1px solid var(--line); border-radius:9px; background:var(--panel-2); color:var(--ink); text-align:left; padding:15px; cursor:pointer; min-height:74px; }
   .value span { display:block; color:var(--ink-3); font-size:var(--t-sm); margin-bottom:10px; }
@@ -451,7 +473,7 @@
   .bar.working span::after { content:''; position:absolute; inset:0; background:linear-gradient(90deg, transparent, rgba(255,255,255,.45), transparent); transform:translateX(-100%); animation:sheen 1.4s ease-in-out infinite; }
   @keyframes sheen { to { transform:translateX(100%); } }
   @media (prefers-reduced-motion: reduce) { .bar.working span::after { animation:none; } }
-  .error { color:var(--warn); padding:14px 0; font-size:var(--t-sm); line-height:1.65; }
+  .error { flex-shrink:0; margin:0; padding:10px 14px; border-radius:9px; background:var(--warn-soft); color:var(--warn); font-size:var(--t-sm); line-height:1.65; }
   .pick-hint { font-size:var(--t-sm); color:var(--accent); line-height:1.7; }
   .pick-hint button { min-height:44px; width:100%; margin-top:7px; }
   .credits { margin-top:22px; color:var(--ink-3); font-size:var(--t-sm); line-height:1.7; } .credits summary { cursor:pointer; padding:10px 0; } .credits a { color:inherit; text-decoration:underline; }

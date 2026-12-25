@@ -126,6 +126,12 @@ async fn bundled_metals_preserve_source_values_and_setup_edits_survive_restart()
         assert_eq!(edited.attributes["OpenLaserManualFocus"], "-4");
         assert_eq!(edited.attributes["CutFocusPos"], "0");
         assert!(!doc.library.recipes.iter().any(|r| r.id == removed_id));
+        // CO2 blows the air its files name, also after a restart: on these
+        // machines the valve fiber cuts with may hold nitrogen, or nothing.
+        let co2: Vec<_> =
+            doc.library.recipes.iter().filter(|r| r.laser == LaserMode::Co2).collect();
+        assert_eq!(co2.len(), 5);
+        assert!(co2.iter().all(|r| r.attributes["CutGasType"] == "3"));
     }
     openlaser_server::shutdown(&reopened).await.unwrap();
 }

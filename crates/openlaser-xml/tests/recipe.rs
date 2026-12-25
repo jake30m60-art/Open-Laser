@@ -187,6 +187,25 @@ fn borrowed_recipe_overlay_matches_import_and_rejects_duplicate_defaults() {
     ));
 }
 
+/// A recipe edited here keeps one name for a stage's duration; the machine's
+/// bank still holds its own value under all three. The recipe's counts.
+#[test]
+fn a_recipe_duration_replaces_the_machine_value_under_every_name() {
+    let xml = process_xml(&json!({"kind": 2})).replace(
+        "DrillDelay0='7' GradualTime0='7'",
+        "DrillDelay0='1000' GradualTime0='1000' FocusGradualTime0='1000'",
+    );
+    let source = bundle(&xml);
+    let duration = |overlay: &[(&str, &str)]| {
+        let overlay = overlay.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect();
+        recipe::bind_overlay(&source, request(LaserMode::Fiber, false, false), &overlay)
+            .map(|s| s.pierce[0].duration_ms)
+    };
+    assert_eq!(duration(&[("DrillDelay0", "755")]).unwrap(), 755);
+    assert_eq!(duration(&[("CutSpeed", "20")]).unwrap(), 1000);
+    assert!(duration(&[("DrillDelay0", "755"), ("GradualTime0", "700")]).is_err());
+}
+
 /// One process capture's recipe, as the compiler's golden tests build it.
 /// The CO2 bank of the same template: secondary PWM with contour control,
 /// the fiber's gas valves, the CO2 laser output, the duty as power, and the head still on.

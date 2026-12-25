@@ -45,14 +45,32 @@ const MARK_KEYS: [&str; 7] =
     ["CutSpeed", "CutPower", "CutDuty", "CutPeakCurrent", "CutFreq", "CutHeight", "CutAirPressure"];
 /// What the crosses take from the job they are engraved with, so nothing
 /// is changed over on the machine for them.
-const JOB_KEYS: [&str; 6] = [
+const JOB_KEYS: [&str; 5] = [
     "CutGasType",
-    crate::recipes::CO2_VALVE_MARK,
     crate::recipes::setup::NOZZLE_DIAMETER,
     crate::recipes::setup::NOZZLE_TYPE,
     crate::recipes::setup::FOCUS,
     crate::recipes::setup::LENS,
 ];
+
+/// The section a run cuts and how its job goes on once it is cut, fixed when
+/// the run starts: by its end another job may be open, or this one changed.
+#[derive(Clone, Debug)]
+pub struct CutSection {
+    /// The job's working copy.
+    pub(crate) key: String,
+    /// All of the section is cut, not only a selection.
+    whole: bool,
+    /// How many sections there are.
+    count: usize,
+    /// The division and its progress once the section is cut.
+    sections: Sections,
+    /// Where the sheet is expected then.
+    sheet_offset: Option<[f64; 2]>,
+    sheet_corner: Option<[f64; 2]>,
+    sheet_angle_deg: Option<f64>,
+    placement: Option<Placement>,
+}
 
 /// One section, for the screen.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(export))]
@@ -295,11 +313,9 @@ fn refused(reason: impl Into<String>) -> Error {
 pub(crate) fn options(draft: &Draft, sections: &Sections) -> Options {
     let travel = draft.travel.unwrap_or(DEFAULT_TRAVEL);
     let reach = |axis: usize| travel[axis][1] - travel[axis][0] - 2. * TRAVEL_MARGIN;
-    // The crosses keep the margin every cut keeps to the sheet's edge.
-    let margin =
-        draft.current.nesting.as_ref().map_or(0., openlaser_core::nesting::Nesting::margin);
-    let by = Point::new(margin, margin);
-    let sheet = draft.stock_bounds().map(|b| Bounds { min: b.min + by, max: b.max - by });
+    // The margin is for what is cut. The crosses are only engraved, and the
+    // strip it leaves free beside a full sheet is their place.
+    let sheet = draft.stock_bounds();
     let lead = draft
         .current
         .features
@@ -449,6 +465,12 @@ fn plain_mark(job: &Recipe) -> Recipe {
     recipe
 }
 
+/// Where the first `cut` sections end along Y: everything lies below the
+/// end of the last one.
+fn end_of(boundaries: &[f64], cut: usize) -> f64 {
+    boundaries.get(cut.max(1) - 1).copied().unwrap_or(f64::INFINITY)
+}
+
 impl Draft {
     /// How many sections the job has, as last worked out.
     fn section_count(&self) -> usize {
@@ -518,25 +540,96 @@ impl Draft {
         self.current.sheet_corner =
             stock.map(|stock| [stock.min.x + offset[0], stock.min.y + offset[1]]);
         self.current.sheet_angle_deg = None;
+        self.keep_place();
+    }
+
+    /// The origin follows from where the sheet lies.
+    pub(crate) fn keep_place(&mut self) {
+        if let Some(origin) = self.origin() {
+            self.current.placement = Some(Placement::Fixed { origin });
+        }
+    }
+
+    /// Takes the sheet to lie `by` farther on.
+    fn shift_sheet(&mut self, by: [f64; 2]) {
+        for at in [&mut self.current.sheet_offset, &mut self.current.sheet_corner] {
+            *at = at.map(|at| [at[0] + by[0], at[1] + by[1]]);
+        }
+        self.keep_place();
+    }
+
+    /// Where both crosses are for the sheet as it is taken to lie.
+    fn crosses(&self) -> Option<[[f64; 2]; 2]> {
+        let (marks, offset) = self.marks_to_find().zip(self.current.sheet_offset)?;
+        Some(marks.map(|m| self.turned([m[0] + offset[0], m[1] + offset[1]], 1.)))
+    }
+
+    /// One cross found tells how far the sheet was pushed: it lies off from
+    /// where it was expected by as much, and so does the other one.
+    fn crosses_off(&self) -> Option<[f64; 2]> {
+        let s = self.current.sections.as_ref().filter(|s| !s.aligned)?;
+        let expected = self.crosses()?;
+        let mut pairs = s.found.iter().zip(expected);
+        pairs.find_map(|(f, at)| f.map(|f| [f[0] - at[0], f[1] - at[1]]))
+    }
+
+    /// Looks for both crosses once more. The sheet still lies about where
+    /// they were found and is not pushed on a second time for that. A cross
+    /// taken where the section would leave the machine was none, unless both
+    /// were taken: then the sheet has been `pushed` on for sure.
+    fn search_again(&mut self, pushed: bool) {
+        let off = self.crosses_off();
+        let Some(s) = &mut self.current.sections else { return };
+        let known = s.aligned;
+        (s.found, s.aligned) = ([None; 2], false);
+        if s.done == 0 {
+            return;
+        }
+        let nothing_new = !known && off.is_none();
+        if nothing_new && s.lies.is_some() {
+            return;
+        }
+        let [x, y] = off.unwrap_or_default();
+        self.shift_sheet([x, y]);
+        let fits = !nothing_new && self.outside_travel().is_none();
+        if !fits {
+            self.shift_sheet([-x, -y]);
+            self.expect_section();
+        }
+        let lies = self.current.sheet_offset.filter(|_| fits || pushed);
+        if let Some(s) = &mut self.current.sections {
+            s.lies = lies;
+        }
+    }
+
+    /// Whether this path of the active section is one that the division adds:
+    /// a line of a cross, or a lead where a contour is divided.
+    pub(crate) fn by_the_boundary(&self, points: &[[f64; 2]]) -> bool {
+        // The bed correction moves a path by a little.
+        const STRAY: f64 = 0.5;
+        let Some((s, worked)) = self.current.sections.as_ref().zip(self.sections_worked.as_ref())
+        else {
+            return false;
+        };
+        let within = |at: f64, by: f64, axis: usize| {
+            points.iter().all(|p| (p[axis] - at).abs() <= by + STRAY)
+        };
+        let half = s.mark_size * 0.5;
+        let marks = worked.views.get(s.active).and_then(|v| v.marks);
+        let Options { overlap, lead, .. } = options(self, s);
+        marks.iter().flatten().any(|at| within(at[0], half, 0) && within(at[1], half, 1))
+            || worked.division.boundaries.iter().any(|y| within(*y, overlap + lead, 1))
     }
 
     pub(crate) fn sections_view(&self) -> Option<SectionsView> {
         let s = self.current.sections.as_ref()?;
         let marks = self.marks_to_find();
-        let targets = marks.zip(self.current.sheet_offset).map(|(marks, offset)| {
-            let at = marks.map(|m| self.turned([m[0] + offset[0], m[1] + offset[1]], 1.));
-            // One cross found tells how far the sheet was pushed: the other
-            // one lies off by as much.
-            let off =
-                s.found.iter().zip(at).find_map(|(f, at)| f.map(|f| [f[0] - at[0], f[1] - at[1]]));
-            match off.filter(|_| !s.aligned) {
-                Some(off) => at.map(|at| [at[0] + off[0], at[1] + off[1]]),
-                None => at,
-            }
-        });
-        let push = s.before.filter(|_| s.active > 0 && !s.aligned).and_then(|before| {
-            self.current.sheet_offset.map(|offset| before.offset[1] - offset[1])
-        });
+        let off = self.crosses_off().unwrap_or_default();
+        let targets = self.crosses().map(|at| at.map(|at| [at[0] + off[0], at[1] + off[1]]));
+        let lay = s.lies.or(s.before.map(|before| before.offset));
+        let push = lay
+            .filter(|_| s.active > 0 && !s.aligned)
+            .and_then(|lay| self.current.sheet_offset.map(|offset| lay[1] - offset[1]));
         let distance_off = match (s.found, marks) {
             ([Some(left), Some(right)], Some(drawn)) => {
                 let drawn = Point::from(drawn[0]).distance(drawn[1].into());
@@ -581,9 +674,15 @@ impl Draft {
         } else if worked.too_long(self.travel.unwrap_or(DEFAULT_TRAVEL)[1]) {
             Some("a section is longer than the machine reaches; move its boundaries")
         } else if s.active + 1 < count && worked.views[s.active].marks.is_none() {
-            Some("there is no room in the waste for the crosses; place them under Large format")
+            Some(
+                "there is no room in the waste for the crosses; leave more edge margin when nesting or make them smaller under Large format",
+            )
         } else if s.active > 0 && !s.aligned {
-            Some("push the sheet on and find both crosses under Large format first")
+            Some(if s.lies.is_some() {
+                "find both crosses under Large format first"
+            } else {
+                "push the sheet on and find both crosses under Large format first"
+            })
         } else if worked.views[s.active].cuts == 0 && self.current.features.only_contours.is_some()
         {
             Some(
@@ -629,6 +728,7 @@ impl Draft {
         });
         let Some(s) = &mut self.current.sections else { return };
         s.before = before;
+        (s.lies, s.left) = (None, false);
         s.done += 1;
         s.active = s.done.min(count - 1);
         s.found = [None; 2];
@@ -636,15 +736,109 @@ impl Draft {
         if s.done < count {
             // Found by the crosses, never taken from the head.
             self.expect_section();
-            if let Some(origin) = self.origin() {
-                self.current.placement = Some(Placement::Fixed { origin });
-            }
             self.capture_epoch = None;
             self.capture_used = false;
         }
     }
 
-    /// Takes the section cut last up again where the sheet lay for it.
+    /// The section a run started now cuts, when the job is divided.
+    pub(crate) fn section_to_cut(&self) -> Option<CutSection> {
+        let count = self.section_count();
+        if count < 2 {
+            return None;
+        }
+        let mut next = self.clone();
+        next.advance_section();
+        let next = next.current;
+        Some(CutSection {
+            key: crate::workspace::key(self),
+            whole: self.current.features.only_contours.is_none(),
+            count,
+            sections: next.sections?,
+            sheet_offset: next.sheet_offset,
+            sheet_corner: next.sheet_corner,
+            sheet_angle_deg: next.sheet_angle_deg,
+            placement: next.placement,
+        })
+    }
+
+    /// Goes on from the section that was cut, whatever was changed while it
+    /// was. False when the job has gone on from it already.
+    fn go_on(&mut self, cut: &CutSection) -> bool {
+        match &mut self.current.sections {
+            Some(s) if s.done + 1 == cut.sections.done => s.keep_progress(&cut.sections),
+            // The division was undone meanwhile, but the sheet is divided.
+            none @ None if cut.sections.done == 1 => *none = Some(cut.sections.clone()),
+            _ => return false,
+        }
+        self.current.sheet_offset = cut.sheet_offset;
+        self.current.sheet_corner = cut.sheet_corner;
+        self.current.sheet_angle_deg = cut.sheet_angle_deg;
+        self.current.placement.clone_from(&cut.placement);
+        if cut.sections.done < cut.count {
+            self.capture_epoch = None;
+            self.capture_used = false;
+        }
+        true
+    }
+
+    /// How many sections of the sheet are cut, and how many there are, while
+    /// the sheet is under way.
+    fn sheet_under_way(&self) -> Option<[usize; 2]> {
+        let s = self.current.sections.as_ref().filter(|s| s.started)?;
+        let count = s.boundaries.as_ref()?.len() + 1;
+        (s.done < count).then_some([s.done, count])
+    }
+
+    /// Back to the first section, for a new sheet: the work lies on it as it
+    /// did on the one before.
+    pub(crate) fn begin_sheet(&mut self) {
+        let stock = self.stock_bounds();
+        let Some(sections) = &mut self.current.sections else { return };
+        let first = sections.first;
+        *sections = sections.design();
+        if let (Some(at), Some(NestStock::Rectangle { bounds })) =
+            (stock, self.current.nesting.as_mut().map(|n| &mut n.stock))
+        {
+            // Worked back from the table: without the digits lost on the way.
+            let exact = |p: Point| Point::new((p.x * 1e6).round() / 1e6, (p.y * 1e6).round() / 1e6);
+            *bounds = Bounds { min: exact(at.min), max: exact(at.max) };
+        }
+        self.current.sheet_corner = None;
+        self.current.sheet_angle_deg = None;
+        self.current.sheet_offset = None;
+        self.capture_epoch = None;
+        self.capture_used = false;
+        // At a fixed place on the table the next sheet lies there again.
+        self.current.placement =
+            Some(first.map_or(Placement::Head {}, |origin| Placement::Fixed { origin }));
+        if let Some(origin) = first {
+            let _ = self.place_anchor_at(origin);
+        }
+    }
+
+    /// Up to where the sheet under way is cut, along the drawing's Y.
+    fn cut_up_to(&self) -> Option<f64> {
+        let s = self.current.sections.as_ref().filter(|s| s.started)?;
+        let boundaries = s.boundaries.as_ref()?;
+        // One taken up again is cut already, if perhaps not through.
+        let cut = s.done + usize::from(s.before.is_none());
+        (s.done <= boundaries.len()).then(|| end_of(boundaries, cut))
+    }
+
+    /// The job is left for another one: its sheet may be off the table until
+    /// it goes on, so both crosses are found anew then.
+    pub(crate) fn sheet_left(&mut self) {
+        if self.sheet_under_way().is_some() {
+            self.search_again(false);
+        }
+        if let Some(s) = &mut self.current.sections {
+            s.left = s.started;
+        }
+    }
+
+    /// Takes the section cut last up again where the sheet lay for it. When
+    /// the job was left since, its crosses are looked for there once more.
     fn section_back(&mut self) -> Result<()> {
         let Some(s) = self.current.sections.as_mut().filter(|s| s.can_go_back()) else {
             return Err(refused("the sheet was moved on; the section before cannot be cut again"));
@@ -653,7 +847,8 @@ impl Draft {
         s.done -= 1;
         s.active = s.done;
         s.found = [None; 2];
-        s.aligned = s.done > 0;
+        s.aligned = s.done > 0 && !s.left;
+        s.lies = (s.done > 0 && s.left).then_some(place.offset);
         self.current.sheet_offset = Some(place.offset);
         self.current.sheet_corner = place.corner;
         self.current.sheet_angle_deg = place.angle_deg;
@@ -691,28 +886,29 @@ impl Draft {
         let (sin, cos) = turn.to_radians().sin_cos();
         let off = about - drawn;
         let corner = here + Point::new(cos * off.x - sin * off.y, sin * off.x + cos * off.y);
-        let before =
-            (self.current.sheet_corner, self.current.sheet_angle_deg, self.current.sheet_offset);
         self.current.sheet_corner = Some(corner.into());
         self.current.sheet_angle_deg = Some(turn);
         self.current.sheet_offset = Some([corner.x - about.x, corner.y - about.y]);
-        if let Some(reason) = self.outside_travel() {
-            (self.current.sheet_corner, self.current.sheet_angle_deg, self.current.sheet_offset) =
-                before;
-            return Err(refused(reason));
-        }
-        if let Some(origin) = self.origin() {
-            self.current.placement = Some(Placement::Fixed { origin });
-        }
+        let lies = self.current.sheet_offset;
+        let outside = self.outside_travel();
         if let Some(s) = &mut self.current.sections {
-            s.aligned = true;
+            s.lies = lies;
+            s.left = false;
+            s.aligned = outside.is_none();
+            if outside.is_some() {
+                s.found = [None; 2];
+            }
         }
-        Ok(())
+        // Too far off: the crosses are looked for again where they lie once
+        // the sheet is pushed as told.
+        let (by, reason) = outside.unzip();
+        self.shift_sheet(by.unwrap_or_default());
+        reason.map_or(Ok(()), |reason| Err(refused(reason)))
     }
 
-    /// How to move the sheet when the active section, as it lies, leaves the
-    /// travel.
-    fn outside_travel(&self) -> Option<String> {
+    /// How to move the sheet, and in which words, when the active section, as
+    /// it lies, leaves the travel.
+    fn outside_travel(&self) -> Option<([f64; 2], String)> {
         let (extent, travel) = (self.section_extent()?, self.travel?);
         let offset = self.current.sheet_offset?;
         let corners = [
@@ -730,10 +926,15 @@ impl Draft {
             let (under, over) = (travel[axis][0] - low, high - travel[axis][1]);
             if under > 1e-6 || over > 1e-6 {
                 let (by, way) = if under > over { (under, 0) } else { (over, 1) };
-                return Some(format!(
-                    "the section leaves the machine: push the sheet {:.0} mm {}, then find both crosses again",
-                    (by + 1.).ceil(),
-                    ways[axis][way]
+                let by = (by + 1.).ceil();
+                let mut shift = [0.; 2];
+                shift[axis] = if way == 0 { by } else { -by };
+                return Some((
+                    shift,
+                    format!(
+                        "the section leaves the machine: push the sheet {by:.0} mm {}, then find both crosses again",
+                        ways[axis][way]
+                    ),
                 ));
             }
         }
@@ -772,6 +973,31 @@ impl Coordinator {
     pub(crate) fn not_by_crosses(&self) -> Result<()> {
         if self.sections().is_some_and(|s| s.started) {
             return Err(refused("the crosses place this sheet; see Large format"));
+        }
+        Ok(())
+    }
+
+    /// Refuses to move what the sheet under way is cut of already, or is
+    /// being cut of: the sections farther on would no longer fit it.
+    pub(crate) fn not_cut_yet(&self, contours: &[usize], matrix: Option<Transform>) -> Result<()> {
+        let Some(draft) = &self.draft else { return Ok(()) };
+        let being_cut = self
+            .cut_section
+            .as_ref()
+            .filter(|cut| cut.key == crate::workspace::key(draft))
+            .and_then(|cut| Some(end_of(cut.sections.boundaries.as_ref()?, cut.sections.done)));
+        match draft.cut_up_to().into_iter().chain(being_cut).reduce(f64::max) {
+            Some(y) if draft.moves_below(contours, matrix, y) => Err(refused(
+                "the sheet under way is cut up to there already; start a new sheet to move this",
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// Refuses to lay the parts out anew on a sheet that is under way.
+    pub(crate) fn not_under_way(&self) -> Result<()> {
+        if self.draft.as_ref().is_some_and(|draft| self.sheet_under_way(draft).is_some()) {
+            return Err(refused("a section of this sheet is already cut; start a new sheet first"));
         }
         Ok(())
     }
@@ -815,25 +1041,54 @@ impl Coordinator {
 
     /// A cut ran to its end: when it was a whole section, the next one is up.
     pub(crate) fn section_cut(&mut self) {
-        let Some(draft) = self.draft.as_mut() else { return };
-        if draft.section_count() < 2 || draft.sections_blocked().is_some() {
-            return;
-        }
-        if draft.current.features.only_contours.is_some() {
-            self.note(
+        let Some(cut) = self.cut_section.take() else { return };
+        let open = self.draft.as_mut().filter(|draft| crate::workspace::key(draft) == cut.key);
+        match open {
+            Some(_) if !cut.whole => self.note(
                 "Only the selection was cut. Once all of this section is cut, choose This section is cut already under Large format.",
                 false,
-            );
-            return;
+            ),
+            Some(draft) => {
+                if draft.go_on(&cut) {
+                    self.after_section(cut.sections.done, cut.count);
+                }
+            }
+            None if cut.whole => self.section_cut_aside(&cut),
+            None => {}
         }
-        draft.advance_section();
-        self.after_section();
     }
 
-    fn after_section(&mut self) {
-        let Some(draft) = &self.draft else { return };
-        let count = draft.section_count();
-        let done = draft.current.sections.as_ref().map_or(0, |s| s.done);
+    /// Goes on to the next section of a job that was left for another one
+    /// while it was cut.
+    fn section_cut_aside(&mut self, cut: &CutSection) {
+        let mut draft = match self.retained(&cut.key) {
+            Ok(Some(draft)) => draft,
+            Ok(None) => return,
+            Err(error) => return self.note(error.to_string(), true),
+        };
+        if !draft.go_on(cut) {
+            return;
+        }
+        draft.sheet_left();
+        let name = self.draft_name(&draft);
+        self.draft_store.keep(&cut.key, std::sync::Arc::new(draft.authoring_state()));
+        let (done, count) = (cut.sections.done, cut.count);
+        if done < count {
+            self.set_sheet_cuts(Vec::new());
+        }
+        self.note(
+            if done < count {
+                format!(
+                    "Section {done} of {count} of “{name}” is cut. Open it again to go on with its sheet."
+                )
+            } else {
+                format!("All {count} sections of “{name}” are cut.")
+            },
+            false,
+        );
+    }
+
+    fn after_section(&mut self, done: usize, count: usize) {
         if done < count {
             // What was cut lies elsewhere now.
             self.set_sheet_cuts(Vec::new());
@@ -849,6 +1104,15 @@ impl Coordinator {
             },
             false,
         );
+    }
+
+    /// How many sections of `draft`'s sheet are cut and how many there are,
+    /// while the sheet is under way: one is cut, or being cut.
+    pub(crate) fn sheet_under_way(&self, draft: &Draft) -> Option<[usize; 2]> {
+        draft.sheet_under_way().or_else(|| {
+            let cut = self.cut_section.as_ref()?;
+            (cut.key == crate::workspace::key(draft)).then_some([cut.sections.done - 1, cut.count])
+        })
     }
 
     /// Where the head stands, still and fresh.
@@ -869,7 +1133,9 @@ impl Coordinator {
         let first = self.first_mark();
         let draft = self.draft_mut()?;
         if draft.current.sheets.is_some() {
-            return Err(refused("large format works with one sheet; this job has several"));
+            return Err(refused(
+                "large format divides one sheet at a time; save this job, then divide each of its sheets",
+            ));
         }
         if draft.current.sections.is_none() {
             let sections = Sections { mark: first, ..Sections::default() };
@@ -901,8 +1167,12 @@ impl Coordinator {
 
     /// The head stands on a cross.
     fn cross_found(&mut self, mark: usize) -> Result<()> {
+        if mark > 1 {
+            return Err(Error::Request("there is no such cross".into()));
+        }
         let at = self.standing()?;
         let draft = self.draft_mut()?;
+        let apart = draft.marks_to_find().map(|[a, b]| Point::from(a).distance(Point::from(b)));
         let count = draft.section_count();
         let sections = draft
             .current
@@ -910,18 +1180,20 @@ impl Coordinator {
             .as_mut()
             .filter(|s| s.done > 0 && s.done < count)
             .ok_or_else(|| refused("cut the first section first"))?;
-        let place = sections
-            .found
-            .get_mut(mark)
-            .ok_or_else(|| Error::Request("there is no such cross".into()))?;
-        *place = Some(at);
+        // Pressed again without going on: the cross taken before stays.
+        if let (Some(other), Some(apart)) = (sections.found[1 - mark], apart)
+            && Point::from(other).distance(Point::from(at)) < apart / 2.
+        {
+            return Err(refused(
+                "the head still stands at the cross taken before; go to the other one first",
+            ));
+        }
+        sections.found[mark] = Some(at);
         sections.aligned = false;
         if let Err(error) = draft.align_section() {
             // Both are found anew: which of them was off is not known.
-            if let Some(s) = &mut draft.current.sections {
-                s.found = [None; 2];
-            }
-            self.draft_changed();
+            draft.search_again(true);
+            self.reprepare();
             self.note(error.to_string(), true);
             return Ok(());
         }
@@ -961,12 +1233,15 @@ impl Coordinator {
                     return Err(refused("this section is not up yet"));
                 }
                 draft.advance_section();
-                self.after_section();
+                let done = draft.current.sections.as_ref().map_or(0, |s| s.done);
+                self.after_section(done, count);
                 return Ok(());
             }
             SectionsChange::Back {} => self.draft_mut()?.section_back()?,
             SectionsChange::Restart {} => {
-                self.restart_sections()?;
+                let draft = self.draft_mut()?;
+                draft.sections_mut()?;
+                draft.begin_sheet();
                 self.set_sheet_cuts(Vec::new());
             }
             SectionsChange::Recipe { recipe } => {
@@ -987,12 +1262,8 @@ impl Coordinator {
             }
             SectionsChange::Again {} => {
                 let draft = self.draft_mut()?;
-                let sections = draft.sections_mut()?;
-                sections.found = [None; 2];
-                sections.aligned = false;
-                if sections.done > 0 {
-                    draft.expect_section();
-                }
+                draft.sections_mut()?;
+                draft.search_again(false);
             }
             SectionsChange::Show { section } => {
                 let draft = self.draft_mut()?;
@@ -1018,30 +1289,6 @@ impl Coordinator {
         }
         self.reprepare();
         Ok(())
-    }
-
-    /// Back to the first section, for a new sheet.
-    fn restart_sections(&mut self) -> Result<()> {
-        let draft = self.draft_mut()?;
-        let stock = draft.stock_bounds();
-        let sections = draft.sections_mut()?;
-        let first = sections.first;
-        *sections = sections.design();
-        // The work lies on the next sheet as it did on this one.
-        if let (Some(at), Some(NestStock::Rectangle { bounds })) =
-            (stock, draft.current.nesting.as_mut().map(|n| &mut n.stock))
-        {
-            *bounds = at;
-        }
-        draft.current.sheet_corner = None;
-        draft.current.sheet_angle_deg = None;
-        draft.current.sheet_offset = None;
-        draft.capture_epoch = None;
-        draft.capture_used = false;
-        // At a fixed place on the table the next sheet lies there again.
-        draft.current.placement =
-            Some(first.map_or(Placement::Head {}, |origin| Placement::Fixed { origin }));
-        first.map_or(Ok(()), |origin| draft.place_anchor_at(origin))
     }
 }
 

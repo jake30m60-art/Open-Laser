@@ -1,11 +1,11 @@
 // The one thing to do next before cutting, in the order it is usually done:
-// connect, home XY, home Z, calibrate Z, then set the origin. Alarms are left
-// to the bell. A job with a saved absolute origin already has one, so it
-// skips that step; an each-run origin is set again for every run. Null when
-// the machine is ready.
-import type { Document, Preview } from '../api';
+// connect, home XY, home Z, calibrate Z, then the origin. Alarms are left to
+// the bell. A job with a saved absolute origin already has one, so it skips
+// that step; a floating one is where the head stands at every start, so the
+// head is to be moved there. Null when the machine is ready.
+import type { Document, LaserMode, Preview } from '../api';
 import { frameOf } from './frame';
-import { sectionStep } from './sections';
+import { sectionStep, toPush } from './sections';
 import type { Box } from './svg';
 
 /** Feedback older than this is not trusted for readiness (twenty 50 ms polls). */
@@ -19,6 +19,9 @@ export function nextStep(doc: Document): string | null {
   const feedback = machine.feedback;
   if (!feedback || feedback.age_ms > FRESH_FEEDBACK_MS) return 'Waiting for the machine';
   if (!machine.session.homed || !feedback.referenced.every(Boolean)) return 'Next: home XY';
+  // Before anything about Z: a CO2 job needs no calibration, the fiber laser would ask for one.
+  const other = otherLaser(doc);
+  if (other) return other === 'co2' ? 'Next: switch to the CO₂ laser' : 'Next: switch to the fiber laser';
   const head = doc.bindings?.head_enabled ?? false;
   if (head && !feedback.head.referenced) return 'Next: home Z';
   // Start refuses until Z is calibrated for this material at this W table
@@ -26,16 +29,27 @@ export function nextStep(doc: Document): string | null {
   const measured = doc.files.capabilities.find((c) => c.laser === doc.bindings?.mode)?.height_control ?? true;
   if (head && measured && !doc.calibration.current) return doc.calibration.stale ? `Next: calibrate Z (${doc.calibration.stale})` : 'Next: calibrate Z';
   // A sheet that is pushed on is placed by its crosses.
-  const section = sectionStep(doc.draft?.sections)?.kind;
-  if (section === 'finished') return 'Next: start a new sheet';
-  if (section === 'find') return 'Next: push the sheet on and find both crosses';
+  const sections = doc.draft?.sections, section = sectionStep(sections);
+  if (section?.kind === 'finished') return 'Next: start a new sheet';
+  if (section?.kind === 'find') {
+    if (section.cross) return 'Next: find the other cross';
+    return toPush(sections!) ? 'Next: push the sheet on and find both crosses' : 'Next: find both crosses';
+  }
   // Resuming keeps the stopped run's origin, so only a new run needs one.
   const resuming = doc.can_resume || ['held', 'stopped', 'failed'].includes(doc.recovery?.state ?? '');
-  if (doc.draft && !doc.draft.placement.captured && !resuming) return 'Next: set origin';
-  if (doc.draft && !resuming && leavesTable(doc)) {
+  if (doc.draft && !doc.draft.placement.captured && !resuming) return doc.draft.placement.mode === 'head' ? 'Next: move the head to where the cut begins' : 'Next: set origin';
+  // A job that cannot be prepared says itself what is in the way.
+  const broken = !!doc.draft?.error && doc.draft.error !== 'preparing geometry';
+  if (doc.draft && !broken && !resuming && leavesTable(doc)) {
     return tooLarge(doc) ? 'Next: the job is larger than the table, divide it under Large format' : 'Next: move the origin, the cut leaves the travel';
   }
   return null;
+}
+
+/** The laser the open job is for, when the machine is set to the other one. */
+export function otherLaser(doc: Document): LaserMode | null {
+  const wanted = doc.draft?.recipe?.laser, mode = doc.bindings?.mode;
+  return wanted && mode && wanted !== mode && doc.machine.connection.state === 'connected' ? wanted : null;
 }
 
 /** Whether the paths, leads included, reach past the travel from where the

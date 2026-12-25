@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { axisAlignedBounds, boundsOfShapes, drawnBounds, drawnContours, BoundsIndex, contourPath, drawingPath, groupPath, inverseBounds, marqueeContours, marqueeGroups, nearestShape, overlaps, pickLine, transformedBounds } from './viewer-geometry';
+import { axisAlignedBounds, boundsOfShapes, drawnBounds, drawnContours, fillAreas, BoundsIndex, contourPath, drawingPath, groupPath, inverseBounds, marqueeContours, marqueeGroups, nearestShape, overlaps, pickLine, transformedBounds } from './viewer-geometry';
 import { boxOf, pathOf } from './svg';
 import type { PreviewContour, Transform } from '../api';
 
@@ -110,4 +110,17 @@ describe('viewer bounds and cached paths', () => {
     expect(pick([41, 0])).toEqual([2]);
     expect(pick([60, 0])).toBeUndefined();
   });
+});
+
+it('finds the holes of a sieve with thousands of them at once', () => {
+  const ring = (source: number, x: number, y: number, r: number) => ({
+    closed: true, sources: [source], layer: '0',
+    paths: [{ kind: 'cut', points: Array.from({ length: 65 }, (_, i) => [x + r * Math.cos((i % 64) / 32 * Math.PI), y + r * Math.sin((i % 64) / 32 * Math.PI)]) }],
+  });
+  const holes = Array.from({ length: 5000 }, (_, i) => ring(i + 1, (i % 50) * 10, Math.floor(i / 50) * 10, 3 + (i % 7) * 1e-6));
+  const sheet = { closed: true, sources: [0], layer: '0', paths: [{ kind: 'cut', points: [[-10, -10], [510, -10], [510, 1010], [-10, 1010], [-10, -10]] }] };
+  const all = [sheet, ...holes] as unknown as Parameters<typeof fillAreas>[0];
+  const started = performance.now();
+  expect(fillAreas(all, [0, 1])).toEqual([{ contour: 0, holes: holes.map((h) => h.sources[0]) }, { contour: 1, holes: [] }]);
+  expect(performance.now() - started).toBeLessThan(5000);
 });

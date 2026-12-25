@@ -163,4 +163,7 @@
   .tile.set .detail { color: var(--accent-2); }
   .tile.placeholder { opacity: .3; }
   .tile:disabled { opacity: .38; cursor: default; }
+  /* A long word (German "Reset") stays inside a narrow tile. */
+  .tool-bar:not(.names) .slot { container-type: inline-size; }
+  @container (max-width: 98px) { .tile { padding-inline: 1px; } .tile small { font-size: 11px; padding: 0; } }
 </style>

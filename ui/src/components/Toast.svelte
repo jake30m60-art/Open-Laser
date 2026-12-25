@@ -6,13 +6,15 @@
   import { server } from '../stores/server.svelte';
 
   // The server's notes arrive with the document; each new one is shown once.
-  let shown = $state(0);
+  // The one already there when the page loads is old news unless it is an
+  // error: "Paused" long after the job went on would only mislead.
+  let shown = $state<number | null>(null);
   $effect(() => {
-    const message = server.doc?.message;
-    if (message && message.id !== shown) {
-      shown = message.id;
-      ui.say(explain(message.text), message.error);
-    }
+    const doc = server.doc;
+    if (!doc) return;
+    const message = doc.message;
+    if (message && message.id !== shown && (shown !== null || message.error)) ui.say(explain(message.text), message.error);
+    shown = message?.id ?? 0;
   });
   $effect(() => { if (ui.toast?.offer?.meant?.() === false) ui.dismissToast(); });
 </script>

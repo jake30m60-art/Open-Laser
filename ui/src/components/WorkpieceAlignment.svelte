@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { t } from '../i18n/index';
   import { listed } from '../lib/library-parts';
+  import { boxOf } from '../lib/svg';
   import Modal from './Modal.svelte';
   import { api } from '../api/client';
   import { server } from '../stores/server.svelte';
@@ -24,9 +25,9 @@
   const bounds=$derived.by(()=>{
     const p=curves.flatMap(c=>c.points).filter(p=>p.every(Number.isFinite));
     if(!p.length)return {x:-100,y:-100,w:200,h:200};
-    const xs=p.map(p=>p[0]),ys=p.map(p=>p[1]);const pad=template.search_mm*2+20;
-    const x=Math.min(...xs)-pad,y=Math.min(...ys)-pad;
-    return {x,y,w:Math.max(10,Math.max(...xs)+pad-x),h:Math.max(10,Math.max(...ys)+pad-y)};
+    const box=boxOf([p])!,pad=template.search_mm*2+20;
+    const x=box.minX-pad,y=box.minY-pad;
+    return {x,y,w:Math.max(10,box.maxX+pad-x),h:Math.max(10,box.maxY+pad-y)};
   });
   const mark=$derived(Math.max(bounds.w,bounds.h)/90);
   let resultRevision=$state(0),resultHomed=$state(false),resultConfiguration=$state('');
@@ -35,8 +36,8 @@
   const actualOutline=$derived(reply?.view.result?curves.map(c=>c.points.map(p=>mapped(p,reply!.view.result!.pose))):[]);
   const machineBounds=$derived.by(()=>{
     const p=[...actualOutline.flat(),...machinePaths.flat(),...(reply?.plan.searches.flatMap(s=>[s.start,s.end])??[])];
-    if(!p.length)return '0 0 100 100';const xs=p.map(p=>p[0]),ys=p.map(p=>p[1]);const x=Math.min(...xs)-20,y=Math.min(...ys)-20;
-    return `${x} ${y} ${Math.max(...xs)-x+20} ${Math.max(...ys)-y+20}`;
+    const box=boxOf([p]);if(!box)return '0 0 100 100';const x=box.minX-20,y=box.minY-20;
+    return `${x} ${y} ${box.maxX-x+20} ${box.maxY-y+20}`;
   });
   const poly=(p:XY[])=>p.map(p=>p.join(',')).join(' ');
   async function load(){try{view=await api.alignment();}catch(e){error=explain(e);}}

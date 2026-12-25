@@ -10,6 +10,7 @@ import { hasCut, toDxf } from '../sketch/dxf';
 import type { Sketch } from '../sketch/model';
 import { sketchStore as store } from '../sketch/store.svelte';
 import { notice } from './notice';
+import { takeUp } from './open-job';
 import { listed, partChange, shownTags } from './library-parts';
 import type { PartView } from '../api';
 
@@ -64,13 +65,14 @@ async function toPart(name: string, before: PartView | undefined, keep: boolean)
   return { id, warnings };
 }
 
-/** Opens the setup left from cutting `old` with `id` in its place; false when there is none. */
-async function resume(old: string, id: string): Promise<boolean> {
+/** Opens the setup left from cutting `old` with `id` in its place; false when there is none, null when that is called off. */
+async function resume(old: string, id: string): Promise<boolean | null> {
   const left = (await api.pendingDrafts().catch(() => [])).filter((d) => !d.job && !d.problem && d.parts.length === 1 && d.parts[0] === old);
   const setup = left.find((d) => d.can_save) ?? left[0];
   if (!setup) return false;
   try {
-    const { draft } = await api.openRetained(setup.key);
+    if (!await takeUp(setup)) return null;
+    const draft = server.doc?.draft;
     if (draft) await api.replaceDraftPart(old, id, draft.revision);
     return !!draft;
   } catch { return false; }
@@ -94,7 +96,11 @@ export async function cutSketch(plan: CutPlan = cutPlan()): Promise<void> {
   const draft = server.doc?.draft;
   if (plan === 'update' && old && draft) await api.replaceDraftPart(old.id, id, draft.revision);
   else if (plan === 'add' && draft) await api.addParts([id]);
-  else if (!old?.from_sketch || !await resume(old.id, id)) await api.openPart(id);
+  else {
+    const taken = old?.from_sketch ? await resume(old.id, id) : false;
+    if (taken === null) return;
+    if (!taken) await api.openPart(id);
+  }
   store.bindPart(id, saved?.id);
   drawnAs(id, store.sketch);
   ui.setupPanel = null;

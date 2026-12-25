@@ -13,7 +13,9 @@
   import { server } from '../../stores/server.svelte';
   import { ui } from '../../stores/ui.svelte';
   import { explain, laserLabel, plural, recipeLabel, seconds } from '../../lib/format';
+  import { jobLabel } from '../../lib/coupon-labels';
   import { preflightLabel, saveJob, saveLabel } from '../../lib/save-job';
+  import { numbered } from '../../lib/job-parts';
   import ContourPanel from './ContourPanel.svelte';
   import LayerOrder from './LayerOrder.svelte';
   import AddParts from '../../components/AddParts.svelte';
@@ -30,7 +32,8 @@
   import type { SetupStep } from '../../lib/setup-step';
   import CostCard from '../../components/CostCard.svelte';
   import { frameOf } from '../../lib/frame';
-  import { largerThanTable } from '../../lib/sections';
+  import { outsizeOf } from '../../lib/sections';
+  import { cutLength } from '../../lib/cut-length';
 
   const doc = $derived(server.doc!);
   const draft = $derived(doc.draft!);
@@ -49,15 +52,15 @@
     onclear: () => void;
     onwhole: () => void;
   } = $props();
-  const nameOf = (id: string) => doc.library.parts.find((p) => p.id === id)?.name ?? t('Missing part');
+  const nameOf = (id: string) => jobLabel(doc.library.parts.find((p) => p.id === id)?.name ?? t('Missing part'));
   let adding = $state(false);
   let texting = $state(false);
   const job = $derived(doc.library.jobs.find((j) => j.id === draft.job) ?? null);
 
   /** The note beside a part in the list: whether it is on this sheet, and how many copies or paths. */
-  function partNote(here: number, copies: number, contours: number): string {
+  function partNote(here: number, copies: number): string {
     if (!here) return t('Not on this sheet');
-    return copies > 1 ? `${copies}×` : plural(contours, 'path');
+    return copies > 1 ? `${copies}×` : plural(here, 'path');
   }
 
   /** The job's one layer. With more, the material here is the whole job's
@@ -80,17 +83,18 @@
   function follow(step: SetupStep): void {
     if (step.kind === 'part') adding = true;
     else if (step.kind === 'layer') ui.layerSheet = step.layer!;
+    else if (step.kind === 'save') save();
     else if (step.kind === 'large') ui.setupPanel = 'sections';
     else sheet = true;
   }
 
   /** Longer than the table and not divided: the tool for it is offered. */
-  const outsize = $derived(!draft.sections && largerThanTable(server.canvasDraft?.preview, frameOf(doc).bed));
+  const outsize = $derived(draft.sections ? null : outsizeOf(server.canvasDraft?.preview, frameOf(doc).bed));
 
   /** A job cut in sections takes the time of all of them, whichever is up. */
   const whole = $derived(draft.compiled?.whole ?? null);
   /** Until that is worked out the preview has only the section that is up. */
-  const planned = $derived((draft.sections?.sections.length ?? 0) > 1 ? null : draft.preview?.length_mm);
+  const planned = $derived((draft.sections?.sections.length ?? 0) > 1 ? null : cutLength(draft));
 
   const save = () => saveJob(draft, job, (action) => void run(action));
 
@@ -117,8 +121,8 @@
 {#if outsize}
   <div class="card2 compact needs">
     <div class="info-row">
-      <span><strong>{tl("Larger than the table")}</strong><small>{tl("Large format cuts it in sections.")}</small></span>
-      <button class="btn btn-soft" onclick={() => (ui.setupPanel = 'sections')}>{tl("Large format")}</button>
+      <span><strong>{tl("Larger than the table")}</strong><small>{outsize === 'too-wide' ? tl("In both directions: it cannot be divided either.") : outsize === 'turned' ? tl("Turned by 90° it fits.") : numbered(draft) ? tl("Save the sheets, then Large format divides each.") : tl("Large format cuts it in sections.")}</small></span>
+      {#if !numbered(draft) || outsize === 'too-wide' || outsize === 'turned'}<button class="btn btn-soft" onclick={() => (ui.setupPanel = 'sections')}>{tl("Large format")}</button>{/if}
     </div>
   </div>
 {/if}
@@ -150,7 +154,7 @@
       <li>
         <button class="job-part" title={t("Select on the drawing")} disabled={!here} onclick={() => onselectpart(part.first, part.contours)}>
           <span>{nameOf(part.id)}</span>
-          <small>{partNote(here, copies, part.contours)}</small>
+          <small>{partNote(here, copies)}</small>
         </button>
         {#if draft.parts.length > 1}<button class="btn btn-ghost icon-only" title={t("Edit in sketch")} aria-label={t("Edit {0} in the sketch", nameOf(part.id))} onclick={() => editPart(part.id)}><i class="ic ic-edit"></i></button>{/if}
       </li>

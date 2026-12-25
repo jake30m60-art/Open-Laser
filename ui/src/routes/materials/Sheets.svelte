@@ -39,7 +39,7 @@
   const head = $derived(headMode(v));
   const start = $derived(cutStart(v));
   const TITLES: Record<string, string> = {
-    mode: 'Piercing mode', review: t('Review changes'), inspector: t('Imported values'), start: t('Cut start'), end: t('Cut end'), timing: t('Timing'),
+    mode: t('Piercing mode'), review: t('Review changes'), inspector: t('Imported values'), start: t('Cut start'), end: t('Cut end'), timing: t('Timing'),
     head: t('Head movement'), curves: t('Speed compensation'), residue: t('Slag removal'), pre: t('Batch pre-piercing'), film: t('Film removal'), shift: t('Contour shift'),
   };
   const title = $derived(which === 'refine' ? t('Stage {0} refinements', Math.min(visible, Math.max(0, count - 1)) + 1) : TITLES[which] ?? which);
@@ -52,6 +52,7 @@
   /** Where a change belongs, for the review. */
   const context = (key: string) => { const s = stageOf(key); return s === null ? '' : `${t('Stage {0}', count - s)} · `; };
   const changes = $derived(Object.keys(ed.edits).sort().map((key) => ({ key, label: `${context(key)}${field(key).label}`, from: shown(key, recipe.attributes[key] ?? ''), to: shown(key, ed.edits[key] ?? '') })));
+  const filmName = (r: RecipeView | null | undefined) => (r ? materialLabel(r.name) : t('none'));
   const filmChanged = $derived((film?.id ?? null) !== (recipe.film ?? null));
   /** The two speed curves: the switch, the nodes and the smoothing of each. */
   const CURVES: Array<[string, string, string]> = [['PowerAdjustWithSpeed', 'PWMCurveNodes', 'PowerCurveSmoothType'], ['FreqAdjustWithSpeed', 'FreqCurveNodes', 'FreqCurveSmoothType']];
@@ -94,7 +95,7 @@
     {:else if which === 'review'}
       <div class="review">
         {#each changes as c (c.key)}<div class="change"><span>{c.label} <span class="mono muted">{c.key}</span></span><b>{c.from} → {c.to}</b></div>{/each}
-        {#if filmChanged}<div class="change"><span>{tl("Film process")}</span><b>{recipes.find((r) => r.id === recipe.film)?.name ?? 'none'} → {film?.name ?? 'none'}</b></div>{/if}
+        {#if filmChanged}<div class="change"><span>{tl("Film process")}</span><b>{filmName(recipes.find((r) => r.id === recipe.film))} → {filmName(film)}</b></div>{/if}
         {#if !changes.length && !filmChanged}<p class="muted">{tl("There are no staged changes.")}</p>{/if}
       </div>
     {:else if which === 'inspector'}

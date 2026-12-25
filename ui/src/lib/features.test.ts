@@ -16,7 +16,7 @@ describe('toggled', () => {
 
 it('reports a layer entry lead when the job default is off',()=>{
  const f={leads:null,layers:[{name:'Cut',mode:'cut',machining:{leads:{entry:{shape:'line',length:2}}}}]} as unknown as Features;
- expect(toolbarState(f,'leads',['Cut'])).toContain('Cut:');
+ expect(toolbarState(f,'leads',['Cut'])).toContain('Cut contours:');
  expect(toolbarState(f,'leads',['Cut'])).not.toBe('Off');
 });
 

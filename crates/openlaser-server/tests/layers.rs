@@ -191,6 +191,51 @@ async fn several_passes_cut_through_and_engrave_a_fold_once() {
     }
 }
 
+/// Three passes chosen for one material are not cut into another one.
+#[tokio::test]
+async fn another_material_is_cut_once_again() {
+    let (_sim, shared) = start("layers-passes-material").await;
+    let mut c = shared.lock().await;
+    let drawing = Drawing { contours: vec![rect("Cut", [0., 0.], [100., 60.])] };
+    let part = c.library.add_part("plate.dxf", b"plate fixture", drawing).unwrap();
+    let mut recipe = |name: &str, thickness_mm| {
+        c.add_recipe(&NewRecipe {
+            name: name.into(),
+            laser: LaserMode::Fiber,
+            thickness_mm,
+            values: Values::Bank(1),
+            gas: None,
+        })
+        .unwrap()
+        .id
+    };
+    let steel = recipe("Steel", 2.);
+    let calibrated = recipe("Steel calibrated", 2.);
+    let [thicker, brass] = [recipe("Steel", 4.), recipe("Brass", 2.)];
+    c.open_part(&part.id).unwrap();
+    // Chosen before the material, they hold for the first one.
+    let three = |c: &mut openlaser_server::coordinator::Coordinator| {
+        let now = c.document().draft.unwrap().features.clone();
+        c.set_features(Features { passes: Some(3), ..now }).unwrap();
+    };
+    three(&mut c);
+    for (id, passes) in [
+        (&steel, Some(3)),
+        (&calibrated, Some(3)),
+        (&steel, Some(3)),
+        (&thicker, None),
+        (&brass, None),
+    ] {
+        c.set_recipe(id).unwrap();
+        assert_eq!(c.document().draft.unwrap().features.passes, passes);
+    }
+    three(&mut c);
+    c.set_recipe(&steel).unwrap();
+    assert_eq!(c.document().draft.unwrap().features.passes, None);
+    c.undo().unwrap();
+    assert_eq!(c.document().draft.unwrap().features.passes, Some(3), "undo brings them back");
+}
+
 fn line(layer: &str, from: [f64; 2], to: [f64; 2]) -> Contour {
     Contour {
         layer: layer.into(),

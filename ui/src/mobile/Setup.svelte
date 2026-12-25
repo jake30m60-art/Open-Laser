@@ -8,6 +8,8 @@
   import { ui, type FeatureId } from '../stores/ui.svelte';
   import { preflightLabel, saveJob, saveLabel } from '../lib/save-job';
   import { laserLabel, recipeLabel, size } from '../lib/format';
+  import { jobLabel } from '../lib/coupon-labels';
+  import { calibratedLabel } from '../lib/recipe-choice';
   import SetupHint from '../components/SetupHint.svelte';
   import LayerSheet from '../routes/setup/LayerSheet.svelte';
   import { LEADOUT, TOOLS, isOn, stateOf } from '../lib/features';
@@ -20,7 +22,7 @@
   import MaterialSummary from '../components/MaterialSummary.svelte';
   import { withBusy } from '../lib/busy';
   import { frameOf } from '../lib/frame';
-  import { cutLines, largerThanTable } from '../lib/sections';
+  import { cutLines, outsizeOf } from '../lib/sections';
 
   let { edit }: { edit: (tool:FeatureId | 'leadout' | 'nest' | 'sections' | 'layout') => void } = $props();
   const doc = $derived(server.doc!);
@@ -29,7 +31,7 @@
   const job = $derived(doc.library.jobs.find(j => j.id === draft?.job));
   const outline = $derived(cutLines(draft) ?? part?.outline ?? []);
   const active = $derived(draft ? TOOLS.filter(t => t.optional && isOn(draft.features,t.id)).length : 0);
-  const outsize = $derived(largerThanTable(server.canvasDraft?.preview, frameOf(doc).bed));
+  const outsize = $derived(outsizeOf(server.canvasDraft?.preview, frameOf(doc).bed));
   let busy = $state(false);
   let material = $state(false);
   let search = $state('');
@@ -80,7 +82,7 @@
     <div class="phone-page-title"><h1>{t("Setup")}</h1></div>
     {#if draft}
       <section class="phone-job-card">
-        <div class="phone-job-heading"><div><h2>{job?.name ?? (draft.name || t('Current job'))}</h2></div></div>
+        <div class="phone-job-heading"><div><h2>{jobLabel(job?.name ?? draft.name) || t('Current job')}</h2></div></div>
         <Preview {outline} />
         <div class="phone-job-spec">
           <span>{size(draft.preview?.bounds ?? part?.bounds ?? null)}</span>
@@ -122,7 +124,7 @@
     {/if}
   </div>
   {#if draft}<div class="phone-run-footer">
-    <SetupHint disabled={blocked} onstep={(step) => { if (step.kind === 'part') adding = true; else if (step.kind === 'layer') ui.layerSheet = step.layer!; else if (step.kind === 'large') edit('sections'); else material = true; }} />
+    <SetupHint disabled={blocked} onstep={(step) => { if (step.kind === 'part') adding = true; else if (step.kind === 'layer') ui.layerSheet = step.layer!; else if (step.kind === 'save') save(); else if (step.kind === 'large') edit('sections'); else material = true; }} />
     <div class="phone-secondary-actions">
       <button class="btn btn-ghost" disabled={blocked || !draft.recipe} onclick={save}>{saveLabel(draft)}</button>
     </div>
@@ -138,6 +140,7 @@
     {#each recipes as recipe}
       <button disabled={busy} onclick={() => pickRecipe(recipe.id)}>
         <strong>{recipeLabel(recipe)}</strong>
+        {#if calibratedLabel(recipe)}<small>{calibratedLabel(recipe)}</small>{/if}
         <small>{laserLabel(recipe.laser)}</small>
         <MaterialSummary source={recipe} variant="line" />
       </button>

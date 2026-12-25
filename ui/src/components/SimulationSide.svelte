@@ -3,6 +3,7 @@
   // job takes and what it costs, to scroll through.
   import { t } from '../i18n/index';
   import { server } from '../stores/server.svelte';
+  import { cutLength } from '../lib/cut-length';
   import { seconds } from '../lib/format';
   import { serverText } from '../lib/plain';
   import { displayNumber, unitLabel } from '../lib/units.svelte';
@@ -23,7 +24,7 @@
     <div class="stats">
       <div><b>{timeline?.seconds && draft.recipe ? seconds(timeline.seconds) : '—'}</b><span>{t('Run time')}</span></div>
       <div><b>{timeline?.passes ?? '—'}</b><span>{t('Cuts')}</span></div>
-      <div><b>{displayNumber(draft.preview?.length_mm, 'mm', 0)}</b><span>{t('{0} cut', unitLabel('mm'))}</span></div>
+      <div><b>{displayNumber(cutLength(draft), 'mm', 0)}</b><span>{t('{0} cut', unitLabel('mm'))}</span></div>
     </div>
     <CostCard expanded />
     <GasLaserCard />
