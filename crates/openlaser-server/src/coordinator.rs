@@ -1189,13 +1189,16 @@ impl Coordinator {
                 return Err(Error::Request("the gas selection is 0 to 5".into()));
             }
             let gas = gas.to_string();
-            // The same valve keeps the supply the source names for it.
-            if recipe.attributes.get("CutGasType") != Some(&gas) {
+            let same = recipe.attributes.get("CutGasType") == Some(&gas);
+            if !same {
                 recipe.attributes.remove(crate::cut_calibration::CALIBRATED);
                 recipe.attributes.remove(recipes::SUPPLY);
-                recipe.gas = recipes::gas_name(&gas);
-                recipe.attributes.insert("CutGasType".into(), gas);
             }
+            // The same nitrogen valve keeps the supply the source names for it.
+            if !(same && recipes::nitrogen_valve(&gas)) {
+                recipe.gas = recipes::gas_name(&gas);
+            }
+            recipe.attributes.insert("CutGasType".into(), gas);
         }
         let recipe = self.library.add_recipe(recipe)?;
         self.library_changed();
