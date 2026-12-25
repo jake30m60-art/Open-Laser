@@ -14,6 +14,10 @@ Versions use Semantic Versioning, with prerelease identifiers for alpha builds.
   saved job. Sheets longer than the table can be picked for it, and nesting onto
   one offers the edge margin the crosses need. Tested with the
   simulator only: try it on scrap first.
+- **Sheet at an angle**: Run and the simulation show the parts turned with the
+  sheet even when the job is refused or not compiled yet. They were drawn square
+  beside the turned sheet.
+- A tool panel left open in Setup closes when another job is opened.
 - **Several cutting passes** cut only what is cut through. Engraved and marked
   layers of the same job used to be run as often as the cuts.
 - **Pause in a contour cut in several passes** goes on in the round it stopped

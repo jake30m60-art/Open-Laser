@@ -26,7 +26,7 @@
   import { server } from '../stores/server.svelte';
   import { ui } from '../stores/ui.svelte';
   import { frameOf } from '../lib/frame';
-  import { sheetOnBed } from '../lib/sheet';
+  import { sheetOnBed, turnedWithSheet } from '../lib/sheet';
   import { crossPath, sectionsOf } from '../lib/sections';
   import { LAYERS } from '../lib/layers';
   import { explain, laserLabel, plural, recipeLabel, seconds } from '../lib/format';
@@ -140,6 +140,9 @@
     const at = draft?.sheet_corner ?? null, angle = draft?.sheet_angle_deg ?? 0;
     return at && angle ? `rotate(${angle} ${at[0] - frame.zero[0]} ${at[1] - frame.zero[1]})` : '';
   });
+  /** The preview is drawn square: until the job compiles, or when it is
+   *  refused, it is turned here. Compiled paths come turned already. */
+  const previewTurned = $derived(compiled ? '' : turned);
 
   const camera = $derived(runView(`${draft?.job ?? draft?.key ?? 'empty'}/${draft?.sheets?.active ?? 0}`));
   const view = $derived(camera.view);
@@ -296,7 +299,11 @@
   /** Whether a pass is finished in what is shown. */
   const finished = (pass: number | null): boolean => !ghost && pass !== null
     && (retained ? recovery?.steps[pass]?.status === 'completed' : pass < done);
-  const simulated = $derived<[number, number] | null>(now && [now.point[0] + frame.zero[0], now.point[1] + frame.zero[1]]);
+  const simulated = $derived.by<[number, number] | null>(() => {
+    if (!now) return null;
+    const at: [number, number] = [now.point[0] + frame.zero[0], now.point[1] + frame.zero[1]];
+    return compiled ? at : turnedWithSheet(draft, at);
+  });
   // The simulation shows the whole job; the view before it comes back after.
   $effect(() => {
     if (!simulating) return;
@@ -304,7 +311,8 @@
   });
   function tapped(point: [number, number]): void {
     if (!timeline) { void pickRestart(point); return; }
-    const time = timeNear(timeline, [point[0] - frame.zero[0], point[1] - frame.zero[1]], 24 * view.mmPerPixel);
+    const [x, y] = compiled ? point : turnedWithSheet(draft, point, -1);
+    const time = timeNear(timeline, [x - frame.zero[0], y - frame.zero[1]], 24 * view.mmPerPixel);
     if (time !== null) simulation.time = time;
   }
   let pickingRestart = false;
@@ -344,7 +352,7 @@
     {#if sheetBed}
       <path class="stock-reference" d={pathOf(sheetBed, false) + 'Z'} vector-effect="non-scaling-stroke" />
     {:else if draft?.stock_outline.length && (!displayed || !live)}
-      <g transform="translate({frame.zero[0]} {frame.zero[1]})">
+      <g transform="translate({frame.zero[0]} {frame.zero[1]}) {turned}">
         <path class="stock-reference" d={pathOf(draft.stock_outline, false) + 'Z'} vector-effect="non-scaling-stroke" />
         {#each draft.stock_cutouts as cutout}<path class="stock-cutout" d={pathOf(cutout, false) + 'Z'} vector-effect="non-scaling-stroke" />{/each}
       </g>
@@ -362,7 +370,7 @@
         {/each}
       {/if}
     {/if}
-    <g transform="translate({frame.zero[0]} {frame.zero[1]})">
+    <g transform="translate({frame.zero[0]} {frame.zero[1]}) {previewTurned}">
     {#each engravingLayers as layer}
       <path class="engrave-area" d={engravingRegions.filter(c => c.layer === layer).map(c => contourPath(c) + 'Z').join(' ')} />
     {/each}
@@ -424,7 +432,7 @@
     {/if}
     {#snippet moving()}
       {#if cutPaths.length}
-        <path class="path done active" transform="translate({frame.zero[0]} {frame.zero[1]})" d={trailOf(cutPaths, now ? now.cut : followed)} vector-effect="non-scaling-stroke" />
+        <path class="path done active" transform="translate({frame.zero[0]} {frame.zero[1]}) {previewTurned}" d={trailOf(cutPaths, now ? now.cut : followed)} vector-effect="non-scaling-stroke" />
       {/if}
     {/snippet}
     {#snippet overlay()}

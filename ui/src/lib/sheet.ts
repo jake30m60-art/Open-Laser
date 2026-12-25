@@ -14,8 +14,15 @@ export function sheetOnBed(draft: DraftView | null | undefined, zero: readonly [
   const square: [number, number][] = [[x, y], [x + width, y], [x + width, y + height], [x, y + height]];
   // As it lies: a sheet measured at an angle turns about its corner, as the
   // machine paths do. Setup keeps it square.
-  const angle = turned ? draft!.sheet_angle_deg ?? 0 : 0;
-  if (!angle) return square;
+  return turned ? square.map((p) => turnedWithSheet(draft, p)) : square;
+}
+
+/** A machine point turned with a sheet measured at an angle, about its
+ *  corner; `sense` −1 turns it back. */
+export function turnedWithSheet(draft: DraftView | null | undefined, [px, py]: readonly [number, number], sense: 1 | -1 = 1): [number, number] {
+  const angle = sense * (draft?.sheet_angle_deg ?? 0), corner = draft?.sheet_corner;
+  if (!angle || !corner) return [px, py];
+  const [x, y] = corner;
   const [sin, cos] = [Math.sin(angle * Math.PI / 180), Math.cos(angle * Math.PI / 180)];
-  return square.map(([px, py]) => [x + cos * (px - x) - sin * (py - y), y + sin * (px - x) + cos * (py - y)]);
+  return [x + cos * (px - x) - sin * (py - y), y + sin * (px - x) + cos * (py - y)];
 }

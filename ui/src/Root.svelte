@@ -1,10 +1,11 @@
 <script lang="ts">
   import { t } from './i18n/index';
 
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { access, layout } from './lib/access.svelte';
   import { subscribe } from './api/client';
   import { server } from './stores/server.svelte';
+  import { ui } from './stores/ui.svelte';
   import ControlGate from './components/ControlGate.svelte';
   import Confirm from './components/Confirm.svelte';
 
@@ -16,6 +17,15 @@
   const shell = $derived(loadShell(layout.current));
   const openingTitle = $derived(access.error ? t('Waiting for OpenLaser') : t('Connecting to your machine…'));
   $effect(() => { document.documentElement.dataset.layout = layout.current; });
+  // A panel open in Setup belongs to the job it was opened for: another job
+  // starts with the job's own panel. Saving keeps the generation, and the panel.
+  let opened: number | undefined;
+  $effect(() => {
+    const generation = server.doc?.draft?.generation;
+    if (generation === undefined) return;
+    if (opened !== undefined && generation !== opened) untrack(() => (ui.setupPanel = null));
+    opened = generation;
+  });
   onMount(() => {
     const stopAccess = access.mount();
     const stopLayout = layout.mount();
