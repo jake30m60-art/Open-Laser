@@ -2,9 +2,10 @@
 
 **Version 0.1.0-alpha.4.1 · Alpha documentation**
 
-The public repository provides source and documentation; prebuilt application
-binaries are not published. Start with the [source build instructions](README.md#build-from-source).
-Package installation steps below apply when you build your own review packages.
+The [releases](https://github.com/jake30m60-art/Open-Laser/releases) carry a
+ready-to-run Windows package. For macOS and Linux start with the
+[source build instructions](README.md#build-from-source); the macOS and source
+packages described below are the ones you build yourself.
 
 OpenLaser runs on the machine computer. Its desktop window and any connected
 phones share one library, one workspace and one controller session.
@@ -40,13 +41,15 @@ on a working controller connection and is not a replacement for it.
 
 ## Install and launch
 
-The release packages are:
+The packages are:
 
 | Package | Contents |
 | --- | --- |
 | `OpenLaser-0.1.0-alpha.4.1-windows-x86_64.zip` | 64-bit Windows executable, simulator launcher and documentation |
 | `OpenLaser-0.1.0-alpha.4.1-macos-universal.zip` | Intel / Apple Silicon application, simulator launcher and documentation |
 | `OpenLaser-0.1.0-alpha.4.1-source.zip` | Matching source, embedded UI build and build instructions |
+| `OpenLaser-0.1.0-alpha.4.1-skizzierer.zip` | Optional [parametric sketcher](README.md#parametric-sketcher): put its folder `solidcraft` beside `OpenLaser.exe` |
+| `OpenLaser-0.1.0-alpha.4.1-mcp.zip` | Optional MCP server for AI programs such as Claude Code: looks things up, draws and prepares jobs, never moves the machine; instructions inside, in German |
 
 ### Windows
 

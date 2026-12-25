@@ -26,8 +26,9 @@ control into one application. A Rust server runs on the machine PC and serves
 a touch interface on the desktop and phones on the local network. Your parts,
 jobs and settings stay on that PC.
 
-**0.1.0-alpha.4.1 — source alpha.** This repository contains source and documentation;
-prebuilt application binaries are not published. Automated checks cover offline
+**0.1.0-alpha.4.1 — alpha.** A ready-to-run Windows program is attached to the
+[releases](https://github.com/jake30m60-art/Open-Laser/releases); macOS and Linux
+are built from source. Automated checks cover offline
 preparation, compilation and a loopback controller simulator. Physical
 compatibility and commissioning across machine variants remain unverified. Keep
 the machine's emergency stop accessible and supervise operation.
@@ -42,7 +43,7 @@ the machine's emergency stop accessible and supervise operation.
 ## See it in action
 
 **Draw it right here.** Type a size, and patterns follow.
-([Parametric sketcher](#parametric-sketcher), built separately.)
+([Parametric sketcher](#parametric-sketcher), a package of its own.)
 
 ![Parametric sketcher with a flange and a circular pattern of eight holes](assets/readme/sketcher.jpg)
 
@@ -70,6 +71,8 @@ per part.
   and cut order, with a preview before running.
 - **Nesting:** arrange quantities across numbered sheets with spacing, grain,
   stock outlines and saved remnants, using Sparrow.
+- **Large format:** cut a drawing longer than the table in sections, the sheet
+  pushed on between them and found again by two engraved crosses.
 - **Machine control:** connect, home, jog, frame, Start, Pause, Resume and Stop,
   with alarms, preflight/pause/postflight checklists, and restart controls.
 - **Machine setup:** import vendor XML backups, edit machine settings and
@@ -118,7 +121,8 @@ instructions are in [RELEASING.md](RELEASING.md).
 ### Parametric sketcher
 
 The built-in sketcher needs nothing else. The parametric one, with formulas,
-patterns that follow and the full set of constraints, is built separately from
+patterns that follow and the full set of constraints, is a package of its own in
+the releases: put its folder `solidcraft` beside the program. It is built from
 [SolidCraft](https://github.com/tangency-labs/solidcraft)'s source, with
 Rust 1.99.1, its `wasm32-unknown-unknown` target and wasm-bindgen 0.2.129:
 
